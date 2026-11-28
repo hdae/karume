@@ -37,8 +37,8 @@
  * conv3d w8a8 layout the lender's upload gave it. The rules read both from the lender's graph, which
  * the caller passes.
  *
- * NOTE: pure and device-free (no import touches the GPU). Not part of the public surface of mod.ts
- * (ADR 0008).
+ * NOTE: pure and device-free (no import touches the GPU). Exported from mod.ts as the admission check
+ * of upper layers.
  */
 
 import { attentionPvI8a8Eligible, attentionQkI8a8Eligible } from "../kernels/attention-i8a8.ts";

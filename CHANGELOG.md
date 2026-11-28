@@ -106,6 +106,12 @@ measurements in `docs/research/`.
   gaps)` in any reading (a steady record alone, any other beside a second), and gains at least ×1.05 on the
   census-weighted total; none qualifying, the table carries no field. The generator takes the records with
   `--grid-records`.
+- `@karume/runtime`: `sessionOptionApplicability(graph, residency, options, lender?)` (types `ApplicabilityKey`,
+  `OptionApplicability`), the admission check of upper layers. For each named numerics option of `SessionOptions` set
+  to a value other than its reference value, it returns from a graph's declaration and `planWeightResidency` alone —
+  no device, no weight byte — how many ops the value selects a kernel for at some binding (`places`) and why the
+  graph cannot run the value at all (`refusal`), with the predicates execution uses. A graph that borrows weights is
+  judged with its lender's graph (`lender`).
 
 ### Changed
 

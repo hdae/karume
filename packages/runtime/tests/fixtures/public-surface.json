@@ -23,6 +23,10 @@
         "kind": "typeAlias"
       },
       {
+        "name": "ApplicabilityKey",
+        "kind": "typeAlias"
+      },
+      {
         "name": "ArenaStats",
         "kind": "typeAlias"
       },
@@ -275,6 +279,10 @@
         "kind": "typeAlias"
       },
       {
+        "name": "OptionApplicability",
+        "kind": "typeAlias"
+      },
+      {
         "name": "ParamsCacheStats",
         "kind": "typeAlias"
       },
@@ -460,6 +468,10 @@
       },
       {
         "name": "readAdapterLimits",
+        "kind": "function"
+      },
+      {
+        "name": "sessionOptionApplicability",
         "kind": "function"
       },
       {

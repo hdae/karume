@@ -266,6 +266,17 @@ export type { AttentionDeviceFacts } from "./src/runtime/attention-route.ts";
 export { planWeightResidency } from "./src/runtime/weight-residency.ts";
 export type { WeightResidency } from "./src/runtime/weight-residency.ts";
 /**
+ * The admission check of upper layers: whether the named numerics options of `SessionOptions` can
+ * act on a graph, from its declaration and {@link planWeightResidency} alone (no device, no weight
+ * byte). For each option set to a value other than its reference value it returns the ops the value
+ * selects a kernel for at some binding (`places`) and, when the graph cannot run the value at all,
+ * why (`refusal`) — read with the predicates execution uses. A layer that composes a distribution's
+ * declarations with explicit options calls it on part 0 of each receiving component, before any
+ * weight part is fetched. A component that borrows weights is judged with its lender's graph.
+ */
+export { sessionOptionApplicability } from "./src/runtime/option-applicability.ts";
+export type { ApplicabilityKey, OptionApplicability } from "./src/runtime/option-applicability.ts";
+/**
  * Session construction has only two entry points, `createContainerSession` of
  * {@link prepareContainer} and its composition {@link createSessionFromContainer}, so it is public
  * as a type only.
