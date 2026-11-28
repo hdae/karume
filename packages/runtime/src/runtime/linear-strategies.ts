@@ -45,6 +45,7 @@ import {
 } from "../kernels/linear-gemv.ts";
 import type { IntegerGemvVariant } from "../kernels/linear-gemv-integer.ts";
 import type { PlanesGemvVariant } from "../kernels/linear-gemv-planes.ts";
+import { LINEAR_I8A8_MAX_K, LINEAR_W4A8_MAX_GROUP } from "../kernels/linear-i8a8.ts";
 import { type LinearSplitKSlices, linearSplitKSlices } from "../kernels/linear-splitk.ts";
 import { quantizeRowsPrologueEligible } from "../kernels/quantize-rows.ts";
 import type { WeightStorage } from "../kernels/weight-storage.ts";
@@ -235,11 +236,75 @@ export type LinearGemvChoice = {
   readonly parallelRows?: LinearGemvParallelRows;
 };
 
+/** What {@link linearComputeViolation} reads of one linear. */
+export type LinearComputeFacts = {
+  /** The resident storage of the weight slot. */
+  readonly weightStorage: WeightStorage;
+  /** The i4 group length of the slot (`undefined` for any other storage). */
+  readonly groupSize: number | undefined;
+  /** The reduction length (the weight's second dimension). */
+  readonly k: number;
+};
+
+/**
+ * The combinations of `linearCompute` and one linear's weight that no strategy implements: the
+ * message of the refusal, or `undefined` when the linear runs under that compute form.
+ *
+ * - i2 storage computes in f32 only.
+ * - f16 compute on i8 or i4 storage: w8a16 / w4a16 are not implemented. It fails instead of dropping
+ *   to f32: dropping would give "f16 has no effect on the integer layers only", which nobody notices
+ *   without reading the diagnostic keys.
+ * - The i8a8 path on i8 storage with `k` above {@link LINEAR_I8A8_MAX_K}: the whole reduction is one
+ *   i32, which would wrap around (sign included).
+ * - The i8a8 path on i4 storage with a group above {@link LINEAR_W4A8_MAX_GROUP}: one group's sum is
+ *   one i32 (the flush is per group, so `k` itself is not limited).
+ *
+ * MUST: the one statement of these rules. The selection refuses with it ({@link LINEAR_SELECTION}),
+ * the i8a8 program restates it before it builds (`linearI8a8Program` in linear-program.ts), the
+ * memory estimate refuses through both, and the applicability check of admission reads it from a
+ * graph's declaration before any weight is fetched (`sessionOptionApplicability` in
+ * option-applicability.ts) — a second copy would let admission accept what the first run refuses.
+ *
+ * @param operands `[x] × [weight]`, the shapes the message names (declared shapes at admission).
+ */
+export const linearComputeViolation = (
+  operands: string,
+  { weightStorage, groupSize, k }: LinearComputeFacts,
+  linearCompute: LinearKnobs["linearCompute"],
+): string | undefined => {
+  if (weightStorage === "i2" && linearCompute !== "f32") {
+    return "linear: i2 residency supports only linearCompute 'f32'";
+  }
+  if (linearCompute === "f16" && (weightStorage === "i8" || weightStorage === "i4")) {
+    const missing = weightStorage === "i8" ? "w8a16" : "w4a16";
+    return (
+      `linear ${operands}: linearCompute 'f16' cannot be combined with ${weightStorage}-resident weights (${missing} is not implemented). ` +
+      "Set linearCompute to 'a8', or store this weight as f32 / f16 / bf16"
+    );
+  }
+  if (!linearTakesI8a8(linearCompute, weightStorage, k)) return undefined;
+  if (weightStorage === "i8" && k > LINEAR_I8A8_MAX_K) {
+    return (
+      `linear i8a8 ${operands}: k=${k} exceeds the i32 reduction guard ${LINEAR_I8A8_MAX_K} of the i8a8 path` +
+      " (set linearCompute to 'f32', or take this linear off i8 residency)"
+    );
+  }
+  if (weightStorage === "i4" && groupSize !== undefined && groupSize > LINEAR_W4A8_MAX_GROUP) {
+    return (
+      `linear i8a8 ${operands}: group_size ${groupSize} exceeds the i32 reduction guard ${LINEAR_W4A8_MAX_GROUP} of the w4a8 path` +
+      " (set linearCompute to 'f32')"
+    );
+  }
+  return undefined;
+};
+
 /** The facts with what every entry derives from them, computed once per selection. */
 type Derived = LinearFacts & {
   readonly m: number;
   readonly n: number;
   readonly k: number;
+  /** `[x] × [weight]` — the shapes a refusal's message names. */
+  readonly operands: string;
   /** `linear [x] × [weight]` — the head of a refusal's message. */
   readonly where: string;
   readonly v4: boolean;
@@ -330,12 +395,6 @@ const gemvChoice = (
  * kernels' numeric contracts and binding layouts require.
  */
 export const LINEAR_SELECTION: readonly SelectionEntry[] = [
-  {
-    refuse: ({ weightStorage, knobs }) =>
-      weightStorage === "i2" && knobs.linearCompute !== "f32"
-        ? "linear: i2 residency supports only linearCompute 'f32'"
-        : undefined,
-  },
   // A linear declared to receive packed activations (ADR 0105) that lands on neither the parallel
   // GEMV's packed form nor the integer GEMV would have f32 words flow into a `vec4<u32>` binding — a
   // silent wrong value. The pairing is accepted in one place, fusion.ts; it is checked here too, with
@@ -380,23 +439,16 @@ export const LINEAR_SELECTION: readonly SelectionEntry[] = [
         : undefined,
   },
   // The integer dot-product path (opt-in × integer residency × k > 0 × k % 4 == 0 — linear-route.ts).
+  // Its i32 guards (k for i8, the group for i4) are refused when its program is built, through the
+  // same function as the entry below.
   { choose: ({ i8a8 }) => (i8a8 ? { id: "i8a8" } : undefined) },
-  // f16 compute cannot be combined with integer-resident weights (w8a16 / w4a16 are not implemented).
-  // It fails instead of dropping to f32: dropping would give "f16 has no effect on the integer layers
-  // only", which nobody notices without reading the diagnostic keys.
+  // The compute forms no strategy implements for this weight (linearComputeViolation: i2 under
+  // anything but f32, f16 on i8 / i4). Nothing above chooses a strategy for those: the integer GEMV
+  // needs packed activations, which the entries above hold to f32 compute, and the i8a8 path needs
+  // i8 / i4 storage under "a8".
   {
-    refuse: ({ compute, weightStorage, where }) =>
-      compute === "f16" && weightStorage === "i8"
-        ? `${where}: linearCompute 'f16' cannot be combined with i8-resident weights (w8a16 is not implemented). ` +
-          "Set linearCompute to 'a8', or store this weight as f32 / f16 / bf16"
-        : undefined,
-  },
-  {
-    refuse: ({ compute, weightStorage, where }) =>
-      compute === "f16" && weightStorage === "i4"
-        ? `${where}: linearCompute 'f16' cannot be combined with i4-resident weights (w4a16 is not implemented). ` +
-          "Set linearCompute to 'a8', or store this weight as f32 / f16 / bf16"
-        : undefined,
+    refuse: ({ operands, weightStorage, groupSize, k, knobs }) =>
+      linearComputeViolation(operands, { weightStorage, groupSize, k }, knobs.linearCompute),
   },
   // Small M branches to the GEMV family (ADR 0082). In the bucket M ≤ 64 the default GEMM skeleton has
   // only 4 of its 64 threads write output, and the double barrier per K tile exposes the weight-read
@@ -516,12 +568,14 @@ export const resolveLinearStrategy = (facts: LinearFacts): LinearResolution => {
   const [x, weight] = plan.inputShapes;
   const n = weight[0];
   const k = weight[1];
+  const operands = `[${x.join(",")}] × [${weight.join(",")}]`;
   const linear: Derived = {
     ...facts,
     m: numel(x.slice(0, -1)),
     n,
     k,
-    where: `linear [${x.join(",")}] × [${weight.join(",")}]`,
+    operands,
+    where: `linear ${operands}`,
     v4: gemmUsesVec4(k, n),
     compute: knobs.linearCompute === "f16" ? "f16" : "f32",
     integer: linearIntegerGemvVariant(knobs.integerGemv, plan, weightStorage, groupSize),

@@ -532,16 +532,20 @@ const permuteHeads = async (
  * checking `route` (which includes the D % 4 / N % 4 eligibility) would let only the shapes that
  * fall back slip past the rejection and run as a mix of f32 ①QK and i8a8 ③PV.
  * The reduction guard applies only to the stages that actually take i8a8 (`route`).
+ *
+ * The applicability check of admission (option-applicability.ts) calls it too, on the node's
+ * declared shapes, before any weight is fetched: a dimension that is symbolic there is `undefined`,
+ * and a rule that reads it is left to the first run (execution passes every dimension).
  */
 export const fusedAttentionViolation = (
   where: string,
   shape: {
     /** Head count `H` on the q side. */
-    readonly heads: number;
+    readonly heads: number | undefined;
     /** Head count `Hkv` on the k / v side (GQA when it differs from `H`). */
-    readonly kvHeads: number;
-    readonly depth: number;
-    readonly cols: number;
+    readonly kvHeads: number | undefined;
+    readonly depth: number | undefined;
+    readonly cols: number | undefined;
   },
   request: {
     readonly i8a8: boolean;
@@ -567,7 +571,7 @@ export const fusedAttentionViolation = (
       "attentionCompute to 'f32' or 'f16')"
     );
   }
-  const kvRepeat = heads / kvHeads;
+  const kvRepeat = heads === undefined || kvHeads === undefined ? 1 : heads / kvHeads;
   // DECIDED: GQA × i8a8 starts as fail loudly (docs/decisions/0067 decision 3). i8a8 has five
   // head bases (src/kernels/attention-i8a8.ts), and the quantization and allocation of K / V also
   // assume `B·H`, so passing a GQA shape through would mix up the quantization buffers.
@@ -582,13 +586,13 @@ export const fusedAttentionViolation = (
   // MUST: the reduction guard fails loudly (letting it pass would garble values, sign included,
   // through i32 wrap-around. Against the measured shapes D ≤ 384 and N ≤ 16,384 the guard has
   // orders of magnitude of headroom, but without it there is nothing to catch a regression).
-  if (route.qk === "i8a8" && depth > LINEAR_I8A8_MAX_K) {
+  if (depth !== undefined && route.qk === "i8a8" && depth > LINEAR_I8A8_MAX_K) {
     return (
       `${where}: D=${depth} exceeds the i32 reduction guard ${LINEAR_I8A8_MAX_K} of the i8a8 path` +
       " (set attentionCompute to 'f32')"
     );
   }
-  if (route.pv === "i8a8" && cols > LINEAR_I8A8_MAX_K) {
+  if (cols !== undefined && route.pv === "i8a8" && cols > LINEAR_I8A8_MAX_K) {
     return (
       `${where}: N=${cols} exceeds the i32 reduction guard ${LINEAR_I8A8_MAX_K} of the i8a8 path` +
       " (set attentionCompute to 'f32')"

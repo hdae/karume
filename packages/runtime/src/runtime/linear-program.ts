@@ -65,7 +65,6 @@ import {
 } from "../kernels/linear-gemv-planes.ts";
 import {
   LINEAR_ACT_SCALE_BINDING,
-  LINEAR_I8A8_MAX_K,
   linearI8a8Key,
   linearI8a8Params,
   linearI8a8TempBytes,
@@ -92,7 +91,12 @@ import {
 } from "../kernels/quantize-rows.ts";
 import type { WeightStorage } from "../kernels/weight-storage.ts";
 import type { LinearPrologue } from "./fusion-rule.ts";
-import type { LinearChoice, LinearGemvChoice, LinearSplitKChoice } from "./linear-strategies.ts";
+import {
+  type LinearChoice,
+  linearComputeViolation,
+  type LinearGemvChoice,
+  type LinearSplitKChoice,
+} from "./linear-strategies.ts";
 import { ExecutionError } from "./plan.ts";
 import type { I8a8Dot } from "./session-types.ts";
 
@@ -217,7 +221,7 @@ export const linearProgramFor = (
       );
     case "i8a8":
       return linearI8a8Program(
-        `linear i8a8 ${operands}`,
+        operands,
         m,
         n,
         k,
@@ -590,10 +594,12 @@ export const linearI8a8Geometry = (
  * through i32 wrap-around.
  * The guard's axis depends on the storage form — for i8 it is **k** (the whole reduction is one
  * i32), for i4 **the group length** (flushing is per group, so only one group's worth sits in an
- * i32).
+ * i32). Both are rules of `linearComputeViolation` (linear-strategies.ts), the one function
+ * admission and the selection read too.
  */
 const linearI8a8Program = (
-  where: string,
+  /** `[x] × [weight]`. */
+  operands: string,
   m: number,
   n: number,
   k: number,
@@ -604,12 +610,9 @@ const linearI8a8Program = (
   profile: GeometryProfile,
   dot: I8a8Dot,
 ): LinearProgram => {
-  if (groupSize === undefined && k > LINEAR_I8A8_MAX_K) {
-    throw new ExecutionError(
-      `${where}: k=${k} exceeds the i32 reduction guard ${LINEAR_I8A8_MAX_K} of the i8a8 path` +
-        " (set linearCompute to 'f32', or take this linear off i8 residency)",
-    );
-  }
+  const where = `linear i8a8 ${operands}`;
+  const violation = linearComputeViolation(operands, { weightStorage, groupSize, k }, "a8");
+  if (violation !== undefined) throw new ExecutionError(violation);
   // The quantized activations `xq` (four i8 packed per word) and the per-token scale `xs`.
   // Temporary regions closed inside the node (the bytes from the function the estimate shares).
   const bytes = linearI8a8TempBytes(m, k);

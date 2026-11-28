@@ -499,6 +499,12 @@ maintainer's ruling of 2026-11-06).
        used by admission, `buildLinear` and the estimate; `WRITERS` exhaustiveness, the error type by origin and the routing
        to component Sessions stay (decision 7). MOSS-Image's knob table stops gating, and in the same commit a test compares
        the `session` each preset declares in the distribution mirror with the knob values its checks were run on.
+       Built: the runtime function (`sessionOptionApplicability`, `packages/runtime/src/runtime/option-applicability.ts`,
+       not on the public surface) with the linear rejections as one function (`linearComputeViolation`) that the
+       selection, the i8a8 program and the estimate call, and a GPU-free gate over every preset of the local mirrors
+       (`packages/e2e/tests/e2e_option_applicability_mirror_test.ts`). Not built: the families' admission still reads the
+       tables — `packages/models` reaches the runtime only through its public surface, so wiring the check needs it
+       exported, which code item 5 owns.
     5. The public applicability query API (user story, export diff, surface snapshot, CHANGELOG) and one line on how to query
        in the model card; the fixed override type covering every numerics option of `SessionOptions` replaces
        `SessionOverrides`, and gemma's explicit `fullStateStorage` folds into it (decision 7).

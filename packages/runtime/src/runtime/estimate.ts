@@ -1550,12 +1550,12 @@ type NodeStep = Extract<ExecStep, { readonly kind: "node" }>;
  * program's kernels are built for the default profile (an estimate has no adapter); no temporary's
  * size depends on the geometry. An `i4f16` weight is `expert_linear`'s alone (the planner admits it
  * nowhere else), so it is read as not integer here. A linear the selection refuses (i2 residency
- * under `"a8"` or `"f16"`, i8 and i4 residency under `"f16"` — w8a16 / w4a16) has no program here
- * and is counted as a plain one: the estimate returns a number, and the Session fails at its first
- * run. A program with temporaries that execution refuses to build fails here with execution's class
- * and message: an i8a8 per-channel weight whose `k` passes the i32 reduction guard
- * (`ExecutionError`), a split-K linear whose `m · k`, `n · k` or partial sums pass u32
- * (`CodegenError`).
+ * under `"a8"` or `"f16"`, i8 and i4 residency under `"f16"` — w8a16 / w4a16, the rules of
+ * `linearComputeViolation`) fails here with execution's class and message, so the estimate returns
+ * no number for a Session that fails at its first run. A program with temporaries that execution
+ * refuses to build fails here the same way: an i8a8 weight past its i32 reduction guard
+ * (`ExecutionError` — the same function's rules), a split-K linear whose `m · k`, `n · k` or partial
+ * sums pass u32 (`CodegenError`).
  * NOTE: a borrowed weight (`seat: "shared"`) is absent from the plan — its storage is the lender's —
  * so its linear is counted as a plain one ({@link AdmissionReport.unaccounted}).
  */
@@ -1576,7 +1576,8 @@ const linearNodeProgram = (node: NodePlan, knobs: TransientKnobs): LinearProgram
     packed: undefined,
     prologue: undefined,
   });
-  if ("refusal" in resolution || !linearChoiceHoldsTemps(resolution.choice)) return undefined;
+  if ("refusal" in resolution) throw new ExecutionError(resolution.refusal);
+  if (!linearChoiceHoldsTemps(resolution.choice)) return undefined;
   const [x, weight] = node.inputShapes;
   return linearProgramFor(resolution.choice, {
     x,

@@ -213,6 +213,7 @@ const CORE_E2E_TESTS = [
   "packages/e2e/tests/e2e_ew_chain_rule_test.ts",
   "packages/e2e/tests/e2e_external_fusion_rule_test.ts",
   "packages/e2e/tests/e2e_fusion_candidates_report_test.ts",
+  "packages/e2e/tests/e2e_option_applicability_mirror_test.ts",
   "packages/e2e/tests/e2e_session_options_mirror_test.ts",
   "packages/e2e/tests/e2e_vae_rms_silu_rule_test.ts",
   "packages/e2e/tests/ew_chain_rule_plan_test.ts",

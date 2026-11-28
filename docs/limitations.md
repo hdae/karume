@@ -761,15 +761,17 @@ the model's VRAM requirement. It is not a statement that a device with that much
 model: ④ and ⑤ are outside it, and the checks that compare it with a device add a fixed margin (the
 MOSS-Image and Anima stage checks, gemma's `fitCapacity`; unchanged on 2026-11-11, when the numbers of
 several stages went down — ADR 0093 addendum).
-The estimate does not repeat every refusal of execution: a linear that execution rejects for its
-weight storage (i2 residency under `linearCompute` `"a8"` / `"f16"`, integer residency under `"f16"`)
-is counted and gets a number, so is a linear whose one dispatch execution refuses for its shape (a
-GEMM whose `m · k` or `n · k` passes u32), and an external rule's dispatch is not checked for its
-workgroup counts or params. Such a Session fails at its first run. A linear whose dispatch program
-holds node temporaries (the i8a8 path, and the split-K GEMM under its private key) is counted from
-that program, which the estimate builds as execution does, and only for such a linear: a program
-execution refuses to build fails the estimate with execution's class and message — a per-channel
-i8a8 linear whose `k` passes the reduction guard with `ExecutionError`.
+The estimate does not repeat every refusal of execution: a linear whose one dispatch execution
+refuses for its shape (a GEMM whose `m · k` or `n · k` passes u32) is counted and gets a number, and
+an external rule's dispatch is not checked for its workgroup counts or params. Such a Session fails at
+its first run. A linear that execution rejects for its weight storage under `linearCompute` (i2
+residency under `"a8"` / `"f16"`, integer residency under `"f16"`) fails the estimate with execution's
+class and message (`ExecutionError` — the same rule, `linearComputeViolation` in
+`packages/runtime/src/runtime/linear-strategies.ts`). A linear whose dispatch program holds node
+temporaries (the i8a8 path, and the split-K GEMM under its private key) is counted from that program,
+which the estimate builds as execution does, and only for such a linear: a program execution refuses
+to build fails the estimate with execution's class and message — an i8a8 linear past its i32
+reduction guard (`k` on a per-channel int8 weight, the group on an int4 one) with `ExecutionError`.
 **The in-node temporaries of attention are counted** — the score S and the row statistics of the
 states form (the row statistics only for plans whose resolved attention form requires them; 0 bytes
 for plans where the stats/PV fusion holds), and the score S, row statistics and i8a8 quantization

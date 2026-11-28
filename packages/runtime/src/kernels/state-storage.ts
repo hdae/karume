@@ -141,9 +141,22 @@ export const assertStateStorageFull = (
  * MUST: an even `D`. One append invocation owns one word, so it writes both halves at once; with an
  * odd `D` the last element of a row would share its word with the first of the next, and writing half
  * a word is a read-modify-write that loses values silently.
+ *
+ * The message of the refusal (`undefined` when the slot can take `storage`): the one rule
+ * {@link assertStateStorageDepth} throws on and the applicability check of admission reads from a
+ * graph's declared slots (`sessionOptionApplicability` in runtime/option-applicability.ts).
  */
+export const stateStorageDepthViolation = (
+  op: string,
+  depth: number,
+  storage: StateStorage,
+): string | undefined =>
+  storage === "f16" && depth % 2 !== 0
+    ? `${op}: f16 KV storage needs an even depth (D = ${depth})`
+    : undefined;
+
+/** {@link stateStorageDepthViolation} for a caller that fails on it ({@link CodegenError}). */
 export const assertStateStorageDepth = (op: string, depth: number, storage: StateStorage): void => {
-  if (storage === "f16" && depth % 2 !== 0) {
-    throw new CodegenError(`${op}: f16 KV storage needs an even depth (D = ${depth})`);
-  }
+  const violation = stateStorageDepthViolation(op, depth, storage);
+  if (violation !== undefined) throw new CodegenError(violation);
 };
