@@ -216,11 +216,15 @@ export type FromPretrainedOptions = PipelineOptions &
   FromPretrainedHubOptions &
   FromPretrainedComponentOptions;
 
-/** What the manifest and the DiT pair's graphs settle ({@link mossSelectionOf}). */
-export type MossSelection = {
+/** What the manifest alone settles ({@link mossManifestSelection}). */
+type MossManifestSelection = {
   readonly config: MossPipelineConfig;
   readonly quantName: string;
   readonly quant: Quant;
+};
+
+/** What the manifest and the DiT pair's graphs settle ({@link mossSelectionOf}). */
+export type MossSelection = MossManifestSelection & {
   readonly preset: MossPreset;
   readonly gpuFeatures: GpuFeaturesSpec | undefined;
 };
@@ -302,7 +306,16 @@ export const mossSelectionOf = (
   manifest: Manifest,
   options: Pick<PipelineOptions, "model" | "quant">,
   receivers: readonly ReceivingSession[],
-): MossSelection => {
+): MossSelection => mossPresetSelection(mossManifestSelection(manifest, options), receivers);
+
+/**
+ * The half of {@link mossSelectionOf} the manifest alone decides: the model, its pipeline contract,
+ * `pipelineConfig`, the quant (`quant` or `defaultQuant`) and the tokenizer asset's declaration.
+ */
+const mossManifestSelection = (
+  manifest: Manifest,
+  options: Pick<PipelineOptions, "model" | "quant">,
+): MossManifestSelection => {
   const modelName = options.model ?? manifest.defaultModel;
   if (!Object.hasOwn(manifest.models, modelName)) {
     throw new Error(
@@ -327,9 +340,6 @@ export const mossSelectionOf = (
     );
   }
   const quant = entry.quants[quantName];
-  const where = `${OWNER}: quant '${quantName}'`;
-  const preset = mossPresetOf(quantName, quant.session, receivers, where);
-  const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, preset.dit);
   // The tokenizer arrives after the weights; its declaration is checked before them.
   if (!Object.hasOwn(entry.assets, MOSS_TOKENIZER_ASSET)) {
     throw new Error(
@@ -337,22 +347,48 @@ export const mossSelectionOf = (
         ` assets: ${Object.keys(entry.assets).join(" / ")})`,
     );
   }
-  return { config, quantName, quant, preset, gpuFeatures };
+  return { config, quantName, quant };
+};
+
+/**
+ * The half of {@link mossSelectionOf} the DiT pair's graphs decide: the preset's knobs, those its
+ * `session` declares judged on the pair's part 0 (`receivers`), and the GPU features they need.
+ */
+const mossPresetSelection = (
+  selected: MossManifestSelection,
+  receivers: readonly ReceivingSession[],
+): MossSelection => {
+  const { quantName, quant } = selected;
+  const where = `${OWNER}: quant '${quantName}'`;
+  const preset = mossPresetOf(quantName, quant.session, receivers, where);
+  return { ...selected, preset, gpuFeatures: sessionGpuFeatures(quant.gpuFeatures, preset.dit) };
 };
 
 /**
  * The admission (module doc "Construction") — every check that needs no weight byte, run before
  * the weight parts are fetched. MUST: the family's checks sit here, not in a later step, where
  * they would fail only after about 12 GiB were downloaded (ADR 0070 decision 5).
+ *
+ * NOTE: `export` is for the host test of its order (not on a public surface).
  */
-const admitMoss = async (
+export const admitMoss = async (
   manifest: Manifest,
   open: ComponentOpener,
   options: Pick<PipelineOptions, "model" | "quant" | "gpu">,
 ): Promise<MossAdmission> => {
-  const selection = mossSelectionOf(
-    manifest,
-    options,
+  const selected = mossManifestSelection(manifest, options);
+  // MUST: the family's graph contracts run before the preset is judged on the DiT pair — the
+  // judgement reads `dit_skip22` with the weights of `dit`, so a pair that does not borrow as
+  // declared would otherwise fail there, with the runtime's message instead of the family's.
+  mossTextEncoderGraphContract(open(MOSS_TEXT_ENCODER));
+  const ditComponents = {
+    dit: open(MOSS_DIT),
+    ditSkip22: open(MOSS_DIT_SKIP22),
+    ditText: open(MOSS_DIT_TEXT),
+  };
+  const ditGraph = mossDitGraphContract(ditComponents, FAMILY);
+  const selection = mossPresetSelection(
+    selected,
     receivingSessions(MOSS_SESSION_ROUTING, open, [MOSS_DIT, MOSS_DIT_SKIP22]),
   );
   const { config, quant, gpuFeatures, quantName } = selection;
@@ -363,13 +399,6 @@ const admitMoss = async (
     assertGpuFeaturesGranted(gpuFeatures, options.gpu, where);
     assertRequiredLimitsSatisfied(quant.requiredLimits, options.gpu.limits, where);
   }
-  mossTextEncoderGraphContract(open(MOSS_TEXT_ENCODER));
-  const ditComponents = {
-    dit: open(MOSS_DIT),
-    ditSkip22: open(MOSS_DIT_SKIP22),
-    ditText: open(MOSS_DIT_TEXT),
-  };
-  const ditGraph = mossDitGraphContract(ditComponents, FAMILY);
   const { ropeBase, trainingGrid } = await readMossDitAssets(ditComponents.dit);
   const dit = mossDitContract(ditGraph, ropeBase, trainingGrid, FAMILY);
   assertDefaultSchedule(config, dit);

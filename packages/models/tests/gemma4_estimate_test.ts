@@ -4,7 +4,7 @@
 // On the real gemma4 E2B assets the bucket shapes do not dominate the peak, so the check on `peakAccountedBytes`
 // (`e2e_gemma4_drafter_test.ts` ②) does not break even if the bucket wiring is removed. The wiring is pinned here directly.
 
-import { assert, assertEquals, assertStrictEquals, assertThrows } from "@std/assert";
+import { assert, assertEquals, assertRejects, assertStrictEquals, assertThrows } from "@std/assert";
 import { afterEach, beforeEach, describe, it, vi } from "vite-plus/test";
 import {
   estimateGraphMemory,
@@ -284,8 +284,10 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
   /**
    * The drafter's readonly attention has **twice the heads** of the target's, so one of its rows is
    * 8 MiB: a limit between 4 and 8 MiB can only fail on the drafter's side.
+   *
+   * @param borrowed The name of its shared initializer (the target's `table` by default).
    */
-  const drafterComponent = (): ModelInput => ({
+  const drafterComponent = (borrowed = "table"): ModelInput => ({
     graphs: {
       drafter: parseIrDeclarationValue({
         format: "karume-ir",
@@ -298,9 +300,9 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
           ...ropeInputs(1),
         ],
         outputs: ["draft_0", "draft_1", "draft_2"],
-        initializers: { table: { shared: true } },
+        initializers: { [borrowed]: { shared: true } },
         values: {
-          table: { dtype: "f32", shape: [8, VOCAB] },
+          [borrowed]: { dtype: "f32", shape: [8, VOCAB] },
           q: { dtype: "f32", shape: [1, 16, 1, 32] },
           o: { dtype: "f32", shape: [1, 16, 1, 32] },
           embedded: { dtype: "f32", shape: [1, 1, VOCAB] },
@@ -323,7 +325,7 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
           },
           {
             op: "embedding",
-            ins: ["table", "token"],
+            ins: [borrowed, "token"],
             outs: ["embedded"],
             attrs: { padding_idx: -1 },
           },
@@ -434,14 +436,16 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
    * @param session The quant's `session` declaration in the manifest (default none — the knobs then
    *   come from `options` alone).
    * @param target The target's container (default the one without the packed branch).
+   * @param drafterInput The drafter's container (default the one that borrows the target's table).
    */
   const load = async (
     options: PipelineOptions,
     session: Readonly<Record<string, unknown>> = {},
     target: ModelInput = targetComponent(),
+    drafterInput: ModelInput = drafterComponent(),
   ): Promise<Pipeline> => {
     const model = await serveContainer("model/model.f32", target, BLOCKS);
-    const drafter = await serveContainer("drafter/model.f32", drafterComponent(), BLOCKS);
+    const drafter = await serveContainer("drafter/model.f32", drafterInput, BLOCKS);
     const tokenizer = tokenizerBytes();
     const rig = await serveRepo(
       {
@@ -515,6 +519,28 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
       const without = sessionOptions.slice(withRules.length);
       for (const options of without) assertEquals(Object.hasOwn(options, "fusionRules"), false);
       assertEquals(without, withRules);
+    });
+  });
+
+  // The admission of the same fixture, before any Session.
+  describe("admission", () => {
+    /**
+     * The settings are judged with the drafter on its target's weights, so the family's pairing
+     * contract runs first. Fault: judge the settings before `admitGemma4` — the runtime's message
+     * about a lender graph comes out instead of the family's.
+     */
+    it("names a drafter whose shared initializer the target does not back, before the settings are judged", async () => {
+      await assertRejects(
+        () =>
+          load(
+            { speculative: {} },
+            { numerics: { level: "reorder" } },
+            targetComponent(),
+            drafterComponent("unbacked_table"),
+          ),
+        Error,
+        "the target graph has no initializer backing the drafter's shared initializer 'unbacked_table'",
+      );
     });
   });
 

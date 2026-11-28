@@ -25,8 +25,10 @@
  */
 
 import { describe, expect, it } from "vite-plus/test";
-import { assert, assertEquals, assertThrows } from "@std/assert";
+import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
+import { parseManifest } from "@karume/hub";
 import { parseSafetensors, type SafetensorsFile } from "@karume/runtime";
+import { readTextFileSync } from "@karume/test-support/fs";
 import { ModelInputError } from "../src/errors.ts";
 import { HEADROOM_MARGIN_BYTES } from "../src/session/headroom-margin.ts";
 import {
@@ -60,6 +62,7 @@ import {
   planMossDit,
 } from "../src/moss/dit-stage.ts";
 import { mossFusionRules } from "../src/moss/fusion-rules.ts";
+import { admitMoss } from "../src/moss/pipeline.ts";
 import { MOSS_PRACTICAL_PRESET, MOSS_REFERENCE_PRESET, mossPreset } from "../src/moss/preset.ts";
 import {
   assertMossImageSize,
@@ -70,6 +73,7 @@ import {
 import {
   assertTestAssetsPresent,
   boolsOf,
+  componentOf,
   containerDigests,
   firstBitMismatch,
   floatsOf,
@@ -79,12 +83,14 @@ import {
   MOSS_DIT_CASES,
   MOSS_FETCH_GOLDENS,
   MOSS_GET_MIRROR,
+  MOSS_MIRROR,
   MOSS_REFERENCE_DIR,
   MOSS_TEXT_CASES,
   type MossDitCase,
   mossMirrorPresent,
   type MossTextCase,
   openMossDit,
+  openMossMirrorContainer,
   readBuffer,
   readRecordTensors,
   stage0Record,
@@ -799,6 +805,48 @@ describe.skipIf(!MIRROR_PRESENT)(
 
       assertThrows(
         () => mossDitGraphContract(graphs, "test"),
+        Error,
+        "have no weight of the same name in dit",
+      );
+    });
+
+    /**
+     * The admission runs this contract before it judges the preset on the pair, which reads
+     * `dit_skip22` with the weights of `dit`. Fault: judge the default preset (whose knobs are set)
+     * before the contract — the runtime's message about a lender graph comes out instead.
+     */
+    it("names the unlent weight in admission, before the preset is judged on the pair", async () => {
+      const { components: dit } = await openMossDit();
+      const skip = dit.ditSkip22;
+      const components = new Map([
+        [
+          "text_encoder",
+          componentOf(await openMossMirrorContainer("text_encoder"), "text_encoder"),
+        ],
+        ["dit", dit.dit],
+        [
+          "dit_skip22",
+          {
+            ...skip,
+            graph: {
+              ...skip.graph,
+              initializers: {
+                ...skip.graph.initializers,
+                "layers.99.proj.q.weight": { shared: true },
+              },
+            },
+          },
+        ],
+        ["dit_text", dit.ditText],
+      ]);
+      const open = (role: string) => {
+        const component = components.get(role);
+        assert(component !== undefined, `the admission opened '${role}' before the refusal`);
+        return component;
+      };
+      const manifest = parseManifest(readTextFileSync(new URL("karume.json", MOSS_MIRROR)));
+      await assertRejects(
+        () => admitMoss(manifest, open, {}),
         Error,
         "have no weight of the same name in dit",
       );

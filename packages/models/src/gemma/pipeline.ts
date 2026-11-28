@@ -1689,6 +1689,16 @@ export class GemmaPipeline {
       // `src/hub/components.ts`).
       async (open) => {
         const { config, quantName, quant } = gemma4ManifestConfig(loaded.manifest, choice, family);
+        const model = open(MODEL);
+        // MUST: the family's graph contract runs before the settings are judged on the graphs — the
+        // judgement reads a drafter with its target's weights, so a drafter that does not pair with
+        // the target would otherwise fail there, with the runtime's message instead of the family's.
+        const admitted = admitGemma4(
+          model,
+          config,
+          options.speculative === undefined ? undefined : open(DRAFTER),
+          entry,
+        );
         // Settings the target's (and under speculation the drafter's) graph cannot take are never
         // ignored in order to run anyway. They are rejected here, on part 0, before fetching the
         // weight parts.
@@ -1700,13 +1710,6 @@ export class GemmaPipeline {
         );
         const quantWhere = `${entry}: quant '${quantName}'`;
         const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, quantSession);
-        const model = open(MODEL);
-        const admitted = admitGemma4(
-          model,
-          config,
-          options.speculative === undefined ? undefined : open(DRAFTER),
-          entry,
-        );
         const visionAdmission = vision
           ? assertGemma4Vision(model, open(VISION), config, admitted.vocabSize, entry)
           : undefined;
