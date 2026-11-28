@@ -413,9 +413,9 @@ export type PipelineOptions = {
    * quant's declaration (when omitted: the quant's `session` declaration → the runtime default —
    * ADR 0058 addendum 2026-09-26). `"f16"` needs the device's shader-f16; a GPU acquired by the
    * pipeline gets the requirement added. If a shared GPU (`gpu`) lacks it, it fails before the
-   * weights are fetched. An invalid value is a `ModelInputError` (ADR 0107). The attention knobs
-   * are not accepted (the `dit` graph has no place where they would apply —
-   * `IRODORI_SESSION_POLICY` in `src/irodori/admission.ts`).
+   * weights are fetched. An invalid value is a `ModelInputError` (ADR 0107), and so is a value the
+   * graphs of `dit` / `dit_context` cannot take (`IRODORI_SESSION_ROUTING` in
+   * `src/irodori/admission.ts`), refused before the weights are fetched.
    */
   readonly linearCompute?: SessionOptions["linearCompute"];
 };

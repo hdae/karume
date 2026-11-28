@@ -150,13 +150,26 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
    * One states-form attention of 8 heads over k / v slots `[1,8,C,32]`: the prefill score matrix is
    * `8·M·C·4` bytes and one of its rows is `8·C·4` = 4 MiB. The rest of the graph only satisfies
    * admission (two exits by row, an embedding table the drafter can borrow).
+   *
+   * With `pairing`, a branch the mobile QAT line's packed activations have a place in: an embedding
+   * of the ids → `static_quantize` → a linear on an int4 weight of a shape with a packed row and an
+   * integer GEMV variant (`[1536, 2048]`, group 2048) — admission judges `packedStaticQuantize` and
+   * `integerGemv` on the graph, and accepts them only where they have a place.
    */
-  const targetComponent = (): ModelInput => ({
+  const targetComponent = (pairing = false): ModelInput => ({
     graphs: {
       model: parseIrDeclarationValue({
         format: "karume-ir",
         version: 2,
-        requires: { ops: ["attention", "state_append", "reshape", "embedding"] },
+        requires: {
+          ops: [
+            "attention",
+            "state_append",
+            "reshape",
+            "embedding",
+            ...(pairing ? ["static_quantize", "linear"] : []),
+          ],
+        },
         symbols: ["C", "M", "R"],
         inputs: [
           { name: "input_ids", dtype: "i32", shape: [1, "M"] },
@@ -164,10 +177,24 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
           { name: "last_row", dtype: "i32", shape: ["R"] },
         ],
         outputs: ["logits", "hidden"],
-        initializers: { table: {}, hidden_table: {} },
+        initializers: {
+          table: {},
+          hidden_table: {},
+          ...(pairing ? { pair_table: {}, pair_w: {}, pair_b: {} } : {}),
+        },
         values: {
           table: { dtype: "f32", shape: [8, VOCAB] },
           hidden_table: { dtype: "f32", shape: [8, HIDDEN] },
+          ...(pairing
+            ? {
+                pair_table: { dtype: "f32", shape: [8, 2048] },
+                pair_w: { dtype: "f32", shape: [1536, 2048] },
+                pair_b: { dtype: "f32", shape: [1536] },
+                pair_x: { dtype: "f32", shape: [1, "M", 2048] },
+                pair_q: { dtype: "f32", shape: [1, "M", 2048] },
+                pair_y: { dtype: "f32", shape: [1, "M", 1536] },
+              }
+            : {}),
           q: { dtype: "f32", shape: [1, 8, "M", 32] },
           k: { dtype: "f32", shape: [1, 8, "M", 32] },
           o: { dtype: "f32", shape: [1, 8, "M", 32] },
@@ -206,6 +233,23 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
           },
           { op: "reshape", ins: ["logits_rows"], outs: ["logits"], attrs: {} },
           { op: "reshape", ins: ["hidden_rows"], outs: ["hidden"], attrs: {} },
+          ...(pairing
+            ? [
+                {
+                  op: "embedding",
+                  ins: ["pair_table", "input_ids"],
+                  outs: ["pair_x"],
+                  attrs: { padding_idx: -1 },
+                },
+                {
+                  op: "static_quantize",
+                  ins: ["pair_x"],
+                  outs: ["pair_q"],
+                  attrs: { scale: Math.fround(0.00071) },
+                },
+                { op: "linear", ins: ["pair_q", "pair_w", "pair_b"], outs: ["pair_y"], attrs: {} },
+              ]
+            : []),
         ],
       }),
     },
@@ -213,6 +257,25 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
     weights: [
       f32Weight("model", "table", 8 * VOCAB),
       f32Weight("model", "hidden_table", 8 * HIDDEN),
+      ...(pairing
+        ? [
+            f32Weight("model", "pair_table", 8 * 2048),
+            {
+              graph: "model",
+              initializer: "pair_w",
+              bytes: new Uint8Array(new ArrayBuffer((1536 * 2048) / 2)),
+              encoding: {
+                codec: "int4-sym-g" as const,
+                groupSize: 2048,
+                scale: {
+                  bytes: new Uint8Array(new Float32Array(1536).fill(1).buffer),
+                  dtype: "f32" as const,
+                },
+              },
+            },
+            f32Weight("model", "pair_b", 1536),
+          ]
+        : []),
     ],
     assets: [],
     provenance: { license: "test" },
@@ -370,12 +433,14 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
   /**
    * @param session The quant's `session` declaration in the manifest (default none — the knobs then
    *   come from `options` alone).
+   * @param target The target's container (default the one without the packed branch).
    */
   const load = async (
     options: PipelineOptions,
     session: Readonly<Record<string, unknown>> = {},
+    target: ModelInput = targetComponent(),
   ): Promise<Pipeline> => {
-    const model = await serveContainer("model/model.f32", targetComponent(), BLOCKS);
+    const model = await serveContainer("model/model.f32", target, BLOCKS);
     const drafter = await serveContainer("drafter/model.f32", drafterComponent(), BLOCKS);
     const tokenizer = tokenizerBytes();
     const rig = await serveRepo(
@@ -601,6 +666,8 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
       const pipeline = await load(
         { speculative: {}, fusionRules, attentionRowBlockMaxBytes: 16 * MIB },
         I4_FAST,
+        // The declaration's packed activations and integer GEMV have a place there.
+        targetComponent(true),
       );
       const calls = estimateCalls(() => pipeline.estimateSessionMemory());
       assertEquals(sessionOptions.length, 2, "the target Session and the drafter Session");

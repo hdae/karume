@@ -1,23 +1,28 @@
-// The applicability check of admission (`sessionOptionApplicability`,
+// The applicability check of admission (`resolveSessionOptions`,
+// `packages/models/src/session/options.ts`, over `sessionOptionApplicability`,
 // `runtime/src/runtime/option-applicability.ts`) on **every preset of the distribution mirrors**
 // (`models/*/karume.json`): only part 0 of each component's container is read (the graph and its
 // binding table), no weight block and no GPU.
 //
-// Each preset is judged as a family admits options: per receiving Session (the components a family
-// hands a preset's options to — {@link RECEIVERS}), under the union rule — an option is refused when
-// any receiving Session refuses it, and accepted when at least one has a place for it. It pins:
+// Each preset is judged as its family's admission judges it: on the receiving Sessions the family's
+// own routing gives (`*_SESSION_ROUTING`, by pipeline name in
+// `packages/models/tests/helpers/session-routing.ts`), every component of the preset that the routing
+// lists — as a load that opens all of them — a borrower with its lender's graph, under the union
+// rule: an option is refused when any receiving Session cannot run it, and accepted when at least
+// one has a place for it. It pins:
 //
 // - every distributed preset's declared `session` is accepted (a refusal here would make an asset
 //   already published unreadable);
-// - per family and per option case, how many presets the check accepts, finds no place for, or
+// - per family and per option case, how many presets admission accepts, finds no place for, or
 //   refuses structurally. The rows are grouped by how they stand against the per-family acceptance
-//   tables (`FamilySessionPolicy` in `packages/models/src/session/options.ts`, which accept or refuse
-//   a key for every preset of a family): {@link NEWLY_ACCEPTED} (the table refuses the key, the check
-//   accepts at least one preset), {@link NEWLY_REJECTED} (the table accepts the key, the check
-//   refuses at least one) and {@link UNCHANGED}.
+//   tables the derived check replaced (2026-11-28 — a table accepted or refused a key for every
+//   preset of a family): {@link NEWLY_ACCEPTED} (the table refused the key, the check accepts at
+//   least one preset), {@link NEWLY_REJECTED} (the table accepted the key, the check refuses at least
+//   one) and {@link UNCHANGED};
+// - a borrower's own places: true on its graph alone, not only through the union with its lender.
 //
 // `numerics` is not judged (a level admits strategies and demands none), so `numerics: "reorder"`
-// is accepted by every family, where the tables accept it for Gemma 4 only.
+// is accepted by every family, where the tables accepted it for Gemma 4 only.
 //
 // On a machine without the mirrors it **SKIPs explicitly** with a reason (the shape with no mirror
 // at all is FAILed by `runtime/tests/distribution_gate_test.ts`).
@@ -26,70 +31,17 @@ import { isNotFound, readDir, readTextFile } from "@karume/test-support/fs";
 import { test } from "vite-plus/test";
 import { assertEquals } from "@std/assert";
 import type { IrGraph } from "../../runtime/src/format/ir.ts";
-import {
-  type ApplicabilityKey,
-  sessionOptionApplicability,
-} from "../../runtime/src/runtime/option-applicability.ts";
+import { sessionOptionApplicability } from "../../runtime/src/runtime/option-applicability.ts";
 import type { SessionOptions } from "../../runtime/src/runtime/session-types.ts";
-import {
-  planWeightResidency,
-  type WeightResidency,
-} from "../../runtime/src/runtime/weight-residency.ts";
+import { planWeightResidency } from "../../runtime/src/runtime/weight-residency.ts";
 import type { ContainerManifest } from "../../runtime/tests/helpers/container-graph.ts";
-import { readDistributionGraph } from "./helpers/fusion-counts.ts";
+import { type ReceivingSession, resolveSessionOptions } from "../../models/src/session/options.ts";
+import { presetReceivers } from "./helpers/preset-receivers.ts";
 
 const MODELS_ROOT = new URL("../../../models/", import.meta.url);
 
 /** The owner of the published distributions: a cross-repo reference `hdae/<name>` is `models/<name>`. */
 const MIRROR_OWNER = "hdae";
-
-/** What a receiving component is handed: every option, or only the keys listed. */
-type Received = "all" | readonly ApplicabilityKey[];
-
-/**
- * The manifest's pipeline name → the options each of its components receives (absent: none), as
- * the family's pipeline routes them: anima's transformer, BiRefNet's matte, Depth Anything's depth,
- * EmbeddingGemma's three encoders, Gemma 4's model and drafter, Irodori's two DiT graphs, MOSS-Image's
- * DiT pair (its text refiner runs in f32), SBV2's front and voice (its text encoder takes none),
- * SigLIP2's vision tower, the umT5 encoder, and Wan's DiT with `convCompute` alone for its VAE
- * decoders.
- *
- * MUST: an unknown pipeline name fails rather than SKIPs — a family added without its routing would
- * otherwise go unjudged.
- */
-const RECEIVERS: Readonly<Record<string, (component: string) => Received | undefined>> = {
-  anima: (component) => (component === "transformer" ? "all" : undefined),
-  birefnet: (component) => (component === "matte" ? "all" : undefined),
-  "depth-anything": (component) => (component === "depth" ? "all" : undefined),
-  embeddinggemma: (component) =>
-    ["model", "vision", "audio"].includes(component) ? "all" : undefined,
-  gemma4: (component) => (component === "model" || component === "drafter" ? "all" : undefined),
-  "gemma4-qat": (component) =>
-    component === "model" || component === "drafter" ? "all" : undefined,
-  irodori: (component) => (component === "dit" || component === "dit_context" ? "all" : undefined),
-  "moss-image": (component) =>
-    component === "dit" || component === "dit_skip22" ? "all" : undefined,
-  sbv2: (component) => (component === "front" || component === "voice" ? "all" : undefined),
-  siglip2: (component) => (component === "vision" ? "all" : undefined),
-  "umt5-encoder": (component) => (component === "text_encoder" ? "all" : undefined),
-  "wan-ti2v": (component) =>
-    component === "transformer"
-      ? "all"
-      : component.startsWith("vae_decoder")
-        ? ["convCompute"]
-        : undefined,
-};
-
-/**
- * The component that lends each borrowing component its shared initializers (the same preset's): a
- * borrower is judged with its lender's graph, as it runs with its lender's weights.
- */
-const LENDERS: Readonly<Record<string, string>> = {
-  drafter: "model",
-  dit_skip22: "dit",
-  vae_decoder_first_32: "vae_decoder_first",
-  vae_decoder_next_32: "vae_decoder_next",
-};
 
 /** The borrowing components on i8 weights, and the option whose own places they are held to. */
 const BORROWER_OPTIONS: Readonly<Record<string, "linearCompute" | "convCompute">> = {
@@ -100,8 +52,9 @@ const BORROWER_OPTIONS: Readonly<Record<string, "linearCompute" | "convCompute">
 
 /**
  * The option cases: each sets one option at a value other than its reference value, with what that
- * value requires. `fullStateStorage` is an explicit option of Gemma 4 alone, so it is judged there
- * only.
+ * value requires. `fullStateStorage` is an explicit option of Gemma 4 alone, outside the manifest
+ * vocabulary (`resolveSessionOptions` does not take it), so it is judged there only, with the
+ * runtime's function under the same union rule.
  */
 const CASES: Readonly<Record<string, SessionOptions>> = {
   "linearCompute=a8": { linearCompute: "a8" },
@@ -258,33 +211,44 @@ const UNCHANGED: readonly Row[] = [
   ["wan-ti2v", "integerGemv=true", 0, 5, 0],
 ];
 
-/** One receiving Session of a preset: its graph, residency plans and the options it is handed. */
-type Receiver = {
-  readonly component: string;
-  readonly graph: IrGraph;
-  readonly residency: ReadonlyMap<string, WeightResidency>;
-  /** The lender's graph, for a component that borrows weights. */
-  readonly lender: IrGraph | undefined;
-  readonly received: Received;
+type Verdict = "accepted" | "noPlace" | "structural";
+
+/**
+ * The verdict admission gives one case on one preset: `resolveSessionOptions` with the case as the
+ * explicit settings (and `declared` as the declaration), read from what it throws.
+ */
+const verdictOf = (
+  receivers: readonly ReceivingSession[],
+  declared: SessionOptions,
+  explicit: SessionOptions,
+  where: string,
+): Verdict => {
+  try {
+    resolveSessionOptions(receivers, declared, explicit, where);
+    return "accepted";
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    if (error.message.includes(" cannot run on '")) return "structural";
+    if (error.message.includes(" has no effect: ")) return "noPlace";
+    throw error;
+  }
 };
 
-/** The verdict of one case on one preset under the union rule (a structural refusal outranks). */
-const verdictOf = (
-  receivers: readonly Receiver[],
+/** The union rule on the runtime's judgement of one key outside the vocabulary (`fullStateStorage`). */
+const runtimeVerdictOf = (
+  receivers: readonly ReceivingSession[],
   options: SessionOptions,
-): "accepted" | "noPlace" | "structural" => {
-  const keys = new Set<ApplicabilityKey>();
+): Verdict => {
   const judgements = receivers.flatMap((receiver) =>
-    sessionOptionApplicability(receiver.graph, receiver.residency, options, receiver.lender).filter(
-      (judgement) => receiver.received === "all" || receiver.received.includes(judgement.key),
+    sessionOptionApplicability(
+      receiver.graph,
+      planWeightResidency(receiver.graph),
+      options,
+      receiver.lender,
     ),
   );
-  for (const judgement of judgements) keys.add(judgement.key);
   if (judgements.some((judgement) => judgement.refusal !== undefined)) return "structural";
-  const placed = [...keys].every((key) =>
-    judgements.some((judgement) => judgement.key === key && judgement.places > 0),
-  );
-  return placed ? "accepted" : "noPlace";
+  return judgements.some((judgement) => judgement.places > 0) ? "accepted" : "noPlace";
 };
 
 /**
@@ -350,7 +314,6 @@ test.skipIf(MIRRORS.length === 0)(
     const roots = new Map<string, URL>(
       MIRRORS.map(([name]) => [`${MIRROR_OWNER}/${name}`, new URL(`${name}/`, MODELS_ROOT)]),
     );
-    const graphs = new Map<string, IrGraph>();
     const counts = new Map<string, [number, number, number]>();
     const declaredRefusals: string[] = [];
     // A borrower's own a8 places (the DiT pair's `dit_skip22`, the Wan `_32` decoders): true on its
@@ -358,67 +321,44 @@ test.skipIf(MIRRORS.length === 0)(
     const borrowerPlaces: string[] = [];
     let presets = 0;
     for (const [mirror, manifest] of MIRRORS) {
-      const root = new URL(`${mirror}/`, MODELS_ROOT);
+      const source = {
+        root: new URL(`${mirror}/`, MODELS_ROOT),
+        manifest,
+        mirrors: roots,
+        cache: new Map<string, IrGraph>(),
+      };
       for (const [model, entry] of Object.entries(manifest.models)) {
         const family = entry.pipeline.split("/")[0];
-        if (!Object.hasOwn(RECEIVERS, family)) {
-          throw new Error(`${mirror}: no routing for pipeline '${family}' (add it to RECEIVERS)`);
-        }
         for (const [quantName, quant] of Object.entries(entry.quants)) {
           presets += 1;
-          const graphOf = async (component: string): Promise<IrGraph> => {
-            const key = `${mirror}/${model}/${component}/${quant.weights[component]}`;
-            const cached = graphs.get(key);
-            if (cached !== undefined) return cached;
-            const graph = await readDistributionGraph(
-              root,
-              manifest,
-              model,
-              component,
-              quant.weights[component],
-              roots,
-            );
-            graphs.set(key, graph);
-            return graph;
-          };
-          const sessions: Receiver[] = [];
-          for (const component of Object.keys(quant.weights)) {
-            const received = RECEIVERS[family](component);
-            if (received === undefined) continue;
-            const graph = await graphOf(component);
-            const lender = Object.hasOwn(LENDERS, component) ? LENDERS[component] : undefined;
-            sessions.push({
-              component,
-              graph,
-              residency: planWeightResidency(graph),
-              lender: lender === undefined ? undefined : await graphOf(lender),
-              received,
-            });
-          }
           const where = `${mirror} ${model} '${quantName}'`;
-          for (const session of sessions) {
-            const option = Object.hasOwn(BORROWER_OPTIONS, session.component)
-              ? BORROWER_OPTIONS[session.component]
+          // The family's routing (an unknown pipeline name fails there rather than SKIPs).
+          const receivers = await presetReceivers(source, family, model, quant.weights);
+          for (const receiver of receivers) {
+            const option = Object.hasOwn(BORROWER_OPTIONS, receiver.role)
+              ? BORROWER_OPTIONS[receiver.role]
               : undefined;
-            if (option === undefined || quant.weights[session.component] !== "i8") continue;
+            if (option === undefined || quant.weights[receiver.role] !== "i8") continue;
             const [judgement] = sessionOptionApplicability(
-              session.graph,
-              session.residency,
+              receiver.graph,
+              planWeightResidency(receiver.graph),
               { [option]: "a8" },
-              session.lender,
+              receiver.lender,
             );
             borrowerPlaces.push(
-              `${where} ${session.component} ${option}=a8 places=${judgement.places}`,
+              `${where} ${receiver.role} ${option}=a8 places=${judgement.places}`,
             );
           }
-          const declared = verdictOf(sessions, quant.session ?? {});
+          const declared = verdictOf(receivers, quant.session ?? {}, {}, where);
           if (declared !== "accepted") declaredRefusals.push(`${where}: ${declared}`);
           for (const [name, options] of Object.entries(CASES)) {
             if (Object.hasOwn(EXPLICIT_ONLY, name) && !EXPLICIT_ONLY[name].includes(family))
               continue;
             const cell = `${family}\t${name}`;
             const count = counts.get(cell) ?? [0, 0, 0];
-            const verdict = verdictOf(sessions, options);
+            const verdict = Object.hasOwn(EXPLICIT_ONLY, name)
+              ? runtimeVerdictOf(receivers, options)
+              : verdictOf(receivers, {}, options, `${where} ${name}`);
             count[verdict === "accepted" ? 0 : verdict === "noPlace" ? 1 : 2] += 1;
             counts.set(cell, count);
           }

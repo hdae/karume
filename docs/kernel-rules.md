@@ -28,7 +28,7 @@ Paths are repository-relative; `ADR nnnn dN` means decision N of `docs/decisions
 | Census | Check that the selected variant really ran, read from `SessionDiagnostics.lastRunPipelines` (`packages/runtime/tests/helpers/pipeline-census.ts`); the census *table* (`packages/models/tests/helpers/census-table.ts`) lists which presets the E2E checks cover | ADR 0147 d2 |
 | Pipeline key | Per-dispatch kernel key in diagnostics; a fallback or a device switch shows in it (`:dp4aEmu`) | ADR 0147 d8 |
 | Session canary | At Session construction, each default-on fusion and its unfused form on the same input, compared as u32; on a mismatch the runtime warns and drops that fusion (pending) | ADR 0147 d9 |
-| Applicability check | The admission-time decision, per receiving Session and per (key, value), whether an option has a place in the graph or is structurally impossible; replaces the per-family acceptance tables (pending) | ADR 0147 d7 |
+| Applicability check | The admission-time decision, per receiving Session and per (key, value), whether an option has a place in the graph or is structurally impossible; replaced the per-family acceptance tables | ADR 0147 d7, [spec/numerics](spec/numerics.md#which-options-a-graph-accepts) |
 | Device-capability switch | A defined move to another path when the adapter lacks a feature, warned once per device and shown in the pipeline key (pending) | ADR 0147 d8 |
 | sha row / environment key | A tracked sha256 of an output per environment key `<runtime>-<adapter slug>`: `node-<device>` for the Node lanes; browser records use other bases (for example `chrome-apple-metal-3`) | ADR 0106 d1-d2; ADR 0127 |
 | Reference guard | End-of-file check that every registered case has a sha row for this machine or is held | ADR 0106 d4, addendum 2026-10-03 |
@@ -169,7 +169,7 @@ Applies to `FUSION_RULES` entries (`FusedStep` rules). Consumer annotations foll
 - [ ] Admission as a runtime option is machine checks only: the class checks, the census and the reference path's existing sha256 checks passing unchanged (MUST, ADR 0147 d3 (1)).
 - [ ] Census covers the new variant key; fused-attention routes go through `attentionRoute` and `assertAttentionSeatsComplete` (ADR 0147 d2).
 - [ ] A new a8 knob joins the dp4a warning predicate (`packages/runtime/src/runtime/a8-emulation-warning.ts:37-48`) and gate C2's `A8_KNOBS` (`packages/runtime/tests/distribution_gate_test.ts:380`) (ADR 0128 d5, addendum 2026-10-29 amendments 5-6).
-- [ ] Storable in a preset: `SessionSpec` (`packages/hub/src/manifest.ts:370`), `SESSION_KEYS` and the value array (`:173-200`), `parseSession` (`:972-1007`), `WRITERS` (`packages/models/src/session/options.ts:68`, exhaustive: the type check fails until updated). Acceptance is derived from the graph by the applicability check, not by a family table (ADR 0147 d7); until that lands every family's `FamilySessionPolicy` still needs the key (pending).
+- [ ] Storable in a preset: `SessionSpec` (`packages/hub/src/manifest.ts:370`), `SESSION_KEYS` and the value array (`:173-200`), `parseSession` (`:972-1007`), `WRITERS` (`packages/models/src/session/options.ts:68`, exhaustive: the type check fails until updated). Acceptance is derived from the graph by the applicability check, not by a family table (ADR 0147 d7): a new key needs its places and refusals in `sessionOptionApplicability` (`packages/runtime/src/runtime/option-applicability.ts`), and a family whose routing hands components only some keys (`*_SESSION_ROUTING`) lists it where it applies ([spec](spec/numerics.md#which-options-a-graph-accepts)).
 - [ ] Composition per key: explicit value, then declaration, then none; explicit `false` beats declared `true`; an invalid explicit value is rejected (no `??`); error type by origin; composed at admission, before any weight byte (ADR 0111 d1, d4-d5). GPU features via `sessionGpuFeatures` (ADR 0111 d6; a missing feature becomes a warned switch under ADR 0147 d8 — pending).
 - [ ] Preset declared in the recipe's `distribution.py` quant table as `'session': {...}` (example `tools/export-recipes/anima/distribution.py:321-387`).
 - [ ] E2E self A/B (MUST when the preset is distributed, then its standing regression check) against the same machine's reference: census with 0 reference-variant keys when fully eligible; difference floor against the same-weights empty-session preset; collapse ceiling about 2x the measured; observation point right after the preset first takes effect; one fault injection per check in its docstring; plus a census-table row (ADR 0147 d2).
@@ -242,7 +242,7 @@ A release requires (ADR 0005; ADR 0129 d7; `docs/release-runbook.md:114-165`):
 | Turn a sha256 regression check into a tolerance | The proof that the numbers did not move by one bit on this machine | CLAUDE.md; ADR 0005 addendum 2026-10-11; ADR 0106 d3; ADR 0129 d3 |
 | Select a numerics-changing path from capability, storage dtype or shape | The same output on every machine and asset | ADR 0147 d6 |
 | Change the runtime's omitted values for a speed-up | A frozen reference path | ADR 0147 d6 |
-| Keep value defaults or acceptance tables for session options in models code | The preset as the only source of a bundle; acceptance derived from the graph (the existing acceptance tables go — pending; MOSS-Image's knob table no longer gates) | ADR 0147 d6, d7 |
+| Keep value defaults or acceptance tables for session options in models code | The preset as the only source of a bundle; acceptance derived from the graph (a family states only its routing; MOSS-Image's knob table no longer gates) | ADR 0147 d6, d7 |
 | Add a bulk numerics axis to the runtime (SHOULD NOT) | Per-family, per-storage bundles stay in presets | ADR 0111 d7 |
 | Touch reference rows in a commit that changes practical presets | Evidence that the reference path (empty `session`) is frozen | ADR 0147 d11 |
 | Gate a fusion or kernel on a per-GPU evidence table | Per-class evidence is not a check on that device, and enabling an R or Q path by table selects a numerics path from adapter capabilities | ADR 0147 alternative 1 |
@@ -298,7 +298,7 @@ Open questions of 2026-11-09: ordering against built-in rules, whether to limit 
 | ADR 0100 / 0105 | Subgroup reduction and canary; packed static-quantize activations |
 | ADR 0106 | Per-environment sha256 rows, modes, reference guard, held rows |
 | ADR 0108 | Container format: no execution concerns, storage outside the IR, format layer imports |
-| ADR 0111 | SessionOptions composition, combination rules, GPU features (its acceptance tables are replaced by ADR 0147 d7) |
+| ADR 0111 | SessionOptions composition, combination rules, GPU features (its acceptance tables were replaced by ADR 0147 d7) |
 | ADR 0115 / 0117 | Geometry profiles, app-side sweeps, derivation, injection |
 | ADR 0118 / 0135 / 0145 | conv3d, gated_delta_scan, expert_linear composite-layer precedents |
 | ADR 0127 / 0129 / 0139 | Node + Dawn runner; test layout, lanes, gates; test assets in the release gate |

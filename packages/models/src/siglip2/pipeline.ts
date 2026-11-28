@@ -83,7 +83,11 @@ import {
   toAcquireGpuOptions,
 } from "../session/gpu-features.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
-import { type FamilySessionPolicy, resolveSessionOptions } from "../session/options.ts";
+import {
+  receivingSessions,
+  resolveSessionOptions,
+  type SessionRouting,
+} from "../session/options.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import {
   type FromPretrainedComponentOptions,
@@ -298,28 +302,15 @@ type Siglip2State = {
 };
 
 /**
- * The execution knobs siglip2 accepts (the manifest's quant declaration). The merge rule
- * (explicit > declared > runtime default), value ranges, combinations and the classification of
- * the thrown types are owned by `resolveSessionOptions`, shared by every family; this only decides
- * the accepted set. There is no explicit override (the construction options have no execution-knob
- * field).
+ * The Session the quant's execution settings reach: the vision tower's, the family's one graph. The merge rule (explicit > declared >
+ * runtime default), value ranges, combinations, which (key, value) the graph accepts and the
+ * classification of the thrown types are owned by `resolveSessionOptions`, shared by every family.
+ * There is no explicit override (the construction options have no execution-knob field).
  *
- * No key is accepted because the distribution has only the f32 default path and no quant that
- * declares execution knobs (when a declaration appears, check it against the reference values
- * before accepting it — do not silently pass it to the runtime).
- *
- * NOTE: the `export` is for the equivalence test that runs every quant of the mirror through the
- * same table (not exposed on `mod.ts` / the subpath surface — ADR 0008).
+ * NOTE: the `export` is for the mirror tests that judge every quant of the distributions on the
+ * family's own routing (not exposed on `mod.ts` / the subpath surface — ADR 0008).
  */
-export const SIGLIP2_SESSION_POLICY: FamilySessionPolicy = {
-  numerics: false,
-  linearCompute: false,
-  convCompute: false,
-  attentionCompute: false,
-  attentionScoreStorage: false,
-  packedStaticQuantize: false,
-  integerGemv: false,
-};
+export const SIGLIP2_SESSION_ROUTING: SessionRouting = { [VISION]: { receives: "all" } };
 
 /** What the family admission ({@link admitSiglip2}) settles. */
 type Siglip2Admission = {
@@ -327,8 +318,8 @@ type Siglip2Admission = {
   readonly quantName: string;
   readonly quant: Quant;
   /**
-   * The effective settings after passing the quant declaration through the acceptance table
-   * ({@link SIGLIP2_SESSION_POLICY}).
+   * The effective settings of the quant declaration, judged on the vision tower's graph
+   * ({@link SIGLIP2_SESSION_ROUTING}).
    */
   readonly sessionOptions: SessionOptions;
   /**
@@ -388,17 +379,17 @@ const admitSiglip2 = (
     );
   }
   const quant = entry.quants[quantName];
-  // Unsupported declarations fail before components are opened (= before weight parts are fetched;
-  // one path shared by every family).
+  const vision = open(VISION);
+  // A declaration the vision tower cannot take fails here, on part 0, before any weight part is
+  // fetched (one path shared by every family).
   const sessionOptions = resolveSessionOptions(
-    SIGLIP2_SESSION_POLICY,
+    receivingSessions(SIGLIP2_SESSION_ROUTING, open, [VISION]),
     quant.session,
     {},
     `siglip2.Pipeline: quant '${quantName}'`,
   );
   const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, sessionOptions);
 
-  const vision = open(VISION);
   // Match the graph declaration against pipelineConfig. Checking that there is exactly one input
   // and one output matters because, if another graph including the text tower or a multi-output
   // version made for goldens got mixed in, the later steps that pick by position would silently

@@ -167,8 +167,8 @@ the count first; `embed` still refuses both.
 ## Construction checks
 
 `admitEmbeddingGemma` runs before a weight part is fetched: the pipeline name and major, the
-`pipelineConfig` schema, the quant (its `session` must declare no knob —
-`EMBEDDINGGEMMA_SESSION_POLICY`), the tokenizer asset's declaration, a shared GPU's features and
+`pipelineConfig` schema, the quant (its `session` judged on the graphs of the Sessions this load
+builds — `EMBEDDINGGEMMA_SESSION_ROUTING`), the tokenizer asset's declaration, a shared GPU's features and
 limits, and the graph contract (`embeddingGemmaGraphContract`): one symbolic length T, exactly the
 inputs `input_ids` i32 `[1, T]`, `pool_mask` f32 `[1, T]`, `soft_embeds` f32 `[1, T, W]` and
 `soft_mask` bool `[1, T, 1]` in that order, one f32 output `[1, D]` with D the first declared width,

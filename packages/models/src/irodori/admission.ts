@@ -29,7 +29,11 @@ import {
   assertRequiredLimitsSatisfied,
   sessionGpuFeatures,
 } from "../session/gpu-features.ts";
-import { type FamilySessionPolicy, resolveSessionOptions } from "../session/options.ts";
+import {
+  receivingSessions,
+  resolveSessionOptions,
+  type SessionRouting,
+} from "../session/options.ts";
 import { assetComponentOpener, type ComponentOpener, type GraphOwner } from "../hub/components.ts";
 import { readAssetBuffer, readAssetJson } from "../hub/asset-readers.ts";
 import { assertGraphInputDim } from "../hub/graph-gates.ts";
@@ -257,31 +261,20 @@ const admitDitContext = (
 };
 
 /**
- * The execution knobs irodori accepts (both from the manifest's quant declaration and from explicit
- * options). They apply only to the Sessions of `dit` and `dit_context`
- * ({@link IrodoriAdmission.ditSessionOptions}). Precedence, value ranges, combinations and the
- * classification of thrown types are owned by `resolveSessionOptions`, shared by every family;
- * this only decides the acceptance set.
+ * The Sessions the quant's execution settings and the explicit options reach: `dit` and
+ * `dit_context` ({@link IrodoriAdmission.ditSessionOptions}); the other components run with the
+ * defaults. Precedence, value ranges, combinations, which (key, value) the two graphs accept and the
+ * classification of thrown types are owned by `resolveSessionOptions`, shared by every family. (The
+ * attention of `dit` takes a runtime bool mask input and is exported on a decomposed path — the
+ * `dit` boundary section of `tools/export-recipes/irodori/export.py` — so the fused-attention
+ * options find no place there and are refused.)
  *
- * `attentionCompute` / `attentionScoreStorage` are not accepted because the attention of `dit`
- * takes a runtime bool mask input, so it does not fit the fused-attention contract and is exported
- * on a decomposed path that does not preserve SDPA (matmul + safe_softmax) — the graph has no place
- * where the fused-attention knobs would apply (the `dit` boundary section of
- * `tools/export-recipes/irodori/export.py`). The 4 fields of parallel GEMV and fusion are not
- * accepted because the distributions do not declare them and the combinations have not been
- * checked against irodori's reference values.
- *
- * NOTE: `export` is so that the equivalence test runs every quant of the mirror through the same
- * table (not exposed on `mod.ts` / the subpath surface — ADR 0008).
+ * NOTE: `export` is so that the mirror tests judge every quant of the distributions on the family's
+ * own routing (not exposed on `mod.ts` / the subpath surface — ADR 0008).
  */
-export const IRODORI_SESSION_POLICY: FamilySessionPolicy = {
-  numerics: false,
-  linearCompute: true,
-  convCompute: false,
-  attentionCompute: false,
-  attentionScoreStorage: false,
-  packedStaticQuantize: false,
-  integerGemv: false,
+export const IRODORI_SESSION_ROUTING: SessionRouting = {
+  [DIT]: { receives: "all" },
+  [DIT_CONTEXT]: { receives: "all" },
 };
 
 /**
@@ -319,9 +312,9 @@ export type IrodoriAdmission = {
   readonly ditContextOutputs: readonly DitContextOutput[];
   /**
    * The effective options of `dit` and `dit_context`, combined from the explicit options and the
-   * quant declaration ({@link IRODORI_SESSION_POLICY}). Before the split, the condition-side
-   * linears ran inside `dit` with the same options, so `dit_context` gets the same object too
-   * (running it with other options moves the numbers).
+   * quant declaration and judged on both graphs ({@link IRODORI_SESSION_ROUTING}). Before the
+   * split, the condition-side linears ran inside `dit` with the same options, so `dit_context` gets
+   * the same object too (running it with other options moves the numbers).
    */
   readonly ditSessionOptions: SessionOptions;
   /**
@@ -393,17 +386,6 @@ export const admitIrodori = async (
     );
   }
   const quant = entry.quants[quantName];
-  // Explicit > quant declaration > runtime default (one function shared by every family). Both an
-  // unsupported declaration and a wrong explicit option fail before the components are opened (the
-  // decision depends only on the manifest and the caller's options, so it does not wait for the
-  // containers).
-  const ditSessionOptions = resolveSessionOptions(
-    IRODORI_SESSION_POLICY,
-    quant.session,
-    options,
-    `irodori.Pipeline: quant '${quantName}'`,
-  );
-  const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, ditSessionOptions);
 
   // Checks here that all 9 components can be opened (for a role that is not open, the supplier
   // fails loudly). Abort boundaries sit between the lookups.
@@ -411,6 +393,16 @@ export const admitIrodori = async (
     await settleAbort(options.signal);
     open(key);
   }
+  // Explicit > quant declaration > runtime default (one function shared by every family). Both a
+  // declaration and an explicit option the graphs of `dit` and `dit_context` cannot take fail here,
+  // on part 0, before the weight parts are fetched.
+  const ditSessionOptions = resolveSessionOptions(
+    receivingSessions(IRODORI_SESSION_ROUTING, open, [DIT, DIT_CONTEXT]),
+    quant.session,
+    options,
+    `irodori.Pipeline: quant '${quantName}'`,
+  );
+  const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, ditSessionOptions);
   // Matching against the graphs comes before the GPU (the ordering MUST of the docstring). The
   // matching applies to the 6 below.
   const speaker = open(SPEAKER);

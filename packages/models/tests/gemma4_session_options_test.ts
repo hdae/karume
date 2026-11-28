@@ -4,23 +4,46 @@ import type { SessionSpec } from "@karume/hub";
 import { ModelInputError } from "../src/errors.ts";
 import { DEFAULT_SUBMIT_POLICY, type SessionOptions } from "@karume/runtime";
 import { gemmaFusionOptions } from "../src/gemma/pipeline.ts";
-import {
-  assertGemmaSessionOverrides,
-  GEMMA_MAX_CHUNK_SIZE,
-  gemmaSubmitPolicy,
-  resolveGemmaSessionOptions as resolve,
-} from "../src/gemma/session-options.ts";
+import { GEMMA_MAX_CHUNK_SIZE, gemmaSubmitPolicy } from "../src/gemma/session-options.ts";
+import { resolveSessionOptions, type SessionOverrides } from "../src/session/options.ts";
+import { mergeGraph } from "../../runtime/tests/helpers/merged-graph.ts";
 
-/** Returns the message if it threw as caused by the input, or `undefined` if it passed (for comparing the verdicts of the 2 paths). */
-const inputViolationOf = (run: () => void): string | undefined => {
-  try {
-    run();
-    return undefined;
-  } catch (error) {
-    assert(error instanceof ModelInputError);
-    return error.message;
-  }
-};
+/**
+ * A graph with the packed pairing the mobile QAT line has: `src → static_quantize → x →
+ * linear(x, w)`, `w` an int4 weight of a shape with a packed-activation row and an integer GEMV
+ * variant on every profile (`[1536, 2048]`, group 2048), one row.
+ */
+const PACKED_GRAPH = mergeGraph(
+  {
+    format: "karume-ir",
+    version: 2,
+    requires: { ops: ["linear", "static_quantize"] },
+    symbols: [],
+    inputs: [{ name: "src", dtype: "f32", shape: [1, 2048] }],
+    outputs: ["y"],
+    initializers: { w: {}, b: {} },
+    values: {
+      x: { dtype: "f32", shape: [1, 2048] },
+      w: { dtype: "f32", shape: [1536, 2048] },
+      b: { dtype: "f32", shape: [1536] },
+      y: { dtype: "f32", shape: [1, 1536] },
+    },
+    nodes: [
+      { op: "static_quantize", ins: ["src"], outs: ["x"], attrs: { scale: Math.fround(0.00071) } },
+      { op: "linear", ins: ["x", "w", "b"], outs: ["y"], attrs: {} },
+    ],
+  },
+  { w: { codec: "int4-sym-g", groupSize: 2048 } },
+);
+
+/** Gemma's resolution on the target's graph ({@link PACKED_GRAPH}), as its admission makes it. */
+const resolve = (quant: SessionSpec, overrides: SessionOverrides, where: string) =>
+  resolveSessionOptions(
+    [{ role: "model", graph: PACKED_GRAPH, receives: "all" }],
+    quant,
+    overrides,
+    where,
+  );
 
 describe("Gemma's quant execution settings", () => {
   /** The shipped `i4-fast` declaration of the q4_0 line. */
@@ -41,12 +64,7 @@ describe("Gemma's quant execution settings", () => {
     assertEquals(resolve(fast, reference, "test"), reference);
     assertEquals(resolve(reference, fast, "test"), fast);
   });
-  it("does not hide an unsupported declaration behind an override, and rejects invalid combinations of the effective settings", () => {
-    assertThrows(
-      () => resolve({ linearCompute: "f32" }, {}, "test"),
-      Error,
-      "session.linearCompute",
-    );
+  it("rejects invalid combinations of the effective settings", () => {
     assertThrows(
       () => resolve(packedFast, { numerics: { ops: { linear: "exact" } } }, "test"),
       ModelInputError,
@@ -123,13 +141,14 @@ describe("Gemma's quant execution settings", () => {
       ModelInputError,
       "integerGemv requires packedStaticQuantize: true",
     );
-    // Both entry points decide alike (fromAssets has no preset to declare the packed activations).
+    // fromAssets has no preset to declare the packed activations: the same function, with `{}`.
     assertThrows(
-      () => assertGemmaSessionOverrides({ integerGemv: true }, "test"),
+      () => resolve({}, { integerGemv: true }, "test"),
       ModelInputError,
       "integerGemv requires packedStaticQuantize: true",
     );
-    assertGemmaSessionOverrides(
+    resolve(
+      {},
       {
         numerics: { ops: { linear: "reorder" } },
         packedStaticQuantize: true,
@@ -156,37 +175,9 @@ describe("Gemma's quant execution settings", () => {
     });
     // The surface without a declaration (fromAssets) accepts both levels, for the model and per op kind.
     for (const level of ["exact", "reorder"] as const) {
-      assertGemmaSessionOverrides({ numerics: { level } }, "test");
-      assertGemmaSessionOverrides({ numerics: { ops: { attention: level } } }, "test");
+      resolve({}, { numerics: { level } }, "test");
+      resolve({}, { numerics: { ops: { attention: level } } }, "test");
     }
-  });
-  it("every key of SessionSpec appears either in the allow table or on the rejection path", () => {
-    // The hub's SESSION_KEYS and the models' WRITERS are exhaustive tables over `Required<SessionSpec>`, so a new knob
-    // fails the type check. Gemma accepts 3 of the keys (the numeric requirement and the 2 int8 GEMV booleans), and a
-    // missed update of that set shows only as a runtime rejection.
-    // Here, from a spec with every key filled (a new key makes this declaration fail the type check), each key is
-    // confirmed to pass / fail one at a time.
-    const full: Required<SessionSpec> = {
-      numerics: { level: "exact" },
-      linearCompute: "f16",
-      convCompute: "a8",
-      attentionCompute: "f16",
-      attentionScoreStorage: "f16",
-      packedStaticQuantize: false,
-      integerGemv: false,
-    };
-    const accepted = ["numerics", "packedStaticQuantize", "integerGemv"];
-    const rejected: string[] = [];
-    for (const key of Object.keys(full) as (keyof typeof full)[]) {
-      const spec = { [key]: full[key] } satisfies SessionSpec;
-      if (accepted.includes(key)) {
-        assertEquals(resolve(spec, {}, "test"), spec);
-        continue;
-      }
-      assertThrows(() => resolve(spec, {}, "test"), Error, `session.${key} is not supported`);
-      rejected.push(key);
-    }
-    assertEquals([...accepted, ...rejected].sort(), Object.keys(full).sort());
   });
   it("does not replace an invalid explicit value with the quant's value, and never calls the value's string conversion", () => {
     let conversions = 0;
@@ -226,7 +217,7 @@ describe("Gemma's quant execution settings", () => {
   it("a rejection that arises from the manifest declaration alone is not classified as caused by the input", () => {
     // ADR 0107 decision 2: if what fails is the distribution manifest's declaration, fixing the request does not fix
     // it (an asset inconsistency = the equivalent of 500). With empty overrides, the same condition yields a plain Error.
-    for (const quant of [{ linearCompute: "f32" }, { packedStaticQuantize: true }] as const) {
+    for (const quant of [{ linearCompute: "f16" }, { packedStaticQuantize: true }] as const) {
       const thrown = assertThrows(() => resolve(quant, {}, "test"));
       assert(thrown instanceof Error);
       assert(!(thrown instanceof ModelInputError));
@@ -254,39 +245,22 @@ describe("Gemma's quant execution settings", () => {
   });
 });
 
-describe("Gemma's quant execution settings (the check of explicit settings only)", () => {
-  it("rejects with the same ranges, types and combinations on a surface without a quant declaration", () => {
-    // fromAssets has no manifest, so the verdict is the same as when compared with the default {}.
-    assertGemmaSessionOverrides({}, "test");
-    assertGemmaSessionOverrides({ numerics: { level: "reorder" } }, "test");
+describe("Gemma's quant execution settings on a surface without a quant declaration (fromAssets)", () => {
+  it("rejects with the same ranges, types and combinations, against the declaration {}", () => {
+    resolve({}, {}, "test");
+    resolve({}, { numerics: { level: "reorder" } }, "test");
     assertThrows(
-      () => assertGemmaSessionOverrides({ packedStaticQuantize: true }, "test"),
+      () => resolve({}, { packedStaticQuantize: true }, "test"),
       ModelInputError,
       'packedStaticQuantize needs linear at the level "reorder" (numerics) with linearCompute "f32"',
     );
     const bogus = {};
     Object.defineProperty(bogus, "packedStaticQuantize", { value: 1, enumerable: true });
     assertThrows(
-      () => assertGemmaSessionOverrides(bogus, "test"),
+      () => resolve({}, bogus, "test"),
       ModelInputError,
       "packedStaticQuantize must be a boolean",
     );
-  });
-  it("agrees with the verdict resolve gives on the same explicit settings", () => {
-    // Pins that the 2 entry points go through the same check by the agreement of their verdicts (no loosening of only one side).
-    const explicit = [
-      {},
-      { numerics: { ops: { linear: "reorder" } } },
-      { numerics: { ops: { attention: "reorder" } } },
-      { packedStaticQuantize: true },
-      { packedStaticQuantize: true, numerics: { ops: { linear: "exact" } } },
-      { packedStaticQuantize: true, numerics: { ops: { linear: "reorder" } } },
-    ] as const;
-    for (const overrides of explicit) {
-      const viaGate = inputViolationOf(() => assertGemmaSessionOverrides(overrides, "test"));
-      const viaResolve = inputViolationOf(() => resolve({}, overrides, "test"));
-      assertEquals(viaGate, viaResolve);
-    }
   });
 });
 

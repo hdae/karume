@@ -334,7 +334,7 @@ describe("gemma4 fromAssets: config goes through the same check as fromPretraine
 });
 
 test("gemma4 fromAssets: an explicit quant execution knob also fails with the same type before the assets are opened", async () => {
-  // This surface has no manifest, so it cannot go through `resolveGemmaSessionOptions`. Without the check, the same
+  // This surface has no manifest, so it checks the explicit knobs against no declaration. Without the check, the same
   // wrong setting would go down to Session building and turn into the runtime's `ExecutionError`, splitting the
   // classification from `fromPretrained` (ADR 0107 decision 2). `model` is given garbage, so a failure that is not
   // this check would carry the container side's message.

@@ -59,7 +59,13 @@ import {
 import { Randn } from "../src/anima/random.ts";
 import { ModelInputError } from "../src/errors.ts";
 import { assertAcceptableSeed } from "../src/request-gates.ts";
-import { declaredContainer, partAssets, tensorlessContainer } from "./helpers/container-fixture.ts";
+import {
+  declaredContainer,
+  partAssets,
+  tensorlessContainer,
+  writeContainer,
+} from "./helpers/container-fixture.ts";
+import { parseIrDeclarationValue } from "@karume/runtime";
 import { type DumpTensor, writeSafetensors } from "./helpers/safetensors-write.ts";
 import { PreparedModel } from "../../runtime/src/runtime/executor.ts";
 import { fakeDevice, fakeGpuContext } from "../../runtime/tests/helpers/fake-gpu.ts";
@@ -87,6 +93,67 @@ for (const name of WEIGHT_NAMES) {
     ),
   );
 }
+
+/**
+ * The four containers with a transformer that has a place for each execution knob the explicit
+ * choices below name — an f32 linear (`linearCompute: "f16"`) and a fused attention of head depth 8
+ * (`attentionScoreStorage: "f16"`): admission judges the settings on the transformer's graph, so an
+ * accepted choice needs one. Its values are never read.
+ */
+const PLACED_COMPONENTS: Record<string, Uint8Array<ArrayBuffer>> = {
+  ...Object.fromEntries(
+    Object.entries(COMPONENTS).filter(([key]) => !key.startsWith("transformer")),
+  ),
+  ...partAssets(
+    "transformer",
+    await writeContainer({
+      graphs: {
+        transformer: parseIrDeclarationValue({
+          format: "karume-ir",
+          version: 2,
+          requires: { ops: ["attention", "linear"] },
+          symbols: [],
+          inputs: [
+            { name: "x", dtype: "f32", shape: [1, 4] },
+            { name: "q", dtype: "f32", shape: [1, 1, 4, 8] },
+            { name: "k", dtype: "f32", shape: [1, 1, 4, 8] },
+            { name: "v", dtype: "f32", shape: [1, 1, 4, 8] },
+          ],
+          outputs: ["y", "o"],
+          initializers: { w: {}, b: {} },
+          values: {
+            w: { dtype: "f32", shape: [4, 4] },
+            b: { dtype: "f32", shape: [4] },
+            y: { dtype: "f32", shape: [1, 4] },
+            o: { dtype: "f32", shape: [1, 1, 4, 8] },
+          },
+          states: {},
+          nodes: [
+            { op: "linear", ins: ["x", "w", "b"], outs: ["y"], attrs: {} },
+            { op: "attention", ins: ["q", "k", "v"], outs: ["o"], attrs: { scale: 0.25 } },
+          ],
+        }),
+      },
+      consts: [],
+      weights: [
+        {
+          graph: "transformer",
+          initializer: "w",
+          bytes: new Uint8Array(new ArrayBuffer(64)),
+          encoding: { codec: "f32" },
+        },
+        {
+          graph: "transformer",
+          initializer: "b",
+          bytes: new Uint8Array(new ArrayBuffer(16)),
+          encoding: { codec: "f32" },
+        },
+      ],
+      assets: [],
+      provenance: { license: "test" },
+    }),
+  ),
+};
 
 /** The skeleton of `models/karume-anima/karume.json` (only the fields the checks need). */
 const manifestText = (patch: Record<string, unknown> = {}): string =>
@@ -313,7 +380,7 @@ test("fromAssets: when combining the explicit choice and the quant declaration g
   );
 });
 
-test("fromAssets: an invalid explicit value and a knob Anima does not accept give a ModelInputError before touching the assets", async () => {
+test("fromAssets: an invalid explicit value gives a ModelInputError before touching the assets", async () => {
   const manifest = parseManifest(manifestText());
   // null falls back neither to the quant declaration nor to the runtime default.
   await assertRejects(
@@ -322,16 +389,19 @@ test("fromAssets: an invalid explicit value and a knob Anima does not accept giv
     ModelInputError,
     "linearCompute is invalid",
   );
-  // The numeric requirement is outside Anima's acceptance table — silently dropping it would mean "I
-  // chose it but it has no effect".
+});
+
+test("fromAssets: an explicit numeric requirement is accepted (a level demands no place) and gets to the asset stage", async () => {
+  // A level admits strategies and requires none, so it is not judged on the graph: the transformer
+  // takes it, running the reference kernels where its op kinds have no other strategy.
   await assertRejects(
     () =>
       Pipeline.fromAssets(
-        { manifest, assets: emptyAssets },
+        { manifest: parseManifest(manifestText()), assets: COMPONENTS },
         optionsWith("numerics", { level: "reorder" }),
       ),
-    ModelInputError,
-    "numerics cannot be specified for this family",
+    Error,
+    "asset 'tokenizer' is missing",
   );
 });
 
@@ -340,7 +410,7 @@ test("fromAssets: an accepted explicit choice passes admission and gets to the a
   await assertRejects(
     () =>
       Pipeline.fromAssets(
-        { manifest, assets: COMPONENTS },
+        { manifest, assets: PLACED_COMPONENTS },
         {
           linearCompute: "f16",
           attentionScoreStorage: "f16",

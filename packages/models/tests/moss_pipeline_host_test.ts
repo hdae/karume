@@ -8,8 +8,9 @@
  *
  * 1. **The preset**: without `quant` the model's `defaultQuant`, with it that preset; its knobs are
  *    the ones its `session` declares, whatever its name (ADR 0147 decision 7 — `moss_preset_test.ts`
- *    holds the mirror's published presets to the knobs their checks ran on), and a knob the family
- *    does not accept or a quant / model not in the manifest fail loudly, naming what there is.
+ *    holds the mirror's published presets to the knobs their checks ran on), judged on the DiT
+ *    pair's graphs (a synthetic pair here: one i8 linear and one fused attention); a knob the pair
+ *    has no place for, or a quant / model not in the manifest, fails loudly, naming what there is.
  * 2. **The defaults** of `pipelineConfig` fill exactly the fields a request leaves out; the
  *    negative prompt only while guidance ≠ 1; the seed 0 only when neither a seed nor latents is
  *    given (both pass through, so the acceptance check refuses them).
@@ -32,10 +33,13 @@ import { mossRequestOf, mossSelectionOf } from "../src/moss/pipeline.ts";
 import {
   MOSS_PRACTICAL_PRESET,
   MOSS_REFERENCE_PRESET,
+  MOSS_SESSION_ROUTING,
   mossPreset,
   mossPresetOf,
 } from "../src/moss/preset.ts";
 import { declaredContainer } from "./helpers/container-fixture.ts";
+import { mergeGraph } from "../../runtime/tests/helpers/merged-graph.ts";
+import { receivingSessions } from "../src/session/options.ts";
 
 const MODEL = "sft";
 
@@ -99,9 +103,48 @@ const manifestText = (patch: Record<string, unknown> = {}): string => {
 
 const manifest = (patch: Record<string, unknown> = {}) => parseManifest(manifestText(patch));
 
+/**
+ * A stand-in for the DiT pair's graphs with a place for each knob of the practical preset: one
+ * linear on an i8 weight (`linearCompute: "a8"`) and one fused attention of head depth 64
+ * (`attentionCompute: "a8"`, `attentionScoreStorage: "none"`).
+ */
+const DIT_GRAPH = mergeGraph(
+  {
+    format: "karume-ir",
+    version: 2,
+    requires: { ops: ["attention", "linear"] },
+    symbols: ["M"],
+    inputs: [
+      { name: "x", dtype: "f32", shape: ["M", 64] },
+      { name: "q", dtype: "f32", shape: [1, 2, "M", 64] },
+      { name: "k", dtype: "f32", shape: [1, 2, "M", 64] },
+      { name: "v", dtype: "f32", shape: [1, 2, "M", 64] },
+    ],
+    outputs: ["y", "o"],
+    initializers: { w: {}, b: {} },
+    values: {
+      w: { dtype: "f32", shape: [64, 64] },
+      b: { dtype: "f32", shape: [64] },
+      y: { dtype: "f32", shape: ["M", 64] },
+      o: { dtype: "f32", shape: [1, 2, "M", 64] },
+    },
+    nodes: [
+      { op: "linear", ins: ["x", "w", "b"], outs: ["y"], attrs: {} },
+      { op: "attention", ins: ["q", "k", "v"], outs: ["o"], attrs: { scale: 0.125 } },
+    ],
+  },
+  { w: "int8-sym" },
+);
+
+/** The DiT pair as the admission judges it (both roles on the stand-in graph). */
+const DIT_PAIR = receivingSessions(MOSS_SESSION_ROUTING, () => ({ graph: DIT_GRAPH }), [
+  "dit",
+  "dit_skip22",
+]);
+
 describe("MOSS-Image pipeline: the preset from the manifest", () => {
   it("runs the model's defaultQuant when no quant is given — the practical preset", () => {
-    const selection = mossSelectionOf(manifest(), {});
+    const selection = mossSelectionOf(manifest(), {}, DIT_PAIR);
     expect(selection.quantName).toBe(MOSS_PRACTICAL_PRESET);
     expect(selection.preset).toEqual(mossPreset(MOSS_PRACTICAL_PRESET));
     // No GPU feature is required (ADR 0128 C1) — the online kernel's subgroups are optional.
@@ -109,19 +152,23 @@ describe("MOSS-Image pipeline: the preset from the manifest", () => {
   });
 
   it("runs the named preset when quant is given", () => {
-    const selection = mossSelectionOf(manifest(), { quant: MOSS_REFERENCE_PRESET });
+    const selection = mossSelectionOf(manifest(), { quant: MOSS_REFERENCE_PRESET }, DIT_PAIR);
     expect(selection.quantName).toBe(MOSS_REFERENCE_PRESET);
     expect(selection.preset).toEqual(mossPreset(MOSS_REFERENCE_PRESET));
   });
 
   it("follows another defaultQuant (the default is the manifest's, not the code's)", () => {
-    const selection = mossSelectionOf(manifest({ defaultQuant: MOSS_REFERENCE_PRESET }), {});
+    const selection = mossSelectionOf(
+      manifest({ defaultQuant: MOSS_REFERENCE_PRESET }),
+      {},
+      DIT_PAIR,
+    );
     expect(selection.preset.name).toBe(MOSS_REFERENCE_PRESET);
   });
 
   it("refuses a quant that is not in the manifest, naming the presets there are", () => {
     assertThrows(
-      () => mossSelectionOf(manifest(), { quant: "i8" }),
+      () => mossSelectionOf(manifest(), { quant: "i8" }, DIT_PAIR),
       Error,
       `quant 'i8' is not in the manifest (available: ${MOSS_REFERENCE_PRESET} / ${MOSS_PRACTICAL_PRESET})`,
     );
@@ -129,7 +176,7 @@ describe("MOSS-Image pipeline: the preset from the manifest", () => {
 
   it("refuses a model that is not in the manifest", () => {
     assertThrows(
-      () => mossSelectionOf(manifest(), { model: "base" }),
+      () => mossSelectionOf(manifest(), { model: "base" }, DIT_PAIR),
       Error,
       "model 'base' is not in the manifest (available: sft)",
     );
@@ -140,7 +187,9 @@ describe("MOSS-Image pipeline: the preset from the manifest", () => {
       [MOSS_REFERENCE_PRESET]: { weights: LABELS, session: {} },
       "f32+dit8-a8": { weights: LABELS, session: { linearCompute: "a8" } },
     };
-    expect(mossSelectionOf(manifest({ quants, defaultQuant: "f32+dit8-a8" }), {}).preset).toEqual({
+    expect(
+      mossSelectionOf(manifest({ quants, defaultQuant: "f32+dit8-a8" }), {}, DIT_PAIR).preset,
+    ).toEqual({
       name: "f32+dit8-a8",
       dit: { linearCompute: "a8" },
     });
@@ -152,17 +201,17 @@ describe("MOSS-Image pipeline: the preset from the manifest", () => {
       [MOSS_REFERENCE_PRESET]: { weights: LABELS, session: {} },
       [MOSS_PRACTICAL_PRESET]: { weights: LABELS, session },
     };
-    expect(mossSelectionOf(manifest({ quants }), {}).preset).toEqual({
+    expect(mossSelectionOf(manifest({ quants }), {}, DIT_PAIR).preset).toEqual({
       name: MOSS_PRACTICAL_PRESET,
       dit: session,
     });
   });
 
-  it("refuses a knob the family does not accept, as an asset inconsistency", () => {
+  it("refuses a knob the DiT pair has no place for, as an asset inconsistency", () => {
     const error = assertThrows(
-      () => mossPresetOf(MOSS_REFERENCE_PRESET, { convCompute: "a8" }, "where"),
+      () => mossPresetOf(MOSS_REFERENCE_PRESET, { convCompute: "a8" }, DIT_PAIR, "where"),
       Error,
-      "where: session.convCompute is not supported",
+      "where: convCompute \"a8\" has no effect: no op of 'dit' / 'dit_skip22' takes it at any input shape",
     );
     expect(error).not.toBeInstanceOf(ModelInputError);
   });
@@ -172,7 +221,7 @@ describe("MOSS-Image pipeline: the manifest contract", () => {
   it("refuses another pipeline name and another major", () => {
     for (const pipeline of ["wan/1", "moss-image/2"]) {
       assertThrows(
-        () => mossSelectionOf(manifest({ pipeline }), {}),
+        () => mossSelectionOf(manifest({ pipeline }), {}, DIT_PAIR),
         Error,
         `the manifest's pipeline is '${pipeline}'`,
       );
@@ -181,7 +230,7 @@ describe("MOSS-Image pipeline: the manifest contract", () => {
 
   it("refuses a manifest without the tokenizer asset before the weights are fetched", () => {
     assertThrows(
-      () => mossSelectionOf(manifest({ assets: {} }), {}),
+      () => mossSelectionOf(manifest({ assets: {} }), {}, DIT_PAIR),
       Error,
       "the manifest's assets have no 'tokenizer'",
     );

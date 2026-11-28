@@ -41,7 +41,7 @@ import {
   truncateEmbedding,
 } from "../src/embeddinggemma/input.ts";
 import {
-  EMBEDDINGGEMMA_SESSION_POLICY,
+  EMBEDDINGGEMMA_SESSION_ROUTING,
   Embedder,
   type EmbeddingGemmaGraphContract,
   type EmbeddingSession,
@@ -1245,10 +1245,19 @@ describe("Embedder: the device's token limit", () => {
   });
 });
 
-/** The policy accepts no execution knob (the distribution's presets declare none). */
-describe("EMBEDDINGGEMMA_SESSION_POLICY", () => {
-  it("accepts no key", () => {
-    assert(Object.values(EMBEDDINGGEMMA_SESSION_POLICY).every((accepted) => !accepted));
+/**
+ * The model and the two towers are built with the same settings (`settings` of the Session
+ * opening), so each receives every key and admission judges the settings on all three graphs a load
+ * opens. Fault: route the towers no key — admission would accept a setting the towers then run
+ * unjudged.
+ */
+describe("EMBEDDINGGEMMA_SESSION_ROUTING", () => {
+  it("hands every key to the model and to both towers", () => {
+    assertEquals(EMBEDDINGGEMMA_SESSION_ROUTING, {
+      model: { receives: "all" },
+      vision: { receives: "all" },
+      audio: { receives: "all" },
+    });
   });
 });
 
@@ -1362,9 +1371,9 @@ describe("Pipeline.fromAssets: admission fails before touching a GPU (the contai
     ],
     ["no tokenizer asset declaration", { assets: {} }, "have no tokenizer asset 'tokenizer'"],
     [
-      "an execution knob in the quant's session",
+      "an execution knob the model's graph has no place for in the quant's session",
       { quants: { bf16: { weights: { model: "bf16" }, session: { linearCompute: "a8" } } } },
-      "session.linearCompute is not supported",
+      "linearCompute \"a8\" has no effect: no op of 'model' takes it at any input shape",
     ],
     [
       "a declared maximum the graph does not run",
@@ -1484,7 +1493,7 @@ describe("Pipeline.fromAssets with the distribution's two presets (bf16, i8)", (
     );
   });
 
-  it("an execution knob in the i8 preset's session is refused like the default's", async () => {
+  it("an execution knob the model's graph has no place for in the i8 preset's session is refused like the default's", async () => {
     await assertRejects(
       () =>
         Pipeline.fromAssets(input(twoPresetPatch({ linearCompute: "a8" })), {
@@ -1492,7 +1501,7 @@ describe("Pipeline.fromAssets with the distribution's two presets (bf16, i8)", (
           gpu: fakeGpu(),
         }),
       Error,
-      "session.linearCompute is not supported",
+      "quant 'i8': linearCompute \"a8\" has no effect: no op of 'model' takes it at any input shape",
     );
   });
 });

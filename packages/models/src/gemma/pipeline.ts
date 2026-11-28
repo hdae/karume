@@ -41,11 +41,7 @@
  * No import-time execution and no global mutable state (CLAUDE.md).
  */
 
-import {
-  assertGemmaSessionOverrides,
-  gemmaSubmitPolicy,
-  resolveGemmaSessionOptions,
-} from "./session-options.ts";
+import { gemmaSubmitPolicy } from "./session-options.ts";
 import { fitCapacityCandidates, pickFitCapacity } from "./fit-capacity.ts";
 import {
   assertGemma4ExpertCacheOptions,
@@ -97,7 +93,14 @@ import {
 import { readAssetBuffer } from "../hub/asset-readers.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
-import { type SessionOverrides, sessionSpecOptions } from "../session/options.ts";
+import {
+  composeSessionOptions,
+  receivingSessions,
+  resolveSessionOptions,
+  type SessionOverrides,
+  type SessionRouting,
+  sessionSpecOptions,
+} from "../session/options.ts";
 import { settleReleasedMemory } from "../session/settle-released-memory.ts";
 import {
   assertGpuFeaturesGranted,
@@ -215,6 +218,23 @@ const DRAFTER = "drafter";
  */
 const VISION = "vision";
 const TOKENIZER_ASSET = "tokenizer";
+
+/**
+ * The Sessions the quant's execution settings and the explicit options reach: the target's and,
+ * under speculation, the drafter's, which borrows the target's weights (both get the same settings —
+ * `gemmaFusionOptions`); the image embedder runs with the defaults. Precedence, value ranges,
+ * combinations, which (key, value) the graphs accept and the classification of the thrown type are
+ * owned by `resolveSessionOptions`, shared by every family (Gemma's presets: ADR 0104). A quant
+ * preset with no declaration (the reference `i4`) and `fromAssets`, which has no manifest, run every
+ * op kind at `exact`; the family keeps no code default.
+ *
+ * NOTE: `export` is for the mirror tests that judge every quant of the distributions on the
+ * family's own routing (not exposed on `mod.ts` / the subpath surface — ADR 0008).
+ */
+export const GEMMA_SESSION_ROUTING: SessionRouting = {
+  [MODEL]: { receives: "all" },
+  [DRAFTER]: { receives: "all", lender: MODEL },
+};
 
 /**
  * The input for building from fetched assets (**one generation of the product series**).
@@ -1389,7 +1409,8 @@ type GemmaFusionOptions = Pick<
 
 /**
  * The options `#build` reads: the pipeline options with the resolved quant settings (explicit >
- * quant declaration — `resolveGemmaSessionOptions`) in place of the explicit ones.
+ * quant declaration — `resolveSessionOptions` over {@link GEMMA_SESSION_ROUTING}) in place of the
+ * explicit ones.
  */
 type GemmaBuildOptions = PipelineOptions & SessionOverrides;
 
@@ -1668,9 +1689,11 @@ export class GemmaPipeline {
       // `src/hub/components.ts`).
       async (open) => {
         const { config, quantName, quant } = gemma4ManifestConfig(loaded.manifest, choice, family);
-        // Unsupported declarations are never ignored in order to run anyway. They are rejected before fetching the
+        // Settings the target's (and under speculation the drafter's) graph cannot take are never
+        // ignored in order to run anyway. They are rejected here, on part 0, before fetching the
         // weight parts.
-        const quantSession = resolveGemmaSessionOptions(
+        const quantSession = resolveSessionOptions(
+          receivingSessions(GEMMA_SESSION_ROUTING, open, componentKeys),
           quant.session,
           options,
           `${where}: quant '${quantName}'`,
@@ -1793,11 +1816,13 @@ export class GemmaPipeline {
     assertGemma4DecodeAheadOptions(where, options);
     assertGemma4FullStateStorage(where, options);
     assertGemma4ExpertCacheOptions(where, options);
-    // MUST: the explicit quant execution knobs are checked **here** too. This surface has no manifest
-    // and cannot go through `resolveGemmaSessionOptions`; without this the same mistaken option would
-    // travel down to Session construction and turn into the runtime's `ExecutionError` = the
-    // classification would split per entry point (ADR 0107 decision 2).
-    assertGemmaSessionOverrides(options, where);
+    // MUST: the explicit quant execution knobs are checked **here** too — their values and
+    // combinations before opening a single byte of the assets, as the fetch surface's composition
+    // does (this surface has no declaration, so against `{}`), and their places on the model's graph
+    // once it is open, below. Without this the same mistaken option would travel down to Session
+    // construction and turn into the runtime's `ExecutionError` = the classification would split per
+    // entry point (ADR 0107 decision 2).
+    composeSessionOptions({}, options, where);
     const config = parsePipelineConfig(input.config);
     if (input.model.length === 0) {
       throw new Error(
@@ -1813,6 +1838,14 @@ export class GemmaPipeline {
     const open = await assetComponentOpener(where, parts, (key) => assetBuffer(where, parts, key), [
       MODEL,
     ]);
+    // The explicit knobs judged on the model's part 0, before any Session (the same function as the
+    // fetch surface, with no declaration).
+    const quantSession = resolveSessionOptions(
+      receivingSessions(GEMMA_SESSION_ROUTING, open, [MODEL]),
+      {},
+      options,
+      where,
+    );
     // NOTE: this surface has no `requiredLimits` check — {@link Assets} has no manifest (only
     // bytes and `config`), so the declaration itself cannot be reached. The check against actual sizes
     // is done by `assertWeightsWithinLimits` at Session construction (ADR 0089 decision 1).
@@ -1830,7 +1863,7 @@ export class GemmaPipeline {
     const pleIndex = hasPle ? await readGemma4PleIndex(where, model) : undefined;
     // This surface has no manifest, so there is no declaration — only the features the effective
     // settings need are requested.
-    const requested = { gpuFeatures: sessionGpuFeatures(undefined, options), where };
+    const requested = { gpuFeatures: sessionGpuFeatures(undefined, quantSession), where };
     return await GemmaPipeline.#build(
       admission,
       admitted,
@@ -1840,7 +1873,7 @@ export class GemmaPipeline {
         tokenizer: input.tokenizer,
         ...(pleIndex === undefined ? {} : { pleIndex }),
       },
-      options,
+      { ...options, ...quantSession },
     );
   }
 

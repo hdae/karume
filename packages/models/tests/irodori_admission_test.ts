@@ -29,6 +29,7 @@ import {
   declaredContainer,
   parseIrDeclarationValue,
   partAssets,
+  linearPlaceContainer,
   tensorlessContainer,
   type TensorlessGraphSpec,
   tensorlessInput,
@@ -249,17 +250,24 @@ type Patch = Partial<Record<SingleOutput, TensorlessGraphSpec>> & {
 
 /**
  * Builds the 9 containers with exactly one replaced (`tokenizer` is not included — the observation
- * setup).
+ * setup). A component named in `places` computes its output with a `linear` on a weight stored as
+ * given (`linearPlaceContainer` — the same surface, a place for the linear execution knobs).
  */
-const assetsWith = async (patch: Patch = {}): Promise<Record<string, Uint8Array<ArrayBuffer>>> => {
+const assetsWith = async (
+  patch: Patch = {},
+  places: Partial<Record<SingleOutput, "int8-sym" | "f32">> = {},
+): Promise<Record<string, Uint8Array<ArrayBuffer>>> => {
   const specs = { ...graphSpecs(), ...patch };
   const context = patch.dit_context ?? contextSpec();
   let assets: Record<string, Uint8Array<ArrayBuffer>> = {};
   for (const name of COMPONENTS) {
+    const place = name === "dit_context" ? undefined : places[name];
     const container =
       name === "dit_context"
         ? await writeContainer(contextInput(context))
-        : await tensorlessContainer(name, specs[name]);
+        : place === undefined
+          ? await tensorlessContainer(name, specs[name])
+          : await linearPlaceContainer(name, specs[name], place);
     assets = { ...assets, ...partAssets(name, container) };
   }
   return assets;
@@ -728,11 +736,11 @@ test("admitIrodori: invalid explicit values and attention knobs are a ModelInput
     "linearCompute is invalid",
   );
   // dit's attention is not covered by the fused-attention contract (the decomposed path), so there
-  // is no slot for it to act on.
+  // is no place for it to act on.
   await assertRejects(
     () => Pipeline.fromAssets({ manifest, assets: broken }, optionsWith("attentionCompute", "f16")),
     ModelInputError,
-    "attentionCompute cannot be specified for this family",
+    "attentionCompute \"f16\" has no effect: no op of 'dit' / 'dit_context' takes it at any input shape",
   );
 });
 
@@ -742,7 +750,8 @@ test("admitIrodori: an accepted explicit linearCompute passes the checks and pro
       await Pipeline.fromAssets(
         {
           manifest: parseManifest(manifestText()),
-          assets: await assetsWith(),
+          // `dit` on an int8 weight: a place for `"a8"` (the judgement on the graphs).
+          assets: await assetsWith({}, { dit: "int8-sym" }),
         },
         { linearCompute: "a8" },
       ),
@@ -760,7 +769,8 @@ test("admitIrodori: an explicit f16 the shared GPU does not support fails by nam
       await Pipeline.fromAssets(
         {
           manifest: parseManifest(manifestText()),
-          assets: await assetsWith(),
+          // `dit` on an f32 weight: a place for `"f16"` (the judgement on the graphs).
+          assets: await assetsWith({}, { dit: "f32" }),
         },
         { gpu: fakeGpuContext(fakeDevice()), linearCompute: "f16" },
       ),

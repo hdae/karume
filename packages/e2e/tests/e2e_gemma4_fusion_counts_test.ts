@@ -13,7 +13,7 @@ import { readTextFile } from "@karume/test-support/fs";
 import { test } from "vite-plus/test";
 import { assertEquals } from "@std/assert";
 import { parseManifest } from "@karume/hub";
-import { resolveGemmaSessionOptions } from "../../models/src/gemma/session-options.ts";
+import { composeSessionOptions } from "../../models/src/session/options.ts";
 import { DISABLED_FUSION_RULES } from "../../runtime/src/runtime/executor.ts";
 import {
   type ContainerManifest,
@@ -160,8 +160,10 @@ test.skipIf(!available)(
       for (const preset of ["bf16", "bf16-fast"]) {
         const quant = parsed.models[model].quants[preset];
         assertEquals(quant.weights[component], storage, `${model} ${preset}: ${component}`);
-        // The Session options the preset resolves to (`bf16-fast`: the level `reorder`).
-        const options = resolveGemmaSessionOptions(quant.session, {}, `${model} ${preset}`);
+        // The Session options the preset resolves to (`bf16-fast`: the level `reorder`) — the
+        // composition the entry runs; its judgement on the graphs accepts or refuses, it never
+        // changes the value.
+        const options = composeSessionOptions(quant.session, {}, `${model} ${preset}`);
         for (const rows of [1, 4, 8, 32]) {
           assertEquals(
             decodeFusionCounts(graph, rows, options),

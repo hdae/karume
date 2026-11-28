@@ -37,6 +37,7 @@ import type { GpuContext } from "@karume/runtime";
 import { Pipeline } from "../../models/moss.ts";
 import { mossSelectionOf } from "../../models/src/moss/pipeline.ts";
 import { MOSS_PRACTICAL_PRESET, MOSS_REFERENCE_PRESET } from "../../models/src/moss/preset.ts";
+import { presetReceivers } from "./helpers/preset-receivers.ts";
 import { acquireTestGpu, GPU_AVAILABLE } from "../../models/tests/helpers/gpu.ts";
 import {
   MOSS_FETCH_GOLDENS,
@@ -81,16 +82,23 @@ const skipped = (ok: boolean, what: string, command: string): string =>
 const MIRROR_SKIP = skipped(MANIFEST !== undefined, "distribution mirror", ASSEMBLE);
 
 describe.skipIf(MANIFEST === undefined)(`MOSS-Image mirror manifest${MIRROR_SKIP}`, () => {
-  test("resolves to the practical preset by default, the reference preset by name, with upstream's defaults", () => {
+  test("resolves to the practical preset by default, the reference preset by name, with upstream's defaults", async () => {
     assert(MANIFEST !== undefined);
-    const practical = mossSelectionOf(MANIFEST, {});
+    // The presets are judged on the DiT pair's part 0 (both presets read the same i8 pair).
+    const pair = await presetReceivers(
+      { root: DIST_ROOT, manifest: MANIFEST, mirrors: new Map(), cache: new Map() },
+      "moss-image",
+      "sft",
+      MANIFEST.models.sft.quants[MOSS_PRACTICAL_PRESET].weights,
+    );
+    const practical = mossSelectionOf(MANIFEST, {}, pair);
     expect(practical.preset.name).toBe(MOSS_PRACTICAL_PRESET);
     expect(practical.gpuFeatures).toBeUndefined();
     expect(practical.config).toEqual({
       scheduler: { shift: 5 },
       defaults: { width: 1024, height: 1024, steps: 50, guidance: 3, negativePrompt: "" },
     });
-    expect(mossSelectionOf(MANIFEST, { quant: MOSS_REFERENCE_PRESET }).preset.name).toBe(
+    expect(mossSelectionOf(MANIFEST, { quant: MOSS_REFERENCE_PRESET }, pair).preset.name).toBe(
       MOSS_REFERENCE_PRESET,
     );
   });

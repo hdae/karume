@@ -75,6 +75,8 @@
 | known-answer canary △ | 既知解カナリア | 事前に計算した答えと比べるカナリア | — | ADR 0147 決定 6・9 |
 | applicability check △ | 適用可否の判定 | オプションがグラフに効く場所を持つか、構造的に不可能かを admission で判定する | 受理表 | ADR 0147 決定 7 |
 | applicability query △ | 適用可否の問い合わせ | 同じ判定を公開 API で返す（manifest と part 0 だけで） | — | ADR 0147 決定 7 |
+| place (of an option) △ | 置き場 | オプションの値が、ある束縛でカーネルを選ぶ演算。受け取る Session のどれにも置き場がない値は admission で拒否する（何も変えないため） | — | spec/numerics.md |
+| receiving Session, routing (`SessionRouting`) △ | 受け取る Session、ルーティング | ファミリーが合成した設定を渡すコンポーネントと、それぞれが受け取るキー、借り手の貸し手。admission はこれらの Session のグラフで設定を判定する | — | spec/numerics.md |
 | device-capability switch △ | 機能不足による切り替え | adapter に機能が無いとき定めた経路へ移る（警告とパイプラインキー） | 縮退・沈黙縮退 | ADR 0147 決定 8 |
 | dominated configuration △ | 劣位の構成 | 同じ速さで明らかに品質が悪い、または同じ品質で遅い構成 | — | ADR 0147 決定 3 |
 | `int4-sym-g-f16` (`i4f16`) △ | i4f16 | int4 と同じ詰め方のバイトに、グループごとの step を f16 で持つ codec。`expert_linear` だけが読む（Gemma 4 26B の expert） | — | ADR 0145 決定 3 |
@@ -181,7 +183,7 @@
 | four-point kernel check | 4 点型 | R / Q の変種のカーネルのチェック（f64 との差・参照経路との A/B・構造的保証・故障注入の記録） | — | ADR 0147 決定 2 |
 | full-eligibility check | 完全適格の検査 | 融合 attention の全 dispatch が宣言した変種を通ったかを比で見る検査 | — | ADR 0147 決定 2 |
 | reference-path rows / practical-preset rows | 参照経路の行 / 実用プリセットの行 | sha の参照値の行の 2 クラス（`session` が空なら参照経路の行） | 参照行・実用行 | ADR 0147 決定 11 |
-| acceptance table (`FamilySessionPolicy`) | 受理表 | ファミリーごとに manifest の宣言と明示指定のどのキーを受けるかの網羅表。ADR 0147 決定 7 で適用可否の判定に置き換える（コードを変えるまでは表が残る） | — | ADR 0147 決定 7 |
+| acceptance table (`FamilySessionPolicy`) | 受理表 | ファミリーごとに manifest の宣言と明示指定のどのキーを受けるかの網羅表。ADR 0147 決定 7 で適用可否の判定に置き換え、2026-11-28 に削除した（ファミリーが持つのはルーティングだけ） | — | ADR 0147 決定 7 |
 | reference partner | 参照側のプリセット | 実用プリセットと同じ重みで `session` が空のプリセット（自機 A/B の相手） | 参照席 | `packages/e2e/tests/helpers/ab-gate.ts` の `referencePartnerOf` |
 | relative RMS error (relRms) | 相対 RMS 誤差 | 出力ごとの ‖x − 参照‖₂ / ‖参照‖₂ | — | ADR 0147 決定 2 |
 | different sample | 別標本 | 正しい実装どうしでも深い層の出力が同じ分布の別の標本になること、またその標本 | — | ADR 0025 決定 6 |

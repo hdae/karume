@@ -352,6 +352,13 @@ dot product, and S in VRAM has f32 width. The canonical source of the decision i
   `ModelInputError`). The output differs from tile 16's in the blended seams, so the sha256
   rows carry the tile in the case id.
 
+## The umT5 encoder under `linearCompute: "a8"`: a few rows of real prompts collapse, and no preset ships it
+
+A caller-written umT5 manifest may declare `linearCompute: "a8"` (its int8 linears are places for it), and under it 2 to 5
+rows of a real prompt's embedding collapse to a cosine of 0.05 to 0.5 against the unquantized reference, the shape where the
+per-token scale of a row with strong outliers crushes the rest (the figures of [perf-ledger](perf-ledger.md) K-80); the
+distribution ships no preset with it until the root fix (K-81) closes.
+
 ## On devices without dp4a, a8 does not get faster (a warning only, no fallback)
 
 The integer dot products of int8 activations (`linearCompute` / `attentionCompute: "a8"`) run emulated

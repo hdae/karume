@@ -1,9 +1,10 @@
 // The check of the per-bundle census table (`helpers/census-table.ts`) (needs neither a GPU nor
 // weights — it reads only the manifests and the table).
 //
-// ① Consistency of the table itself: each row's bundle is made of seats the family accepts and holds
-//   no reference value, and the counts it writes are only for the bundle's non-reference seats (and
-//   the built-in fusions, which apply in every bundle).
+// ① Consistency of the table itself: each row's bundle holds no reference value, its counts are only
+//   for the bundle's non-reference seats (and the built-in fusions, which apply in every bundle), and
+//   — on the mirrors — the family's admission accepts the bundle on the graphs of a preset of each of
+//   the row's models (the judgement derived from the graphs, over the family's routing).
 // ② Where the key comes from: the table's key is determined by the **effective** SessionOptions
 //   obtained by passing the manifest's `session` through the family's resolution (before
 //   stateAttentionReduce was promoted, gemma added models' defaults outside the resolution, so a
@@ -13,16 +14,28 @@
 //   value-changing non-reference value has a row in the table (mechanically stops bundles without a
 //   census from growing in the distribution — ADR 0110 decision 5 ①).
 //
-// On a machine without the mirrors only ③ is **explicitly SKIPped** with a reason (the same
-// discipline as `e2e_session_options_mirror_test.ts` — the case where the mirrors are missing
-// altogether is made a FAIL by `runtime/tests/distribution_gate_test.ts`).
+// On a machine without the mirrors the acceptance part of ① and ③ are **explicitly SKIPped** with a
+// reason (the same discipline as `e2e_session_options_mirror_test.ts` — the case where the mirrors
+// are missing altogether is made a FAIL by `runtime/tests/distribution_gate_test.ts`).
 
 import { isNotFound, readDir, readTextFile } from "@karume/test-support/fs";
 import { assert, assertEquals, assertThrows } from "@std/assert";
 import { describe, it } from "vite-plus/test";
 import { type Manifest, parseManifest, type SessionSpec } from "@karume/hub";
-import { resolveGemmaSessionOptions } from "../src/gemma/session-options.ts";
-import { censusSeats, SEAT_REFERENCE } from "../../runtime/tests/helpers/pipeline-census.ts";
+import type { IrGraph } from "../../runtime/src/format/ir.ts";
+import {
+  type CensusSeats,
+  censusSeats,
+  SEAT_REFERENCE,
+} from "../../runtime/tests/helpers/pipeline-census.ts";
+import { GEMMA_SESSION_ROUTING } from "../src/gemma/pipeline.ts";
+import {
+  composeSessionOptions,
+  receivingSessions,
+  resolveSessionOptions,
+  type SessionOverrides,
+  sessionSpecOptions,
+} from "../src/session/options.ts";
 import {
   type BundleCensusRow,
   bundleKey,
@@ -30,8 +43,9 @@ import {
   censusRowOf,
   effectiveSessionOptions,
   phaseExpectations,
-  SESSION_POLICIES,
 } from "./helpers/census-table.ts";
+import { mirrorRoot, openMirrorComponent } from "./helpers/mirror.ts";
+import { familyRouting } from "./helpers/session-routing.ts";
 
 const MODELS_ROOT = new URL("../../../models/", import.meta.url);
 
@@ -40,15 +54,23 @@ const QAT_Q4_0 = "karume-gemma4-qat";
 const REGULAR = "karume-gemma4";
 
 /**
- * The seats a level of `numerics` resolves to (the rest are approximation options, each its own key
- * of the manifest vocabulary).
+ * The settings a row's bundle comes from: its approximation seats, each its own key of the manifest
+ * vocabulary, and the level of `numerics` its resolved seats come from (linear and attention at
+ * `reorder` where their reduction is parallel). A row names no other resolved seat.
  */
-const RESOLVED_SEATS: ReadonlySet<string> = new Set([
-  "linearGemvReduce",
-  "stateAttentionReduce",
-  "linearGemvPlanes",
-  "rmsNormReduce",
-]);
+const rowSettings = (seats: CensusSeats): SessionOverrides => {
+  const { linearGemvReduce, stateAttentionReduce, linearGemvPlanes, rmsNormReduce, ...options } =
+    seats;
+  assert(linearGemvPlanes === undefined && rmsNormReduce === undefined, bundleKey(seats));
+  const ops = {
+    ...(linearGemvReduce === undefined ? {} : { linear: "reorder" as const }),
+    ...(stateAttentionReduce === undefined ? {} : { attention: "reorder" as const }),
+  };
+  return {
+    ...sessionSpecOptions(options),
+    ...(Object.keys(ops).length === 0 ? {} : { numerics: { ops } }),
+  };
+};
 
 /** Lists every (component, phase) of the rows. */
 const phasesOf = (row: BundleCensusRow): readonly (readonly [string, string])[] =>
@@ -57,17 +79,10 @@ const phasesOf = (row: BundleCensusRow): readonly (readonly [string, string])[] 
   );
 
 describe("consistency of the census table rows (no GPU, no assets)", () => {
-  it("each row's bundle is made of seats the family accepts, holds no reference value, and is not the reference bundle (empty)", () => {
+  it("each row's bundle holds no reference value, and is not the reference bundle (empty)", () => {
     for (const row of CENSUS_TABLE) {
       const where = `${row.family} [${bundleKey(row.seats)}]`;
-      const policy: Readonly<Record<string, boolean>> = SESSION_POLICIES[row.family];
       for (const [seat, value] of Object.entries(row.seats)) {
-        // A resolved form comes from the family's `numerics`, an approximation from its own key.
-        const key = RESOLVED_SEATS.has(seat) ? "numerics" : seat;
-        assert(
-          Object.hasOwn(policy, key) && policy[key],
-          `${where}: the family does not accept ${key} (seat ${seat})`,
-        );
         assert(
           value !== (SEAT_REFERENCE as Readonly<Record<string, unknown>>)[seat],
           `${where}: seat ${seat} is written at its reference value`,
@@ -131,9 +146,11 @@ describe("the table's key is determined by the effective settings obtained by pa
     const where = "census: gemma4 e2b";
     const declared: SessionSpec = { numerics: { level: "reorder" } };
     const effective = effectiveSessionOptions("gemma4", declared, {}, where);
-    // The resolution the table uses and the value gemma's entry (`resolveGemmaSessionOptions`)
-    // passes to the Session are the same single path.
-    assertEquals(effective, resolveGemmaSessionOptions(declared, {}, where));
+    // The composition the table uses is the one gemma's entry (`resolveSessionOptions`) runs before
+    // it judges the result on the graphs — the judgement accepts or refuses, it never changes the
+    // value.
+    assertEquals(effective, composeSessionOptions(declared, {}, where));
+    assertEquals(GEMMA_SESSION_ROUTING.model.receives, "all");
     assertEquals(
       bundleKey(censusSeats(effective)),
       "linearGemvReduce=parallel,stateAttentionReduce=parallel-fused",
@@ -228,6 +245,83 @@ if (MIRRORS.length === 0) {
       "the check that every distributed bundle has a row in the census table is SKIPped",
   );
 }
+
+/**
+ * The mirror a row's model was counted on: the row's `distribution` when it names one, else the one
+ * mirror that has the model under the row's pipeline.
+ */
+const modelMirror = (row: BundleCensusRow, model: string): readonly [string, Manifest] => {
+  const found = MIRRORS.filter(
+    ([mirror, manifest]) =>
+      (row.distribution === undefined || mirror === row.distribution) &&
+      Object.hasOwn(manifest.models, model) &&
+      manifest.models[model].pipeline.name === row.family,
+  );
+  assert(found.length === 1, `${row.family} ${model}: ${found.length} mirrors for the row`);
+  return found[0];
+};
+
+describe.skipIf(MIRRORS.length === 0)(
+  "the census table's bundles on the distribution mirrors",
+  () => {
+    /**
+     * Fault: give a row an approximation its family's graphs have no place for (`convCompute: "a8"`
+     * on an anima row) — no preset of the row's models accepts the bundle.
+     */
+    it("each row's bundle is accepted on the graphs of a preset of each of its models (the family's routing)", async () => {
+      const graphs = new Map<string, IrGraph>();
+      let judged = 0;
+      for (const row of CENSUS_TABLE) {
+        const settings = rowSettings(row.seats);
+        for (const model of row.models) {
+          const [mirror, manifest] = modelMirror(row, model);
+          const routing = familyRouting(row.family, mirror);
+          const where = `${mirror} ${model} [${bundleKey(row.seats)}]`;
+          const refusals: string[] = [];
+          for (const [quantName, quant] of Object.entries(manifest.models[model].quants)) {
+            const roles = Object.keys(quant.weights).filter((role) => Object.hasOwn(routing, role));
+            const opened = new Map<string, IrGraph>();
+            for (const role of new Set(
+              roles.flatMap((one) => [
+                one,
+                ...(routing[one].lender === undefined ? [] : [routing[one].lender]),
+              ]),
+            )) {
+              const key = `${mirror}/${model}/${role}/${quant.weights[role]}`;
+              let graph = graphs.get(key);
+              if (graph === undefined) {
+                graph = (
+                  await openMirrorComponent(mirrorRoot(mirror), role, { model, quant: quantName })
+                ).graph;
+                graphs.set(key, graph);
+              }
+              opened.set(role, graph);
+            }
+            const receivers = receivingSessions(
+              routing,
+              (role) => {
+                const graph = opened.get(role);
+                assert(graph !== undefined, role);
+                return { graph };
+              },
+              roles,
+            );
+            try {
+              resolveSessionOptions(receivers, {}, settings, `${where} '${quantName}'`);
+              refusals.length = 0;
+              break;
+            } catch (error) {
+              refusals.push(error instanceof Error ? error.message : String(error));
+            }
+          }
+          assertEquals(refusals, [], where);
+          judged += 1;
+        }
+      }
+      assert(judged > 0, "mirrors exist but not a single row was judged");
+    });
+  },
+);
 
 describe.skipIf(MIRRORS.length === 0)(
   "the distribution mirrors' bundles have rows in the census table",

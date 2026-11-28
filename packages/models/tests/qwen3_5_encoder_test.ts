@@ -4,11 +4,10 @@
 // the checks before the run). Numerical correctness is the GPU e2e's (e2e_qwen3_5_encoder_test.ts).
 
 import { describe, it } from "vite-plus/test";
-import { assert, assertEquals, assertRejects, assertStrictEquals, assertThrows } from "@std/assert";
+import { assertEquals, assertRejects, assertStrictEquals, assertThrows } from "@std/assert";
 import type { RunInputs, RunOutputs, SessionOptions, Tensor } from "@karume/runtime";
 import type { GraphOwner } from "../src/hub/components.ts";
 import {
-  QWEN3_5_TEXT_ENCODER_SESSION_POLICY,
   type Qwen3_5Session,
   type Qwen3_5TextComponent,
   Qwen3_5TextEncoder,
@@ -57,6 +56,37 @@ const recipeGraph = (): Graph => ({
       ins: ["embed_tokens.weight", "input_ids"],
       outs: ["embedding"],
       attrs: { padding_idx: -1 },
+      states: {},
+    },
+  ],
+});
+
+/**
+ * The recipe's declaration made complete for the residency plan, with one i8 linear: the embedding
+ * feeds `layers.0.mlp.down_proj` into the output (both i8 weights per-channel, as the recipe stores
+ * them).
+ */
+const withLinear = (graph: Graph): Graph => ({
+  ...graph,
+  initializers: {
+    "embed_tokens.weight": { storage: { codec: "int8-sym", groupSize: WIDTH, rowAxis: 0 } },
+    "layers.0.mlp.down_proj.weight": {
+      storage: { codec: "int8-sym", groupSize: WIDTH, rowAxis: 0 },
+    },
+    "layers.0.mlp.down_proj.bias": { storage: { codec: "f32" } },
+  },
+  values: {
+    ...graph.values,
+    "layers.0.mlp.down_proj.weight": { dtype: "f32", shape: [WIDTH, WIDTH] },
+    "layers.0.mlp.down_proj.bias": { dtype: "f32", shape: [WIDTH] },
+  },
+  nodes: [
+    ...graph.nodes,
+    {
+      op: "linear",
+      ins: ["embedding", "layers.0.mlp.down_proj.weight", "layers.0.mlp.down_proj.bias"],
+      outs: [OUTPUT],
+      attrs: {},
       states: {},
     },
   ],
@@ -347,15 +377,22 @@ describe("Qwen3_5TextEncoder.open", () => {
     assertEquals(stand.sessions, []);
   });
 
-  it("rejects every session declaration (no knob is verified) before building a Session", async () => {
-    assert(Object.values(QWEN3_5_TEXT_ENCODER_SESSION_POLICY).every((accepted) => !accepted));
-    const stand = standIn();
+  /**
+   * The declaration is judged on the graph (`resolveSessionOptions`): `"a8"` has a place on its i8
+   * linear and reaches the Session; `"f16"` cannot run on it and fails before any Session. Fault:
+   * build the Session before the judgement — the f16 case records a Session.
+   */
+  it("judges a session declaration on its graph before building a Session", async () => {
+    const accepted = standIn(withLinear(recipeGraph()));
+    await Qwen3_5TextEncoder.open(accepted.component, gpu, { session: { linearCompute: "a8" } });
+    assertEquals(accepted.sessions, [{ linearCompute: "a8" }]);
+    const refused = standIn(withLinear(recipeGraph()));
     await assertRejects(
-      () => Qwen3_5TextEncoder.open(stand.component, gpu, { session: { linearCompute: "a8" } }),
+      () => Qwen3_5TextEncoder.open(refused.component, gpu, { session: { linearCompute: "f16" } }),
       Error,
-      "session.linearCompute is not supported",
+      `Qwen3_5TextEncoder: linearCompute "f16" cannot run on 'text_encoder': linear [1,T,${WIDTH}] × [${WIDTH},${WIDTH}]`,
     );
-    assertEquals(stand.sessions, []);
+    assertEquals(refused.sessions, []);
   });
 });
 

@@ -132,7 +132,11 @@ import {
   sessionGpuFeatures,
   toAcquireGpuOptions,
 } from "../session/gpu-features.ts";
-import { type FamilySessionPolicy, resolveSessionOptions } from "../session/options.ts";
+import {
+  receivingSessions,
+  resolveSessionOptions,
+  type SessionRouting,
+} from "../session/options.ts";
 import {
   EMBEDDINGGEMMA_PIPELINE_MAJOR,
   EMBEDDINGGEMMA_PIPELINE_NAME,
@@ -330,22 +334,20 @@ export type Assets = {
 };
 
 /**
- * The execution knobs this family accepts (the manifest's quant declaration): none. Each of the
- * distribution's presets runs its storage (the checkpoint's bf16 weights, or the same weights
- * stored as per-row int8) with f32 compute and declares no knob; a declaration is accepted only
- * after it is checked against the reference values, never passed to the runtime silently.
+ * The Sessions the quant's execution settings reach: the model's, and the vision and audio towers'
+ * when a load opens them ({@link PipelineOptions.vision} / {@link PipelineOptions.audio}) — all three
+ * are built with the same settings. Each of the distribution's presets runs its storage (the
+ * checkpoint's bf16 weights, or the same weights stored as per-row int8) with f32 compute and
+ * declares no knob; which (key, value) the graphs accept is derived from them at admission
+ * (`resolveSessionOptions`).
  *
- * NOTE: the `export` is for the tests that cover the acceptance tables of every family and pin the
- * equivalence of the distribution mirror (not on `mod.ts` / the subpath surface — ADR 0008).
+ * NOTE: the `export` is for the mirror tests that judge every quant of the distributions on the
+ * family's own routing (not on `mod.ts` / the subpath surface — ADR 0008).
  */
-export const EMBEDDINGGEMMA_SESSION_POLICY: FamilySessionPolicy = {
-  numerics: false,
-  linearCompute: false,
-  convCompute: false,
-  attentionCompute: false,
-  attentionScoreStorage: false,
-  packedStaticQuantize: false,
-  integerGemv: false,
+export const EMBEDDINGGEMMA_SESSION_ROUTING: SessionRouting = {
+  [MODEL]: { receives: "all" },
+  [VISION]: { receives: "all" },
+  [AUDIO]: { receives: "all" },
 };
 
 /** The graph contract checked at admission. */
@@ -1007,7 +1009,7 @@ type EmbeddingGemmaAdmission = {
   readonly contract: EmbeddingGemmaGraphContract;
   readonly quantName: string;
   readonly quant: Quant;
-  /** The effective settings after the quant declaration passed {@link EMBEDDINGGEMMA_SESSION_POLICY}. */
+  /** The effective settings of the quant declaration, judged on the graphs of the Sessions it reaches ({@link EMBEDDINGGEMMA_SESSION_ROUTING}). */
   readonly sessionOptions: SessionOptions;
   /** The quant declaration plus the features the effective settings need. */
   readonly gpuFeatures: GpuFeaturesSpec | undefined;
@@ -1196,20 +1198,23 @@ const admitEmbeddingGemma = (
       `${OWNER}: the manifest assets of model '${modelName}' have no tokenizer asset '${TOKENIZER}'`,
     );
   }
-  // An unsupported declaration fails before the components are opened (the one implementation
-  // shared by every family).
+  const contract = embeddingGemmaGraphContract(open(MODEL), config);
+  const towers = wantedTowers(OWNER, options);
+  const vision = towers.vision ? admitVision(open, config, contract) : undefined;
+  const audio = towers.audio ? admitAudio(open, config, contract) : undefined;
+  // A declaration the graphs this load builds Sessions for cannot take fails here, on part 0,
+  // before the weight parts are fetched (the one implementation shared by every family).
   const sessionOptions = resolveSessionOptions(
-    EMBEDDINGGEMMA_SESSION_POLICY,
+    receivingSessions(EMBEDDINGGEMMA_SESSION_ROUTING, open, [
+      MODEL,
+      ...(towers.vision ? [VISION] : []),
+      ...(towers.audio ? [AUDIO] : []),
+    ]),
     quant.session,
     {},
     `${OWNER}: quant '${quantName}'`,
   );
   const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, sessionOptions);
-
-  const contract = embeddingGemmaGraphContract(open(MODEL), config);
-  const towers = wantedTowers(OWNER, options);
-  const vision = towers.vision ? admitVision(open, config, contract) : undefined;
-  const audio = towers.audio ? admitAudio(open, config, contract) : undefined;
 
   // MUST: a shared GPU lacking a capability (feature / device limit) fails here — the only family
   // check that can tell before the weights are downloaded (the later check calls the same

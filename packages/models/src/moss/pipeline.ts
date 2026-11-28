@@ -11,7 +11,8 @@
  *
  * - **The preset** is the manifest's: `quant` when given, else the model's `defaultQuant`
  *   (`f32+dit8-a8-attn8-online` in `karume-moss-image` — ADR 0128 decision 1); its knobs are the
- *   ones the quant's `session` declares (`./preset.ts` — `mossPresetOf`).
+ *   ones the quant's `session` declares, judged on the DiT pair's graphs (`./preset.ts` —
+ *   `mossPresetOf`).
  * - **The request defaults** are the manifest's `pipelineConfig` (upstream's — `./config.ts`):
  *   width, height, steps, guidance, shift, and the negative prompt, which fills `negativePrompt`
  *   only while guidance ≠ 1 (at guidance 1 a negative prompt has no effect and is refused when
@@ -62,6 +63,7 @@ import {
 } from "../hub/load-options.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import type { PipelineFusionRules } from "../session/fusion-rules.ts";
+import { type ReceivingSession, receivingSessions } from "../session/options.ts";
 import { parseQwen3_5TokenizerAsset, Qwen3_5Tokenizer } from "../qwen3_5/tokenizer.ts";
 import {
   assertGpuFeaturesGranted,
@@ -87,7 +89,7 @@ import {
   readMossDitAssets,
 } from "./dit-contract.ts";
 import { generateMoss, type MossGenerateRequest, type MossGenerateState } from "./generate.ts";
-import { type MossPreset, mossPresetOf } from "./preset.ts";
+import { MOSS_SESSION_ROUTING, type MossPreset, mossPresetOf } from "./preset.ts";
 import { mossSchedule } from "./sampler.ts";
 import {
   MOSS_TEXT_ENCODER,
@@ -214,7 +216,7 @@ export type FromPretrainedOptions = PipelineOptions &
   FromPretrainedHubOptions &
   FromPretrainedComponentOptions;
 
-/** What the manifest alone settles ({@link mossSelectionOf}). */
+/** What the manifest and the DiT pair's graphs settle ({@link mossSelectionOf}). */
 export type MossSelection = {
   readonly config: MossPipelineConfig;
   readonly quantName: string;
@@ -288,16 +290,18 @@ const assertDefaultSchedule = (config: MossPipelineConfig, dit: MossDitContract)
 };
 
 /**
- * The part of the admission the manifest alone decides (module doc "The preset" and "The request
- * defaults"): the model, its pipeline contract, `pipelineConfig`, the preset (`quant` or
- * `defaultQuant`, its knobs checked against the family table) and the GPU features it needs, and
- * the tokenizer asset's declaration. Every failure is a plain `Error` naming what there is.
+ * The part of the admission the manifest and the DiT pair's graphs decide (module doc "The preset"
+ * and "The request defaults"): the model, its pipeline contract, `pipelineConfig`, the preset
+ * (`quant` or `defaultQuant`, its knobs those its `session` declares, judged on the pair's part 0
+ * — `receivers`, {@link MOSS_SESSION_ROUTING}) and the GPU features it needs, and the tokenizer
+ * asset's declaration. Every failure is a plain `Error` naming what there is.
  *
  * NOTE: `export` is for the host tests and the mirror's e2e (not on a public surface).
  */
 export const mossSelectionOf = (
   manifest: Manifest,
   options: Pick<PipelineOptions, "model" | "quant">,
+  receivers: readonly ReceivingSession[],
 ): MossSelection => {
   const modelName = options.model ?? manifest.defaultModel;
   if (!Object.hasOwn(manifest.models, modelName)) {
@@ -324,7 +328,7 @@ export const mossSelectionOf = (
   }
   const quant = entry.quants[quantName];
   const where = `${OWNER}: quant '${quantName}'`;
-  const preset = mossPresetOf(quantName, quant.session, where);
+  const preset = mossPresetOf(quantName, quant.session, receivers, where);
   const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, preset.dit);
   // The tokenizer arrives after the weights; its declaration is checked before them.
   if (!Object.hasOwn(entry.assets, MOSS_TOKENIZER_ASSET)) {
@@ -346,7 +350,11 @@ const admitMoss = async (
   open: ComponentOpener,
   options: Pick<PipelineOptions, "model" | "quant" | "gpu">,
 ): Promise<MossAdmission> => {
-  const selection = mossSelectionOf(manifest, options);
+  const selection = mossSelectionOf(
+    manifest,
+    options,
+    receivingSessions(MOSS_SESSION_ROUTING, open, [MOSS_DIT, MOSS_DIT_SKIP22]),
+  );
   const { config, quant, gpuFeatures, quantName } = selection;
   if (options.gpu !== undefined) {
     // A shared GPU's missing capability is known now (features are requested only at device

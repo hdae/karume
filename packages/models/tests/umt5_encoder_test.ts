@@ -210,9 +210,11 @@ describe("fromAssets: family admission fails before touching a GPU (with the con
       "have no tokenizer asset 'tokenizer'",
     ],
     [
-      "an execution knob in the quant's session",
+      // The declaration-only graph has no linear; on the distribution's graph (its int8 linears)
+      // `"a8"` has places and is accepted (e2e_option_applicability_mirror_test.ts).
+      "an execution knob the encoder's graph has no place for in the quant's session",
       { quants: { i8: { weights: { text_encoder: "i8" }, session: { linearCompute: "a8" } } } },
-      "session.linearCompute is not supported",
+      "linearCompute \"a8\" has no effect: no op of 'text_encoder' takes it at any input shape",
     ],
   ];
   for (const [label, patch, message] of rejected) {

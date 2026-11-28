@@ -35,7 +35,11 @@ import {
 
 import { settleAbort } from "../concurrency/abort.ts";
 import type { PipelineFusionRules } from "../session/fusion-rules.ts";
-import { type FamilySessionPolicy, resolveSessionOptions } from "../session/options.ts";
+import {
+  receivingSessions,
+  resolveSessionOptions,
+  type SessionRouting,
+} from "../session/options.ts";
 import {
   assertAcquiredGpuCapabilities,
   assertGpuFeaturesGranted,
@@ -112,6 +116,7 @@ import {
   VAE_DECODER_FIRST_32,
   VAE_DECODER_NEXT,
   VAE_DECODER_NEXT_32,
+  WAN_VAE_RECEIVES,
   type WanVaeTile32,
   type WanVaeTile32Contract,
   wanVaeTile32Contract,
@@ -260,31 +265,25 @@ export const planWanGpuGeneration = (
   planWanRequest(request, gpuPromptGate(encoder), layout, config, generation, tile32);
 
 /**
- * The keys this family accepts from the manifest's `session` and explicit overrides (the acceptance
- * table — `session/options.ts`).
- *
- * The three execution-form fields of linear / fused attention are accepted: the distribution's
- * practical preset `f16+dit8-a8-attn8-s16` declares these three (ADR 0120 decisions 1 / 7 — the same
- * declaration as anima's preset of the same name). The four fields of the parallel GEMV and fusion are
- * not accepted — for Wan's DiT graph neither the presets where they would apply nor their numerics
- * have been checked. A declaration of an unaccepted key fails loudly before the weights are fetched
- * (not silently run with the default).
+ * The Sessions the quant's execution settings reach (`session/options.ts`): the DiT's, every key;
+ * the VAE decoders', the conv knob alone ({@link WAN_VAE_RECEIVES}), the 32-latent pair judged with
+ * the decoders that lend them their weights (ADR 0134). The text stage and the I2V encoder run with
+ * the defaults. A declaration the receiving graphs cannot take fails loudly before the weights are
+ * fetched (not silently run with the default).
  *
  * Preset selection is only the existing `quant`; no explicit override for the caller is added to the
- * public surface (ADR 0120 decision 7 — the third argument of `resolveSessionOptions` stays empty. The
- * acceptance table is the same single one, so an override can be added later if requested).
+ * public surface (ADR 0120 decision 7 — the third argument of `resolveSessionOptions` stays empty, so
+ * an override can be added later if requested).
  *
- * NOTE: `export` is for the test that pins coverage of every family's acceptance table (not on the
- * `mod.ts` / subpath surface — ADR 0008).
+ * NOTE: `export` is for the mirror tests that judge every quant of the distributions on the
+ * family's own routing (not on the `mod.ts` / subpath surface — ADR 0008).
  */
-export const WAN_SESSION_POLICY: FamilySessionPolicy = {
-  numerics: false,
-  linearCompute: true,
-  convCompute: true,
-  attentionCompute: true,
-  attentionScoreStorage: true,
-  packedStaticQuantize: false,
-  integerGemv: false,
+export const WAN_SESSION_ROUTING: SessionRouting = {
+  [TRANSFORMER]: { receives: "all" },
+  [VAE_DECODER_FIRST]: { receives: WAN_VAE_RECEIVES },
+  [VAE_DECODER_NEXT]: { receives: WAN_VAE_RECEIVES },
+  [VAE_DECODER_FIRST_32]: { receives: WAN_VAE_RECEIVES, lender: VAE_DECODER_FIRST },
+  [VAE_DECODER_NEXT_32]: { receives: WAN_VAE_RECEIVES, lender: VAE_DECODER_NEXT },
 };
 
 /** The material the family admission ({@link admitWan}) settles. */
@@ -293,8 +292,8 @@ type WanAdmission = {
   readonly quantName: string;
   readonly quant: Quant;
   /**
-   * The effective settings of the quant declaration after the acceptance table
-   * ({@link WAN_SESSION_POLICY} — passed to the DiT Session).
+   * The effective settings of the quant declaration, judged on the receiving graphs
+   * ({@link WAN_SESSION_ROUTING} — passed to the DiT Session, the conv knob to the VAE decoders).
    */
   readonly sessionOptions: SessionOptions;
   readonly gpuFeatures: GpuFeaturesSpec | undefined;
@@ -491,27 +490,6 @@ const admitWan = async (
   // The `"gpu"` path reads the tokenizer asset — without a declaration, fail before fetching umT5
   // (about 5.3 GiB) (its contents are checked by {@link buildWan} once they arrive).
   assertTokenizerDeclared(entry, route, spec.owner);
-  // Unsupported declarations fail before the weight parts are fetched (one function shared by every
-  // family).
-  const sessionOptions = resolveSessionOptions(
-    WAN_SESSION_POLICY,
-    quant.session,
-    {},
-    `${spec.owner}: quant '${quantName}'`,
-  );
-  const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, sessionOptions);
-
-  // MUST: a shared GPU's missing capabilities (feature / device limit) fail here — the only family
-  // check that knows before the weights are downloaded (the later checks call the same functions).
-  if (options.gpu !== undefined) {
-    assertGpuFeaturesGranted(gpuFeatures, options.gpu, `${spec.owner}: quant '${quantName}'`);
-    assertRequiredLimitsSatisfied(
-      quant.requiredLimits,
-      options.gpu.limits,
-      `${spec.owner}: quant '${quantName}'`,
-    );
-  }
-
   const transformer = open(TRANSFORMER);
   const layout = wanVaeChunkLayout(open(VAE_DECODER_FIRST), open(VAE_DECODER_NEXT));
   // The latent channel count is read from the VAE declaration and matched against the descriptor (the
@@ -530,6 +508,31 @@ const admitWan = async (
         spec.owner,
       )
     : undefined;
+  // A declaration the receiving graphs cannot take fails here, on part 0, before the weight parts
+  // are fetched (one function shared by every family).
+  const sessionOptions = resolveSessionOptions(
+    receivingSessions(WAN_SESSION_ROUTING, open, [
+      TRANSFORMER,
+      VAE_DECODER_FIRST,
+      VAE_DECODER_NEXT,
+      ...(vaeTile32 === undefined ? [] : [VAE_DECODER_FIRST_32, VAE_DECODER_NEXT_32]),
+    ]),
+    quant.session,
+    {},
+    `${spec.owner}: quant '${quantName}'`,
+  );
+  const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, sessionOptions);
+
+  // MUST: a shared GPU's missing capabilities (feature / device limit) fail here — the only family
+  // check that knows before the weights are downloaded (the later checks call the same functions).
+  if (options.gpu !== undefined) {
+    assertGpuFeaturesGranted(gpuFeatures, options.gpu, `${spec.owner}: quant '${quantName}'`);
+    assertRequiredLimitsSatisfied(
+      quant.requiredLimits,
+      options.gpu.limits,
+      `${spec.owner}: quant '${quantName}'`,
+    );
+  }
   const ropeBase = parseWanRopeBase(await readWholeAsset(transformer.asset(ROPE_BASE)));
   const dit = ditContract(
     transformer,

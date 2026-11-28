@@ -105,7 +105,11 @@ import {
   sessionGpuFeatures,
   toAcquireGpuOptions,
 } from "../session/gpu-features.ts";
-import { type FamilySessionPolicy, resolveSessionOptions } from "../session/options.ts";
+import {
+  receivingSessions,
+  resolveSessionOptions,
+  type SessionRouting,
+} from "../session/options.ts";
 import { withSession } from "../session/with-session.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import {
@@ -629,27 +633,19 @@ export const assertTiledBert = (tiled: TiledBert, phonemes: number): void => {
 };
 
 /**
- * The execution knobs sbv2 accepts (the manifest's quant declaration). The merge rule (explicit >
- * declared > runtime default), the value ranges, the combinations and the classification of the
- * thrown type are held by `resolveSessionOptions`, shared by every family; this only decides the
- * acceptance set. There is no explicit override (the construction options have no field for
- * execution knobs).
+ * The Sessions the quant's execution settings reach: front and voice. `text_encoder` is always built
+ * with the default execution form (module doc "the low-precision knobs apply only to front / voice").
+ * The merge rule (explicit > declared > runtime default), the value ranges, the combinations, which
+ * (key, value) the two graphs accept and the classification of the thrown type are held by
+ * `resolveSessionOptions`, shared by every family. There is no explicit override (the construction
+ * options have no field for execution knobs).
  *
- * Only `linearCompute` is accepted because it is the one field the distribution (`i8-a8`) declares
- * and that was confirmed against the reference values (the other fields are combinations for which
- * neither an effective slot in sbv2's graphs nor the numbers have been confirmed).
- *
- * NOTE: `export` so the equivalence test runs every quant of the mirror through the same table (not
- * exposed on `mod.ts` / the subpath surface — ADR 0008).
+ * NOTE: `export` so the mirror tests judge every quant of the distributions on the family's own
+ * routing (not exposed on `mod.ts` / the subpath surface — ADR 0008).
  */
-export const SBV2_SESSION_POLICY: FamilySessionPolicy = {
-  numerics: false,
-  linearCompute: true,
-  convCompute: false,
-  attentionCompute: false,
-  attentionScoreStorage: false,
-  packedStaticQuantize: false,
-  integerGemv: false,
+export const SBV2_SESSION_ROUTING: SessionRouting = {
+  [FRONT]: { receives: "all" },
+  [VOICE]: { receives: "all" },
 };
 
 /** Material settled by the family admission ({@link admitSbv2}). */
@@ -658,8 +654,8 @@ type Sbv2Admission = {
   readonly quantName: string;
   readonly quant: Quant;
   /**
-   * The effective settings of the quant declaration passed through the acceptance table
-   * ({@link SBV2_SESSION_POLICY}).
+   * The effective settings of the quant declaration, judged on the graphs of front and voice
+   * ({@link SBV2_SESSION_ROUTING}).
    */
   readonly sessionOptions: SessionOptions;
   /**
@@ -724,20 +720,19 @@ const admitSbv2 = (
     );
   }
   const quant = entry.quants[quantName];
-  // Unsupported declarations fail before opening the components (= before fetching the weight
-  // parts) (the one function shared by every family).
+  // Check in this hook that all 3 components can be opened (the supplier is the same one as later —
+  // a role that is not open fails loudly). The comparison of graph widths needs the table bytes,
+  // so it stays in {@link buildSbv2State}.
+  for (const key of COMPONENT_KEYS) open(key);
+  // A declaration the graphs of front and voice cannot take fails here, on part 0, before the
+  // weight parts are fetched (the one function shared by every family).
   const sessionOptions = resolveSessionOptions(
-    SBV2_SESSION_POLICY,
+    receivingSessions(SBV2_SESSION_ROUTING, open, COMPONENT_KEYS),
     quant.session,
     {},
     `sbv2.Pipeline: quant '${quantName}'`,
   );
   const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, sessionOptions);
-
-  // Check in this hook that all 3 components can be opened (the supplier is the same one as later —
-  // a role that is not open fails loudly). The comparison of graph widths needs the table bytes,
-  // so it stays in {@link buildSbv2State}.
-  for (const key of COMPONENT_KEYS) open(key);
 
   // MUST: fail here on missing capabilities of a shared GPU (feature / device limit) — unlike the
   // case where the pipeline acquires its own, there is no reason to wait for `acquireGpu`, and

@@ -1,13 +1,14 @@
 // A check that, for **every model × every quant** of the distribution mirrors
-// (`models/*/karume.json`), the shared composition `resolveSessionOptions(family policy,
-// quant.session, {})` returns the same `SessionOptions` as the mapping before the unification (no
-// GPU and no weights needed — it only reads manifests).
+// (`models/*/karume.json`), the shared resolution `resolveSessionOptions(receiving Sessions,
+// quant.session, {})` — the receiving Sessions the family's routing gives, judged on part 0 of each
+// component's container — returns the same `SessionOptions` as the mapping before the unification
+// (no GPU and no weight block needed — it reads the manifests and the graphs' declarations).
 //
 // Before the unification, the 7 families other than gemma passed `toSessionOptions(quant.session)`
 // straight to the Session, and gemma, given an explicit `{}`, copied the declaration's 4 fields as
 // they were (= the same values as `toSessionOptions` for an accepted declaration). If the two agree
 // here, the settings that reach the Session have not moved by a single byte = the grounds that the
-// existing reference values (sha rows) do not move. If the policy refuses the declaration of even
+// existing reference values (sha rows) do not move. If the judgement refuses the declaration of even
 // one quant, that fails here as a regression that makes already-distributed assets unreadable.
 //
 // It also checks that the features every family requests from the GPU (`sessionGpuFeatures` —
@@ -22,51 +23,16 @@ import { isNotFound, readDir, readTextFile } from "@karume/test-support/fs";
 import { test } from "vite-plus/test";
 import { assertEquals } from "@std/assert";
 import { type Manifest, parseManifest } from "@karume/hub";
-import { ANIMA_SESSION_POLICY } from "../../models/src/anima/pipeline.ts";
-import { BIREFNET_SESSION_POLICY } from "../../models/src/birefnet/pipeline.ts";
-import { DEPTH_ANYTHING_SESSION_POLICY } from "../../models/src/depth-anything/pipeline.ts";
-import { EMBEDDINGGEMMA_SESSION_POLICY } from "../../models/src/embeddinggemma/pipeline.ts";
-import {
-  GEMMA_SESSION_POLICY,
-  resolveGemmaSessionOptions,
-} from "../../models/src/gemma/session-options.ts";
-import { IRODORI_SESSION_POLICY } from "../../models/src/irodori/admission.ts";
-import { MOSS_SESSION_POLICY } from "../../models/src/moss/preset.ts";
-import { SBV2_SESSION_POLICY } from "../../models/src/sbv2/pipeline.ts";
+import type { IrGraph } from "../../runtime/src/format/ir.ts";
+import type { ContainerManifest } from "../../runtime/tests/helpers/container-graph.ts";
 import { sessionGpuFeatures } from "../../models/src/session/gpu-features.ts";
-import {
-  type FamilySessionPolicy,
-  resolveSessionOptions,
-  toSessionOptions,
-} from "../../models/src/session/options.ts";
-import { SIGLIP2_SESSION_POLICY } from "../../models/src/siglip2/pipeline.ts";
-import { UMT5_ENCODER_SESSION_POLICY } from "../../models/src/umt5/encoder.ts";
-import { WAN_SESSION_POLICY } from "../../models/src/wan/family.ts";
+import { resolveSessionOptions, toSessionOptions } from "../../models/src/session/options.ts";
+import { presetReceivers } from "./helpers/preset-receivers.ts";
 
 const MODELS_ROOT = new URL("../../../models/", import.meta.url);
 
-/**
- * The manifest's pipeline name → the family's policy.
- *
- * MUST: an unknown pipeline name fails rather than SKIPs — if this check silently left out a new
- * family on the day its mirror is added, a policy that has not caught up (one that refuses
- * already-distributed declarations) would go unseen.
- */
-const POLICIES: Readonly<Record<string, FamilySessionPolicy>> = {
-  anima: ANIMA_SESSION_POLICY,
-  birefnet: BIREFNET_SESSION_POLICY,
-  "depth-anything": DEPTH_ANYTHING_SESSION_POLICY,
-  embeddinggemma: EMBEDDINGGEMMA_SESSION_POLICY,
-  gemma4: GEMMA_SESSION_POLICY,
-  "gemma4-qat": GEMMA_SESSION_POLICY,
-  irodori: IRODORI_SESSION_POLICY,
-  "moss-image": MOSS_SESSION_POLICY,
-  sbv2: SBV2_SESSION_POLICY,
-  siglip2: SIGLIP2_SESSION_POLICY,
-  "umt5-encoder": UMT5_ENCODER_SESSION_POLICY,
-  // Wan2.2 TI2V reads the Wan family's policy (the family admission — `family.ts`).
-  "wan-ti2v": WAN_SESSION_POLICY,
-};
+/** The owner of the published distributions: a cross-repo reference `hdae/<name>` is `models/<name>`. */
+const MIRROR_OWNER = "hdae";
 
 /**
  * Reads one mirror's manifest (`undefined` when there is none).
@@ -74,22 +40,28 @@ const POLICIES: Readonly<Record<string, FamilySessionPolicy>> = {
  * MUST: anything other than NotFound propagates — folding an I/O failure into "no mirror" would
  * turn a check that never ran green under the guise of a SKIP.
  */
-const readMirror = async (dir: URL): Promise<Manifest | undefined> => {
+const readMirror = async (
+  dir: URL,
+): Promise<readonly [Manifest, ContainerManifest] | undefined> => {
   try {
-    return parseManifest(await readTextFile(new URL("karume.json", dir)));
+    const text = await readTextFile(new URL("karume.json", dir));
+    return [parseManifest(text), JSON.parse(text)];
   } catch (cause) {
     if (isNotFound(cause)) return undefined;
     throw cause;
   }
 };
 
-const listMirrors = async (): Promise<readonly (readonly [string, Manifest])[]> => {
-  const mirrors: (readonly [string, Manifest])[] = [];
+/** Each mirror: its directory name, its parsed manifest and the same manifest as the graph reader reads it. */
+const listMirrors = async (): Promise<
+  readonly (readonly [string, Manifest, ContainerManifest])[]
+> => {
+  const mirrors: (readonly [string, Manifest, ContainerManifest])[] = [];
   try {
     for await (const entry of readDir(MODELS_ROOT)) {
       if (!entry.isDirectory) continue;
-      const manifest = await readMirror(new URL(`${entry.name}/`, MODELS_ROOT));
-      if (manifest !== undefined) mirrors.push([entry.name, manifest]);
+      const read = await readMirror(new URL(`${entry.name}/`, MODELS_ROOT));
+      if (read !== undefined) mirrors.push([entry.name, ...read]);
     }
   } catch (cause) {
     if (!isNotFound(cause)) throw cause;
@@ -106,27 +78,28 @@ if (MIRRORS.length === 0) {
 }
 
 test.skipIf(MIRRORS.length === 0)(
-  "for every quant of the distribution mirrors, the shared composition returns the same SessionOptions as the pre-unification mapping",
-  () => {
+  "for every quant of the distribution mirrors, the shared resolution returns the same SessionOptions as the pre-unification mapping",
+  async () => {
+    const mirrors = new Map<string, URL>(
+      MIRRORS.map(([name]) => [`${MIRROR_OWNER}/${name}`, new URL(`${name}/`, MODELS_ROOT)]),
+    );
     let checked = 0;
-    for (const [mirror, manifest] of MIRRORS) {
+    for (const [mirror, manifest, raw] of MIRRORS) {
+      // Every receiving Session of a preset, as a load that opens all of them judges it (an unknown
+      // pipeline name fails in the family routing lookup rather than SKIPs).
+      const source = {
+        root: new URL(`${mirror}/`, MODELS_ROOT),
+        manifest: raw,
+        mirrors,
+        cache: new Map<string, IrGraph>(),
+      };
       for (const [modelName, entry] of Object.entries(manifest.models)) {
         const family = entry.pipeline.name;
-        if (!Object.hasOwn(POLICIES, family)) {
-          throw new Error(
-            `${mirror}: this check has no policy for pipeline '${family}' (add it to POLICIES)`,
-          );
-        }
-        const policy = POLICIES[family];
         for (const [quantName, quant] of Object.entries(entry.quants)) {
           const where = `${mirror} ${modelName} '${quantName}'`;
-          const resolved = resolveSessionOptions(policy, quant.session, {}, where);
+          const receivers = await presetReceivers(source, family, modelName, quant.weights);
+          const resolved = resolveSessionOptions(receivers, quant.session, {}, where);
           assertEquals(resolved, toSessionOptions(quant.session), where);
-          if (policy === GEMMA_SESSION_POLICY) {
-            // The wrapper gemma's entry point actually calls gives the same value (the way
-            // resolveGemmaSessionOptions is called is unchanged).
-            assertEquals(resolveGemmaSessionOptions(quant.session, {}, where), resolved, where);
-          }
           assertEquals(sessionGpuFeatures(quant.gpuFeatures, resolved), quant.gpuFeatures, where);
           checked++;
         }

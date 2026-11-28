@@ -134,7 +134,11 @@ import {
   toAcquireGpuOptions,
 } from "../session/gpu-features.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
-import { type FamilySessionPolicy, resolveSessionOptions } from "../session/options.ts";
+import {
+  receivingSessions,
+  resolveSessionOptions,
+  type SessionRouting,
+} from "../session/options.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import {
   type FromPretrainedComponentOptions,
@@ -393,28 +397,15 @@ type DepthAnythingState = {
 };
 
 /**
- * The execution knobs depth-anything accepts (the manifest's quant declaration). The merge rule
- * (explicit > declared > runtime default), value ranges, combinations and the classification of the
- * thrown types are owned by `resolveSessionOptions`, shared by every family; this only decides the
- * accepted set. There is no explicit override (the construction options have no execution-knob
- * field).
+ * The Session the quant's execution settings reach: the depth graph's, the family's one graph. The merge rule (explicit > declared >
+ * runtime default), value ranges, combinations, which (key, value) the graph accepts and the
+ * classification of the thrown types are owned by `resolveSessionOptions`, shared by every family.
+ * There is no explicit override (the construction options have no execution-knob field).
  *
- * No key is accepted because the distribution has only the f32 default path and no quant that
- * declares execution knobs (when a declaration appears, check it against the reference values
- * before accepting it — do not silently pass it to the runtime).
- *
- * NOTE: the `export` is for the equivalence test that runs every quant of the mirror through the
- * same table (not exposed on `mod.ts` / the subpath surface — ADR 0008).
+ * NOTE: the `export` is for the mirror tests that judge every quant of the distributions on the
+ * family's own routing (not exposed on `mod.ts` / the subpath surface — ADR 0008).
  */
-export const DEPTH_ANYTHING_SESSION_POLICY: FamilySessionPolicy = {
-  numerics: false,
-  linearCompute: false,
-  convCompute: false,
-  attentionCompute: false,
-  attentionScoreStorage: false,
-  packedStaticQuantize: false,
-  integerGemv: false,
-};
+export const DEPTH_ANYTHING_SESSION_ROUTING: SessionRouting = { [DEPTH]: { receives: "all" } };
 
 /** What the family admission ({@link admitDepthAnything}) settles. */
 type DepthAnythingAdmission = {
@@ -422,8 +413,8 @@ type DepthAnythingAdmission = {
   readonly quantName: string;
   readonly quant: Quant;
   /**
-   * The effective settings after passing the quant declaration through the acceptance table
-   * ({@link DEPTH_ANYTHING_SESSION_POLICY}).
+   * The effective settings of the quant declaration, judged on the depth's graph
+   * ({@link DEPTH_ANYTHING_SESSION_ROUTING}).
    */
   readonly sessionOptions: SessionOptions;
   /**
@@ -484,17 +475,17 @@ const admitDepthAnything = (
     );
   }
   const quant = entry.quants[quantName];
-  // Unsupported declarations fail before components are opened (= before weight parts are fetched;
-  // one path shared by every family).
+  const depth = open(DEPTH);
+  // A declaration the depth graph cannot take fails here, on part 0, before any weight part is
+  // fetched (one path shared by every family).
   const sessionOptions = resolveSessionOptions(
-    DEPTH_ANYTHING_SESSION_POLICY,
+    receivingSessions(DEPTH_ANYTHING_SESSION_ROUTING, open, [DEPTH]),
     quant.session,
     {},
     `depthAnything.Pipeline: quant '${quantName}'`,
   );
   const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, sessionOptions);
 
-  const depth = open(DEPTH);
   // Match the graph declaration against pipelineConfig. Checking that there is exactly one input
   // and one output matters because, if another export that also emits intermediate-stage depth got
   // mixed in, the later steps that pick by position would silently read other values as depth.

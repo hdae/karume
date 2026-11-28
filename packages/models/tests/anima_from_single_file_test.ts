@@ -94,6 +94,39 @@ const linearGraph = (w: string, b: string, rows = 2, k = 2): IrDeclaration =>
     nodes: [{ op: "linear", ins: ["x", w, b], outs: ["y"], attrs: {} }],
   });
 
+/**
+ * The transformer's graph: {@link linearGraph}'s linear beside one fused attention of head depth 8
+ * over its own inputs — a place for each knob of `bf16-c16` (`linearCompute` and
+ * `attentionCompute` `"f16"`), which admission judges on the transformer's graph. The attention has
+ * no initializer, so nothing of the file maps to it.
+ */
+const transformerGraph = (w: string, b: string): IrDeclaration =>
+  parseIrDeclarationValue({
+    format: "karume-ir",
+    version: 2,
+    requires: { ops: ["attention", "linear"] },
+    symbols: [],
+    inputs: [
+      { name: "x", dtype: "f32", shape: [2, 2] },
+      { name: "q", dtype: "f32", shape: [1, 1, 4, 8] },
+      { name: "k", dtype: "f32", shape: [1, 1, 4, 8] },
+      { name: "v", dtype: "f32", shape: [1, 1, 4, 8] },
+    ],
+    outputs: ["y", "o"],
+    initializers: { [w]: {}, [b]: {} },
+    values: {
+      [w]: { dtype: "f32", shape: [2, 2] },
+      [b]: { dtype: "f32", shape: [2] },
+      y: { dtype: "f32", shape: [2, 2] },
+      o: { dtype: "f32", shape: [1, 1, 4, 8] },
+    },
+    states: {},
+    nodes: [
+      { op: "linear", ins: ["x", w, b], outs: ["y"], attrs: {} },
+      { op: "attention", ins: ["q", "k", "v"], outs: ["o"], attrs: { scale: 0.25 } },
+    ],
+  });
+
 const f32Bytes = (values: readonly number[]): Uint8Array<ArrayBuffer> =>
   new Uint8Array(Float32Array.from(values).buffer);
 
@@ -336,15 +369,36 @@ const CONTAINERS = {
   ),
   transformerI8: await serveContainer(
     "test/transformer/model.i8",
-    weighted("transformer", TRANSFORMER_W, TRANSFORMER_B, "int8-sym", [ROPE_ASSET]),
+    weighted(
+      "transformer",
+      TRANSFORMER_W,
+      TRANSFORMER_B,
+      "int8-sym",
+      [ROPE_ASSET],
+      transformerGraph(TRANSFORMER_W, TRANSFORMER_B),
+    ),
   ),
   transformerF16: await serveContainer(
     "test/transformer/model.f16",
-    weighted("transformer", TRANSFORMER_W, TRANSFORMER_B, "f16", [ROPE_ASSET]),
+    weighted(
+      "transformer",
+      TRANSFORMER_W,
+      TRANSFORMER_B,
+      "f16",
+      [ROPE_ASSET],
+      transformerGraph(TRANSFORMER_W, TRANSFORMER_B),
+    ),
   ),
   transformerBf16: await serveContainer(
     "test/transformer/model.bf16",
-    weighted("transformer", TRANSFORMER_W, TRANSFORMER_B, "bf16", [ROPE_ASSET]),
+    weighted(
+      "transformer",
+      TRANSFORMER_W,
+      TRANSFORMER_B,
+      "bf16",
+      [ROPE_ASSET],
+      transformerGraph(TRANSFORMER_W, TRANSFORMER_B),
+    ),
   ),
   // Referenced only by the entries of the refusals that need them.
   transformerI2: await serveContainer(

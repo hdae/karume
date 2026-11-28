@@ -400,7 +400,13 @@ for (const family of ["gemma4", "gemma4-qat"] as const) {
             family === "gemma4"
               ? Pipeline.fromPretrained(noWeightsSource, { quant: "unsupported" })
               : gemma4QatMobile.Pipeline.fromPretrained(noWeightsSource, { quant: "unsupported" });
-          await assertRejects(loadUnsupported, Error, "session.linearCompute is not supported");
+          // The target's int4 weights cannot run f16 compute (w4a16 is not implemented): refused on
+          // part 0 of the target, before any weight part.
+          await assertRejects(
+            loadUnsupported,
+            Error,
+            "linearCompute \"f16\" cannot run on 'model': linear ",
+          );
           if (family === "gemma4-qat") {
             await assertRejects(
               () =>

@@ -143,4 +143,57 @@ A combination that breaks a requirement fails at Session construction.
   `{ ops: { attention: "exact" } }` keeps the levels the preset declares for the other op kinds
   (`resolveSessionOptions` in `packages/models/src/session/options.ts`).
 - The check of the combination runs on the composed settings, not on the declaration alone.
-- A family accepts `numerics` only where its policy table says so. Today that is Gemma 4.
+- The composed settings are then judged on the graphs of the Sessions that receive them
+  ([below](#which-options-a-graph-accepts)); no family keeps a table of the keys it accepts.
+
+## Which options a graph accepts
+
+A pipeline judges the composed settings at admission, on part 0 of each component whose Session
+receives them, before any weight part is fetched (`resolveSessionOptions` in
+`packages/models/src/session/options.ts`, over `sessionOptionApplicability` of `@karume/runtime`).
+
+- **What is judged.** Each named approximation set to a value other than its reference value:
+  `linearCompute`, `convCompute`, `attentionCompute`, `attentionScoreStorage`, `packedStaticQuantize`,
+  `integerGemv` (and `fullStateStorage`, which the runtime function judges; it is not in the manifest
+  vocabulary). `numerics` is not judged: a level admits strategies and demands none. A reference
+  value (`"f32"`, `false`) selects nothing and is accepted.
+- **Per Session, per (key, value).** From static facts only — op kinds, weight storage (from
+  `planWeightResidency`), n / k / group, and the dimensions the declaration fixes — a value has
+  places (the ops it selects a kernel for at some binding) and may have a refusal (a combination no
+  kernel implements, or a guard the static dimensions already break). A symbolic dimension can take
+  any value at some binding: a place counts where some value gives one, and a refusal that reads it is
+  left to the first run.
+- **The union rule.** A value is refused when any Session that receives the key has a refusal;
+  otherwise it is accepted when at least one of them has a place, and refused when none has (it
+  would change nothing).
+- **Routing.** A family states which of its components receive which keys (its `*_SESSION_ROUTING`);
+  a component it does not list is built with the runtime defaults. Wan's VAE decoders receive
+  `convCompute` alone; a text stage receives nothing. A component that borrows weights is judged
+  with its lender's graph: it binds the lender's resident record, its storage class and the conv3d
+  w8a8 layout the lender's upload gave it.
+- **Refusals**, read from the functions execution refuses with: for linear, `linearComputeViolation`
+  (i2 storage computes in f32 only; f16 compute on i8 or i4 storage; under the i8a8 path, k above
+  131,072 on i8 storage, a group above 2,113,664 or more than 2³² − 1 weight elements on i4 storage);
+  for fused attention, `fusedAttentionViolation` on the route of the static dimensions (a8 with a
+  mask, with a band, with GQA when both head counts are static, with a head depth D or a **static**
+  key length N above 131,072 — a symbolic N is left to the first run); for the states form and the
+  readonly form, any value but `"f32"` of either attention option; for the full state slots, f16
+  storage with an odd static depth.
+- **Places.** `linearCompute: "a8"`: the linears the i8a8 path takes; `"f16"`: the float-stored
+  linears. `convCompute: "a8"`: the conv3d nodes whose int8 weight the w8a8 kernel takes.
+  `attentionCompute: "a8"`: the fused attentions where ①QK or ③PV takes the i8a8 stage at some
+  binding; `"f16"`: every fused attention. `attentionScoreStorage`: the fused attentions whose shape
+  condition holds at some binding. `packedStaticQuantize`: the `static_quantize` values the fusion
+  pass hands over as packed int8 — its own decision from its first scan, under the fusion context a
+  Session with these settings builds, planned at bindings where every symbol takes one value from 1 to
+  8 (a symbol that is the whole last dimension of a linear's activation takes that linear's k);
+  `integerGemv`: among their readers, the linears that read them with the integer GEMV.
+- **The same on every device.** A place that reads a geometry profile (the packed pairing) counts
+  when the default profile or any built-in profile gives one. A profile injected with
+  `acquireGpu({ geometryProfile })` is not read: an injected table that adds a packed row for a shape
+  no built-in table has is not seen by admission.
+- **Messages and types.** A refusal names the family's subject, the key, the value and the reason:
+  `<where>: <key> "<value>" cannot run on '<component>': <the runtime's refusal>`, or
+  `<where>: <key> "<value>" has no effect: no op of '<component>' takes it at any input shape`. It is
+  an `Error` when the declaration alone is refused the same way, and a `ModelInputError` when it is
+  refused only with the explicit options.

@@ -129,7 +129,12 @@ import {
   type PipelineFusionRules,
   withFusionRules,
 } from "../session/fusion-rules.ts";
-import { type FamilySessionPolicy, resolveSessionOptions } from "../session/options.ts";
+import {
+  composeSessionOptions,
+  receivingSessions,
+  resolveSessionOptions,
+  type SessionRouting,
+} from "../session/options.ts";
 import { vaeDecoderFusionRules } from "../vae/fusion-rules.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
 import { settleReleasedMemory } from "../session/settle-released-memory.ts";
@@ -400,27 +405,15 @@ export const latentSnapshot =
   (): LatentSnapshot => ({ data: new Float32Array(latents), shape: [...shape] });
 
 /**
- * Execution knobs Anima accepts (both from the manifest's quant declaration and explicit options).
- * Precedence, value ranges, combinations and the classification of the thrown type are held by the
- * cross-family `resolveSessionOptions`; this only decides the accepted set.
+ * The Session the quant's execution settings and the explicit options reach: the transformer's (the
+ * text encoder, the conditioner and the VAE run with the defaults — `animaStageSessionOptions`).
+ * Precedence, value ranges, combinations, which (key, value) the graph accepts and the
+ * classification of the thrown type are held by the cross-family `resolveSessionOptions`.
  *
- * It accepts the three fields for the execution form of linear / fused attention and not the four
- * for parallel GEMV and fusion — only the former are declared by the distribution and confirmed by
- * reference values; the latter (knobs added for Gemma's decode) are combinations whose effect and
- * numerics have not been confirmed on Anima's graphs.
- *
- * NOTE: `export` is so that the equivalence test runs every quant of the mirror through the same
- * table (not exposed on `mod.ts` / the subpath surface — ADR 0008).
+ * NOTE: `export` is so that the mirror tests judge every quant of the distributions on the family's
+ * own routing (not exposed on `mod.ts` / the subpath surface — ADR 0008).
  */
-export const ANIMA_SESSION_POLICY: FamilySessionPolicy = {
-  numerics: false,
-  linearCompute: true,
-  convCompute: false,
-  attentionCompute: true,
-  attentionScoreStorage: true,
-  packedStaticQuantize: false,
-  integerGemv: false,
-};
+export const ANIMA_SESSION_ROUTING: SessionRouting = { [TRANSFORMER]: { receives: "all" } };
 
 /**
  * Construction options (shared by {@link Pipeline.fromAssets} /
@@ -1068,8 +1061,8 @@ type AnimaAdmission = {
   readonly quantName: string;
   readonly quant: Quant;
   /**
-   * Effective settings combining explicit options and the quant declaration
-   * ({@link ANIMA_SESSION_POLICY}).
+   * Effective settings combining explicit options and the quant declaration, judged on the
+   * transformer's graph ({@link ANIMA_SESSION_ROUTING}).
    */
   readonly sessionOptions: SessionOptions;
   /**
@@ -1269,8 +1262,9 @@ export class Pipeline {
       loaded,
       selection,
       COMPONENT_KEYS,
-      async () => {
+      async (open) => {
         const admitted = Pipeline.#admit(loaded.manifest, buildOptions);
+        Pipeline.#judge(admitted, open, buildOptions);
         // The `requiredLimits` the distribution declares are checked here **before the weight parts
         // are fetched** (ADR 0089 decision 5 — the limits of a shared GPU, or the adapter's
         // measured values on the path that acquires its own).
@@ -1304,10 +1298,11 @@ export class Pipeline {
    *
    * NOTE: it takes no graph because this family has no "graph declaration × pipelineConfig"
    * comparison at construction (`planDynDit` derives the patch geometry and rope per resolution at
-   * generation). Parsing the assets (two tokenizers / the rope base table) cannot live in this hook
-   * either — at admission only the **declarations** of the assets (name → role, logical length) are
-   * at hand, not the bytes (waiting for them would lose the position before the weight prefetch),
-   * so it stays in {@link Pipeline.#build}.
+   * generation); the judgement of the settings on the transformer's graph is the step after it,
+   * {@link Pipeline.#judge}. Parsing the assets (two tokenizers / the rope base table) cannot live
+   * in this hook either — at admission only the **declarations** of the assets (name → role,
+   * logical length) are at hand, not the bytes (waiting for them would lose the position before the
+   * weight prefetch), so it stays in {@link Pipeline.#build}.
    */
   static #admit(manifest: Manifest, options: PipelineOptions): AnimaAdmission {
     // Abort checks sit at **the boundaries between steps** (each step is indivisible — there is no
@@ -1348,10 +1343,10 @@ export class Pipeline {
     }
     const quant = entry.quants[quantName];
     // Explicit > quant declaration > runtime default (one implementation shared by every family).
-    // Unsupported declarations and wrong explicit options both fail here (before the weight parts
-    // are fetched).
-    const sessionOptions = resolveSessionOptions(
-      ANIMA_SESSION_POLICY,
+    // Invalid values and combinations fail here, before any component is opened; what the
+    // transformer's graph cannot take fails in {@link Pipeline.#judge}, on its part 0, before the
+    // weight parts are fetched.
+    const sessionOptions = composeSessionOptions(
       quant.session,
       options,
       `anima.Pipeline: quant '${quantName}'`,
@@ -1379,6 +1374,21 @@ export class Pipeline {
     }
 
     return { config, quantName, quant, sessionOptions, gpuFeatures, residency };
+  }
+
+  /**
+   * Judges the admitted settings on the transformer's graph (its part 0 — the one Session that
+   * receives them, {@link ANIMA_SESSION_ROUTING}): a value it cannot run, or one with no place in
+   * it, fails here, before the weight parts are fetched (the same function as every family,
+   * `resolveSessionOptions`, which composes the same value `#admit` did).
+   */
+  static #judge(admitted: AnimaAdmission, open: ComponentOpener, options: PipelineOptions): void {
+    resolveSessionOptions(
+      receivingSessions(ANIMA_SESSION_ROUTING, open, [TRANSFORMER]),
+      admitted.quant.session,
+      options,
+      `anima.Pipeline: quant '${admitted.quantName}'`,
+    );
   }
 
   /**
@@ -1503,7 +1513,9 @@ export class Pipeline {
    */
   static async fromAssets(input: Assets, options: PipelineOptions = {}): Promise<Pipeline> {
     const admitted = Pipeline.#admit(input.manifest, options);
-    return await Pipeline.#build(admitted, input.assets, await assetOpener(input.assets), options);
+    const open = await assetOpener(input.assets);
+    Pipeline.#judge(admitted, open, options);
+    return await Pipeline.#build(admitted, input.assets, open, options);
   }
 
   /**

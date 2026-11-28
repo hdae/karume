@@ -105,7 +105,11 @@ import {
   toAcquireGpuOptions,
 } from "../session/gpu-features.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
-import { type FamilySessionPolicy, resolveSessionOptions } from "../session/options.ts";
+import {
+  receivingSessions,
+  resolveSessionOptions,
+  type SessionRouting,
+} from "../session/options.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import {
   type FromPretrainedComponentOptions,
@@ -313,29 +317,16 @@ export type BirefnetState = {
 };
 
 /**
- * The execution knobs birefnet accepts (the manifest's quant declaration). The merge rule
- * (explicit > declared > runtime default), value ranges, combinations and the classification of
- * the thrown types are owned by `resolveSessionOptions`, shared by every family; this only decides
- * the accepted set. There is no explicit override (the construction options have no execution-knob
- * field).
+ * The Session the quant's execution settings reach: the matte's, the family's one graph. The merge
+ * rule (explicit > declared > runtime default), value ranges, combinations, which (key, value) the
+ * graph accepts and the classification of the thrown types are owned by `resolveSessionOptions`,
+ * shared by every family. There is no explicit override (the construction options have no
+ * execution-knob field).
  *
- * No key is accepted because the distribution has no quant that declares execution knobs (`session`
- * is empty for both the f32 and the f16 preset — only the weight storage differs). When a
- * declaration appears, check it against the reference values before accepting it — do not silently
- * pass it to the runtime.
- *
- * NOTE: the `export` is for the equivalence test that runs every quant of the mirror through the
- * same table (not exposed on `mod.ts` / the subpath surface — ADR 0008).
+ * NOTE: the `export` is for the mirror tests that judge every quant of the distributions on the
+ * family's own routing (not exposed on `mod.ts` / the subpath surface — ADR 0008).
  */
-export const BIREFNET_SESSION_POLICY: FamilySessionPolicy = {
-  numerics: false,
-  linearCompute: false,
-  convCompute: false,
-  attentionCompute: false,
-  attentionScoreStorage: false,
-  packedStaticQuantize: false,
-  integerGemv: false,
-};
+export const BIREFNET_SESSION_ROUTING: SessionRouting = { [MATTE]: { receives: "all" } };
 
 /** What the family admission ({@link admitBirefnet}) settles. */
 type BirefnetAdmission = {
@@ -343,8 +334,8 @@ type BirefnetAdmission = {
   readonly quantName: string;
   readonly quant: Quant;
   /**
-   * The effective settings after passing the quant declaration through the acceptance table
-   * ({@link BIREFNET_SESSION_POLICY}).
+   * The effective settings of the quant declaration, judged on the matte's graph
+   * ({@link BIREFNET_SESSION_ROUTING}).
    */
   readonly sessionOptions: SessionOptions;
   /**
@@ -404,17 +395,17 @@ const admitBirefnet = (
     );
   }
   const quant = entry.quants[quantName];
-  // Unsupported declarations fail before components are opened (= before weight parts are fetched;
-  // one path shared by every family).
+  const matte = open(MATTE);
+  // A declaration the matte's graph cannot take fails here, on part 0, before any weight part is
+  // fetched (one path shared by every family).
   const sessionOptions = resolveSessionOptions(
-    BIREFNET_SESSION_POLICY,
+    receivingSessions(BIREFNET_SESSION_ROUTING, open, [MATTE]),
     quant.session,
     {},
     `birefnet.Pipeline: quant '${quantName}'`,
   );
   const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, sessionOptions);
 
-  const matte = open(MATTE);
   // Match the graph declaration against pipelineConfig. Checking that there is exactly one input
   // and one output matters because, if a graph baked with the intermediate predictions of
   // multi-scale supervision got mixed in, the later steps that pick by position would silently read

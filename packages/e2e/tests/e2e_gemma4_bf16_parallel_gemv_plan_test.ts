@@ -36,7 +36,7 @@ import {
 } from "../../runtime/tests/helpers/container-graph.ts";
 import { censusSeats } from "../../runtime/tests/helpers/pipeline-census.ts";
 import { parseManifest } from "@karume/hub";
-import { resolveGemmaSessionOptions } from "../../models/src/gemma/session-options.ts";
+import { composeSessionOptions } from "../../models/src/session/options.ts";
 import { bundleKey, censusRowOf } from "../../models/tests/helpers/census-table.ts";
 import { mirrorAvailable } from "../../models/tests/helpers/gemma-mirror.ts";
 import { mirrorRoot } from "../../models/tests/helpers/mirror.ts";
@@ -235,7 +235,7 @@ describe.skipIf(!AVAILABLE)(
         assert(AMPERE_GEMV !== undefined, "nvidia-ampere carries no GEMV choices");
         const text = await readTextFile(new URL("karume.json", MIRROR));
         const entry = parseManifest(text).models[model];
-        const effective = resolveGemmaSessionOptions(entry.quants[PRESET].session, {}, model);
+        const effective = composeSessionOptions(entry.quants[PRESET].session, {}, model);
         // The preset resolves to the parallel GEMV and the fused states-form attention.
         assertEquals(
           bundleKey(censusSeats(effective)),

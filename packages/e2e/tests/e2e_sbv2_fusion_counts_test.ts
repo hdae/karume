@@ -11,8 +11,7 @@ import { readTextFile } from "@karume/test-support/fs";
 import { test } from "vite-plus/test";
 import { assertEquals } from "@std/assert";
 import { parseManifest } from "@karume/hub";
-import { SBV2_SESSION_POLICY } from "../../models/src/sbv2/pipeline.ts";
-import { resolveSessionOptions } from "../../models/src/session/options.ts";
+import { composeSessionOptions } from "../../models/src/session/options.ts";
 import type { FusionCounts } from "../../runtime/src/runtime/fusion.ts";
 import type { ContainerManifest } from "../../runtime/tests/helpers/container-graph.ts";
 import { mirrorPresent, mirrorRoot } from "../../models/tests/helpers/mirror.ts";
@@ -68,7 +67,7 @@ test.skipIf(!AVAILABLE)(
         `${model}: the graphs planned`,
       );
       for (const [preset, quant] of Object.entries(entry.quants)) {
-        const options = resolveSessionOptions(SBV2_SESSION_POLICY, quant.session, {}, preset);
+        const options = composeSessionOptions(quant.session, {}, preset);
         for (const [component, bindings, expected] of COMPONENTS) {
           const storage = quant.weights[component];
           const graph = await readDistributionGraph(

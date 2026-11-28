@@ -37,16 +37,22 @@
  */
 
 import type { SessionSpec } from "@karume/hub";
-import type { AcquireGpuOptions, SessionOptions } from "@karume/runtime";
+import type { AcquireGpuOptions } from "@karume/runtime";
 
 import { toAcquireGpuOptions } from "../session/gpu-features.ts";
-import { type FamilySessionPolicy, resolveSessionOptions } from "../session/options.ts";
+import {
+  type ReceivingSession,
+  resolveSessionOptions,
+  type SessionOverrides,
+  type SessionRouting,
+} from "../session/options.ts";
+import { MOSS_DIT, MOSS_DIT_SKIP22 } from "./dit-contract.ts";
 
-/** The knobs a preset sets on `dit` and `dit_skip22` (the fields the estimate reads too). */
-export type MossDitKnobs = Pick<
-  SessionOptions,
-  "linearCompute" | "attentionCompute" | "attentionScoreStorage"
->;
+/**
+ * The knobs a preset sets on `dit` and `dit_skip22` (the fields the estimate reads too): the
+ * settings its `session` declares, of the manifest vocabulary.
+ */
+export type MossDitKnobs = SessionOverrides;
 
 /** The preset names (module doc). */
 export const MOSS_REFERENCE_PRESET = "f32+dit8";
@@ -96,30 +102,32 @@ export const mossPreset = (name: string): MossPreset => {
 };
 
 /**
- * The keys a MOSS-Image manifest's `session` may declare (the acceptance table —
- * `../session/options.ts`): the DiT pair's three knobs ({@link MossDitKnobs}). A declaration of
- * another key fails before the weights are fetched.
+ * The Sessions a MOSS-Image quant's `session` reaches (`../session/options.ts`): the DiT pair,
+ * `dit_skip22` borrowing every weight of `dit` ({@link MossDitKnobs}). `dit_text`, the text encoder
+ * and the VAE run with the defaults. A declaration the pair's graphs cannot take fails before the
+ * weights are fetched.
  *
- * NOTE: `export` is for the host tests (not on a public surface).
+ * NOTE: `export` is for the host and mirror tests (not on a public surface).
  */
-export const MOSS_SESSION_POLICY: FamilySessionPolicy = {
-  numerics: false,
-  linearCompute: true,
-  convCompute: false,
-  attentionCompute: true,
-  attentionScoreStorage: true,
-  packedStaticQuantize: false,
-  integerGemv: false,
+export const MOSS_SESSION_ROUTING: SessionRouting = {
+  [MOSS_DIT]: { receives: "all" },
+  [MOSS_DIT_SKIP22]: { receives: "all", lender: MOSS_DIT },
 };
 
 /**
  * The preset of a manifest's quant `name`: the knobs its `session` declares (module doc "A preset's
- * knobs are its manifest's"). `where` names the quant in the messages; a declaration the family
+ * knobs are its manifest's"), judged on the DiT pair's graphs (`receivers` — the pair of
+ * {@link MOSS_SESSION_ROUTING}). `where` names the quant in the messages; a declaration the pair
  * cannot run is a plain `Error` (the distribution's, not the request's — ADR 0107 decision 2).
  */
-export const mossPresetOf = (name: string, session: SessionSpec, where: string): MossPreset => ({
+export const mossPresetOf = (
+  name: string,
+  session: SessionSpec,
+  receivers: readonly ReceivingSession[],
+  where: string,
+): MossPreset => ({
   name,
-  dit: resolveSessionOptions(MOSS_SESSION_POLICY, session, {}, where),
+  dit: resolveSessionOptions(receivers, session, {}, where),
 });
 
 /**

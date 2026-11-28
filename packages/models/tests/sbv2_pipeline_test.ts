@@ -41,7 +41,12 @@ import { InputError } from "../src/sbv2/errors.ts";
 import { Randn } from "../src/sbv2/host/random.ts";
 import { parseSbv2PipelineConfig } from "../src/sbv2/config.ts";
 import { tileBertToPhoneLevel, type TiledBert } from "../src/sbv2/text/bert-tile.ts";
-import { declaredContainer, partAssets, tensorlessContainer } from "./helpers/container-fixture.ts";
+import {
+  declaredContainer,
+  linearPlaceContainer,
+  partAssets,
+  tensorlessContainer,
+} from "./helpers/container-fixture.ts";
 import { fakeDevice, fakeGpuContext } from "../../runtime/tests/helpers/fake-gpu.ts";
 
 /**
@@ -68,6 +73,22 @@ for (const name of WEIGHT_NAMES) {
     ),
   );
 }
+
+/**
+ * The three containers with `front` computing its output with a linear on an f32 weight — a place
+ * for `linearCompute: "f16"`, which admission judges on the graphs of front and voice.
+ */
+const F32_FRONT_COMPONENTS: Record<string, Uint8Array<ArrayBuffer>> = {
+  ...COMPONENTS,
+  ...partAssets(
+    "front",
+    await linearPlaceContainer(
+      "front",
+      { inputs: [{ name: "x", shape: [1, 4] }], output: { name: "y", shape: [1, 4] } },
+      "f32",
+    ),
+  ),
+};
 
 /** Skeleton of `models/karume-sbv2-jvnv/karume.json` (only the fields the checks need). */
 const manifestText = (patch: Record<string, unknown> = {}): string =>
@@ -183,7 +204,7 @@ test("fromAssets: a quant that declares f16 compute but omits gpuFeatures is sti
   );
   const shared = { gpu: fakeGpuContext(fakeDevice()) };
   await assertRejects(
-    () => Pipeline.fromAssets({ manifest: f16Compute, assets: COMPONENTS }, shared),
+    () => Pipeline.fromAssets({ manifest: f16Compute, assets: F32_FRONT_COMPONENTS }, shared),
     Error,
     "sbv2.Pipeline: quant 'i8' requires shader-f16, but",
   );
@@ -191,7 +212,10 @@ test("fromAssets: a quant that declares f16 compute but omits gpuFeatures is sti
   // gets as far as the assets (the counterpart showing the check is not always true).
   const error = await assertRejects(
     () =>
-      Pipeline.fromAssets({ manifest: parseManifest(manifestText()), assets: COMPONENTS }, shared),
+      Pipeline.fromAssets(
+        { manifest: parseManifest(manifestText()), assets: F32_FRONT_COMPONENTS },
+        shared,
+      ),
     Error,
   );
   assertFalse(error.message.includes("shader-f16"), error.message);

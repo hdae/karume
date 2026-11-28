@@ -12,7 +12,7 @@ import { readTextFile } from "@karume/test-support/fs";
 import { test } from "vite-plus/test";
 import { assertEquals } from "@std/assert";
 import { parseManifest } from "@karume/hub";
-import { resolveGemmaSessionOptions } from "../../models/src/gemma/session-options.ts";
+import { composeSessionOptions } from "../../models/src/session/options.ts";
 import { DISABLED_FUSION_RULES } from "../../runtime/src/runtime/executor.ts";
 import {
   type ContainerManifest,
@@ -144,7 +144,7 @@ test.skipIf(!available)(
       } as const;
       for (const [preset, counts] of Object.entries(expected)) {
         assertEquals(quants[preset].weights.model, "i4", `${preset}: the storage`);
-        const options = resolveGemmaSessionOptions(quants[preset].session, {}, `e4b ${preset}`);
+        const options = composeSessionOptions(quants[preset].session, {}, `e4b ${preset}`);
         assertEquals(
           decodeFusionCounts(graph, rows, options),
           { ...NONE, ...counts },

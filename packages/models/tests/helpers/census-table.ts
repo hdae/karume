@@ -14,8 +14,8 @@
  * levels of `numerics` resolve to, under the names the execution knobs carry (`linearGemvReduce`,
  * `stateAttentionReduce`, …). A row states its bundle directly; a run's bundle is `censusSeats` of
  * the **effective** SessionOptions (the result of passing the quant preset's `session` from the
- * manifest and the explicit overrides through the family's merge `resolveSessionOptions` — ADR
- * 0111). It is not looked up by the literal `session` of the manifest because a value added outside
+ * manifest and the explicit overrides through the family's merge `composeSessionOptions`, which
+ * `resolveSessionOptions` runs before it judges the result on the family's graphs — ADR 0111). It is not looked up by the literal `session` of the manifest because a value added outside
  * the merge (as gemma's models default did before the reduction form was promoted) would make the
  * table key and the bundle that actually runs diverge. {@link bundleKey} drops the seats at their
  * reference value (an explicit `numerics: { ops: { linear: "exact" } }` is the same bundle as
@@ -85,53 +85,21 @@ import {
   SEAT_REFERENCE,
   SEAT_SIGNATURES,
 } from "../../../runtime/tests/helpers/pipeline-census.ts";
-import { ANIMA_SESSION_POLICY } from "../../src/anima/pipeline.ts";
-import { BIREFNET_SESSION_POLICY } from "../../src/birefnet/pipeline.ts";
-import { DEPTH_ANYTHING_SESSION_POLICY } from "../../src/depth-anything/pipeline.ts";
-import { EMBEDDINGGEMMA_SESSION_POLICY } from "../../src/embeddinggemma/pipeline.ts";
-import { GEMMA_SESSION_POLICY } from "../../src/gemma/session-options.ts";
-import { IRODORI_SESSION_POLICY } from "../../src/irodori/admission.ts";
-import { MOSS_SESSION_POLICY } from "../../src/moss/preset.ts";
-import { SBV2_SESSION_POLICY } from "../../src/sbv2/pipeline.ts";
-import {
-  type FamilySessionPolicy,
-  resolveSessionOptions,
-  type SessionOverrides,
-} from "../../src/session/options.ts";
-import { SIGLIP2_SESSION_POLICY } from "../../src/siglip2/pipeline.ts";
-import { UMT5_ENCODER_SESSION_POLICY } from "../../src/umt5/encoder.ts";
-import { WAN_SESSION_POLICY } from "../../src/wan/family.ts";
+import { composeSessionOptions, type SessionOverrides } from "../../src/session/options.ts";
+import { familyRouting } from "./session-routing.ts";
 
 // --------------------------------------------------------------------------- Key
 // ---------------------------------------------------------------------------
 
 /**
- * Manifest pipeline name → the family's acceptance table (used to merge the effective
- * SessionOptions).
- *
- * MUST: {@link effectiveSessionOptions} fails on an unknown pipeline name — so that on the day a
- * new family's mirror is added, the census check does not silently leave that family out.
- */
-export const SESSION_POLICIES: Readonly<Record<string, FamilySessionPolicy>> = {
-  anima: ANIMA_SESSION_POLICY,
-  birefnet: BIREFNET_SESSION_POLICY,
-  "depth-anything": DEPTH_ANYTHING_SESSION_POLICY,
-  embeddinggemma: EMBEDDINGGEMMA_SESSION_POLICY,
-  gemma4: GEMMA_SESSION_POLICY,
-  "gemma4-qat": GEMMA_SESSION_POLICY,
-  irodori: IRODORI_SESSION_POLICY,
-  "moss-image": MOSS_SESSION_POLICY,
-  sbv2: SBV2_SESSION_POLICY,
-  siglip2: SIGLIP2_SESSION_POLICY,
-  "umt5-encoder": UMT5_ENCODER_SESSION_POLICY,
-  // Wan2.2 TI2V reads the Wan family's acceptance table (the family admission — `family.ts`).
-  "wan-ti2v": WAN_SESSION_POLICY,
-};
-
-/**
  * The effective SessionOptions: the quant preset's declaration and the explicit overrides passed
- * through the **family's merge** (`resolveSessionOptions` — the one the entry points actually
- * call). The table keys are made from it.
+ * through the **family's composition** (`composeSessionOptions` — the half of the
+ * `resolveSessionOptions` the entry points call that needs no graph; the judgement on the family's
+ * graphs only accepts or refuses, it never changes the value). The table keys are made from it.
+ *
+ * MUST: it fails on a pipeline name the families' routings do not list (`familyRouting`) — so that
+ * on the day a new family's mirror is added, the census check does not silently leave that family
+ * out.
  */
 export const effectiveSessionOptions = (
   family: string,
@@ -139,12 +107,8 @@ export const effectiveSessionOptions = (
   overrides: SessionOverrides = {},
   where = `census: ${family}`,
 ): SessionOptions => {
-  if (!Object.hasOwn(SESSION_POLICIES, family)) {
-    throw new Error(
-      `${where}: pipeline '${family}' has no acceptance table in the census table (add it to SESSION_POLICIES)`,
-    );
-  }
-  return resolveSessionOptions(SESSION_POLICIES[family], declared, overrides, where);
+  familyRouting(family, where);
+  return composeSessionOptions(declared, overrides, where);
 };
 
 /**

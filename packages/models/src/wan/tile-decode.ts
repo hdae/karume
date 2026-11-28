@@ -30,6 +30,7 @@ import type {
 import { settleAbort } from "../concurrency/abort.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
 import { type PipelineFusionRules, withFusionRules } from "../session/fusion-rules.ts";
+import { routedSessionOptions, type SessionRoute } from "../session/options.ts";
 import { vaeDecoderFusionRules } from "../vae/fusion-rules.ts";
 import type { GraphOwner, ModelComponent } from "../hub/components.ts";
 import type { GenerateEvent, RunComponent } from "./types.ts";
@@ -395,12 +396,19 @@ export const finishWanVaeFrames = (
 };
 
 /**
- * The Session options of the VAE decoder: the conv knob alone (ADR 0133 decision 6 — `convCompute:
- * "a8"` is the VAE's opt-in; the linear / attention knobs of the preset are the transformer's).
+ * What the VAE decoder Sessions receive of the effective settings: the conv knob alone (ADR 0133
+ * decision 6 — `convCompute: "a8"` is the VAE's opt-in; the linear / attention knobs of the preset
+ * are the transformer's). The family's routing (`WAN_SESSION_ROUTING` in `./family.ts`) gives the
+ * decoders this route, so admission judges the settings the decoders are built with.
+ */
+export const WAN_VAE_RECEIVES: SessionRoute["receives"] = ["convCompute"];
+
+/**
+ * The Session options of the VAE decoder ({@link WAN_VAE_RECEIVES}).
  * NOTE: `export` is for the host test of the decoder stage (not on the public surface — ADR 0008).
  */
 export const wanVaeSessionOptions = (sessionOptions: SessionOptions): SessionOptions =>
-  sessionOptions.convCompute === undefined ? {} : { convCompute: sessionOptions.convCompute };
+  routedSessionOptions(sessionOptions, WAN_VAE_RECEIVES);
 
 /**
  * The borrower's `sharedWeights`: each borrowed initializer → the lender Session's weight of the
@@ -454,7 +462,7 @@ export const decodeWanVaeStage = async (
   try {
     // The VAE takes only the conv knob of the quant's session (ADR 0133 decision 6 — the rest of
     // `sessionOptions`, the effective settings the family admission derived from the quant
-    // declaration through the acceptance table, is the DiT Session's; the same contract as
+    // declaration and judged on the receiving graphs, is the DiT Session's; the same contract as
     // anima's `withStage` for everything but conv3d).
     const vaeOptions = withFusionRules(
       wanVaeSessionOptions(state.sessionOptions),

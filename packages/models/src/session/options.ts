@@ -4,8 +4,10 @@
  * processing** — every family's admission goes through this one function).
  *
  * The composition rule is one rule for every family: per key, **explicit > quant declaration >
- * runtime default** (ADR 0058 addendum 2026-09-26). Families differ only in "which keys they
- * accept" ({@link FamilySessionPolicy}); precedence, value ranges, combinations and the
+ * runtime default** (ADR 0058 addendum 2026-09-26). Which (key, value) a model accepts is derived
+ * from the graphs of the Sessions that receive the settings ({@link resolveSessionOptions}); a
+ * family states only its routing — which of its components receive which keys
+ * ({@link SessionRouting}). Precedence, value ranges, combinations, acceptance and the
  * classification of the thrown type are not written per family.
  *
  * MUST: not exported from the barrel. This is an internal mechanism that translates the
@@ -21,9 +23,16 @@
  */
 
 import type { SessionSpec } from "@karume/hub";
-import { type SessionOptions, sessionOptionsViolation } from "@karume/runtime";
+import {
+  type OptionApplicability,
+  planWeightResidency,
+  type SessionOptions,
+  sessionOptionApplicability,
+  sessionOptionsViolation,
+} from "@karume/runtime";
 
 import { ModelInputError } from "../errors.ts";
+import type { GraphOwner } from "../hub/components.ts";
 
 /**
  * The type of the fields the user can override explicitly (the same key set as the manifest
@@ -35,15 +44,76 @@ import { ModelInputError } from "../errors.ts";
 export type SessionOverrides = Partial<Pick<SessionOptions, keyof SessionSpec>>;
 
 /**
- * Per-family **acceptance table** — true = a key this family accepts both from the manifest's
- * declaration and from explicit settings.
- *
- * MUST: the key set **covers** `Required<SessionSpec>` (the same constraint as {@link WRITERS}).
- * When a knob is added to `SessionSpec`, every family's table fails type checking, so no family can
- * forget to decide "does it accept the new knob". It holds no value defaults (the runtime owns the
- * defaults in one place).
+ * What one component's Session is handed of the effective settings, and where its borrowed weights
+ * come from.
  */
-export type FamilySessionPolicy = { readonly [K in keyof Required<SessionSpec>]: boolean };
+export type SessionRoute = {
+  /** Every key (`"all"`), or the keys listed. */
+  readonly receives: "all" | readonly (keyof SessionSpec)[];
+  /**
+   * The component whose Session lends this one its shared initializers (a borrower runs with its
+   * lender's weights, so it is judged with its lender's graph). Absent: it borrows none.
+   */
+  readonly lender?: string;
+};
+
+/**
+ * A family's routing: component role → what its Session receives. A role absent from it receives no
+ * setting (its Session is built with the runtime defaults).
+ *
+ * MUST: the routing the family's own Sessions are built with — admission judges the settings on
+ * exactly these Sessions, so a component handed a key it does not list here would run a setting
+ * nothing judged.
+ */
+export type SessionRouting = Readonly<Record<string, SessionRoute>>;
+
+/** One Session the effective settings are judged on ({@link resolveSessionOptions}). */
+export type ReceivingSession = {
+  /** The component's role (named in a refusal). */
+  readonly role: string;
+  /** Part 0's graph declaration. */
+  readonly graph: GraphOwner["graph"];
+  readonly receives: SessionRoute["receives"];
+  /** The lender's graph, for a component that borrows weights. */
+  readonly lender?: GraphOwner["graph"];
+};
+
+/**
+ * The receiving Sessions among the opened components `roles` (a role `routing` does not list
+ * receives nothing and is left out), with their graphs and their lenders' from `open` (a family's
+ * `ComponentOpener`, or anything that gives a role's graph declaration).
+ *
+ * MUST: `roles` are the components this load builds Sessions for — a component left out would run
+ * settings nothing judged, and one listed but not built could accept a setting no Session runs.
+ */
+export const receivingSessions = (
+  routing: SessionRouting,
+  open: (role: string) => GraphOwner,
+  roles: readonly string[],
+): readonly ReceivingSession[] =>
+  roles.flatMap((role): ReceivingSession[] => {
+    const route = Object.hasOwn(routing, role) ? routing[role] : undefined;
+    if (route === undefined) return [];
+    return [
+      {
+        role,
+        graph: open(role).graph,
+        receives: route.receives,
+        ...(route.lender === undefined ? {} : { lender: open(route.lender).graph }),
+      },
+    ];
+  });
+
+/** The part of the effective settings a Session with route `receives` is handed. */
+export const routedSessionOptions = (
+  options: SessionOptions,
+  receives: SessionRoute["receives"],
+): SessionOptions => {
+  if (receives === "all") return options;
+  let routed: SessionOptions = {};
+  for (const key of receives) routed = { ...routed, ...WRITERS[key](options) };
+  return routed;
+};
 
 /** The mapping of one key — builds the `SessionOptions` field only when the `source` field is set. */
 type SpecWriter = (source: SessionOverrides) => SessionOptions;
@@ -198,16 +268,86 @@ const composeNumerics = (
   };
 };
 
-/** Looks up the acceptance table by name (to accept string keys from `Object.keys`, outside the type). */
-const accepts = (policy: FamilySessionPolicy, key: string): boolean => {
-  const table: Readonly<Record<string, boolean | undefined>> = policy;
-  return Object.hasOwn(table, key) && table[key] === true;
+/** The value of a judgement as the messages spell it (`"a8"`, `true`). */
+const valueText = (value: OptionApplicability["value"]): string => JSON.stringify(value);
+
+/**
+ * Why the effective settings cannot be accepted on the receiving Sessions, or `undefined` when they
+ * can — the derived applicability check (ADR 0147 decision 7), per (key, value) that is not the
+ * runtime's reference value, under the union rule:
+ *
+ * - **refused** when any Session that receives the key cannot run the value at all (a structural
+ *   impossibility — the runtime's own refusal, read from the graph before any weight is fetched);
+ * - otherwise **accepted** when at least one Session that receives the key has an op the value
+ *   selects a kernel for at some binding, and **refused** when none has (the value would change
+ *   nothing, silently).
+ *
+ * `numerics` is not judged (a level admits strategies and demands none), and neither is a reference
+ * value. Each Session is judged with the whole effective settings, of which only the keys its route
+ * receives count: the judgement of one key reads the others only where its kernels do (the packed
+ * pairing reads `integerGemv` and the linear level), and the settings have passed
+ * `sessionOptionsViolation`.
+ *
+ * SPEC: docs/spec/numerics.md#which-options-a-graph-accepts
+ */
+const applicabilityRefusal = (
+  receivers: readonly ReceivingSession[],
+  options: SessionOptions,
+): string | undefined => {
+  // No setting, nothing to judge (the runtime defaults are the reference values).
+  if (Object.keys(options).length === 0) return undefined;
+  const judged = receivers.map((receiver) => ({
+    receiver,
+    judgements: sessionOptionApplicability(
+      receiver.graph,
+      planWeightResidency(receiver.graph),
+      options,
+      receiver.lender,
+    ),
+  }));
+  // The keys judged are those the settings set to a value other than the reference value, whatever
+  // the graph: every Session's list has the same keys, in the same order.
+  const keys = judged[0]?.judgements ?? [];
+  for (const { key, value } of keys) {
+    const received = judged.flatMap(({ receiver, judgements }) =>
+      receiver.receives === "all" || receiver.receives.some((name) => name === key)
+        ? judgements
+            .filter((judgement) => judgement.key === key)
+            .map((judgement) => ({ receiver, judgement }))
+        : [],
+    );
+    const refused = received.find(({ judgement }) => judgement.refusal !== undefined);
+    if (refused !== undefined) {
+      return `${key} ${valueText(value)} cannot run on '${refused.receiver.role}': ${refused.judgement.refusal}`;
+    }
+    if (!received.some(({ judgement }) => judgement.places > 0)) {
+      const roles = received.map(({ receiver }) => `'${receiver.role}'`);
+      return roles.length === 0
+        ? `${key} ${valueText(value)} has no effect: no component of this model receives it`
+        : `${key} ${valueText(value)} has no effect: no op of ${roles.join(" / ")} takes it at any input shape`;
+    }
+  }
+  return undefined;
+};
+
+/** The refusal as thrown: an `Error` when the declaration alone gives it, else a `ModelInputError`. */
+const refusalError = (
+  where: string,
+  refusal: string,
+  declarationAlone: string | undefined,
+): Error => {
+  // Only the thrown type is split by origin (ADR 0107 decision 2). The decision compares the
+  // identity of the refusal — if the same refusal arises from the declaration alone, the remedy is
+  // fixing the distribution (a 500 equivalent); if it arises only once the overrides are involved,
+  // the remedy is fixing the settings (a 400 equivalent).
+  const message = `${where}: ${refusal}`;
+  return refusal === declarationAlone ? new Error(message) : new ModelInputError(message);
 };
 
 /**
  * Composes the quant declaration (`declared`) with the user's explicit settings (`overrides`) and
- * decides the `SessionOptions` passed to the Session (ADR 0058 addendum 2026-09-26 — the rule common
- * to every family).
+ * checks the value ranges and combinations of the result — the half of {@link resolveSessionOptions}
+ * that needs no graph (ADR 0058 addendum 2026-09-26 — the rule common to every family).
  *
  * - Per key: **the explicit value if any, else the declaration, and with neither no field at all**
  *   (runtime default). An explicit `false` beats a declared `true` (only `undefined` means "not
@@ -217,38 +357,22 @@ const accepts = (policy: FamilySessionPolicy, key: string): boolean => {
  *   `{ ops: { attention: "exact" } }` therefore keeps the levels a preset declares for the rest.
  * - An invalid explicit value (`null` / non-boolean / a spelling outside the accepted set) does not
  *   fall back to the declaration; it is a `ModelInputError`.
- * - A key the `policy` does not accept, declared by the manifest, is a plain `Error` (an asset
- *   inconsistency — the caller cannot fix it by fixing the input). A key it does not accept, given
- *   explicitly, is a `ModelInputError` (dropping it silently would mean "I set it but it has no
- *   effect").
- * - When the effective settings violate the acceptance condition, the thrown type is split by origin
- *   (ADR 0107 decision 2): if the same violation arises from the declaration **alone** it is an
- *   `Error`; if it arises only once explicit settings are involved it is a `ModelInputError`.
+ * - A combination that breaks a requirement is refused, the thrown type split by origin
+ *   ({@link refusalError}).
  *
- * MUST: called from the family's admission step (**before a single byte of the weight parts is
- * fetched**). Called later, both an unsupported declaration and a wrong explicit setting would fail
- * only after a GB-scale fetch.
- *
- * @param where Subject of the diagnostic (`"anima.Pipeline: quant 'bf16'"`).
+ * NOTE: `export` is for the census table of the tests, which keys a bundle by these effective
+ * settings; a family's admission calls {@link resolveSessionOptions}, which judges them on its graphs
+ * too (the judgement accepts or refuses, it never changes the value).
  */
-export const resolveSessionOptions = (
-  policy: FamilySessionPolicy,
+export const composeSessionOptions = (
   declared: SessionSpec,
   overrides: SessionOverrides,
   where: string,
 ): SessionOptions => {
-  for (const key of Object.keys(declared)) {
-    if (!accepts(policy, key)) throw new Error(`${where}: session.${key} is not supported`);
-  }
   // So that a getter cannot swap the value that was checked for the value used in the merge, the
   // explicit settings are read once and copied into a plain object (`writeOptions` reads each field
   // once and creates no field for `undefined`).
   const explicit = writeOptions(overrides);
-  for (const key of Object.keys(explicit)) {
-    if (!accepts(policy, key)) {
-      throw new ModelInputError(`${where}: ${key} cannot be specified for this family`);
-    }
-  }
   // ?? is not used because it would send null back to the declaration — an explicit field overrides
   // the declaration whatever its value, and an invalid value fails in the check right after.
   const effective: SessionOptions = {
@@ -258,31 +382,44 @@ export const resolveSessionOptions = (
   };
   const violation = optionsViolation(effective);
   if (violation !== undefined) {
-    // Only the thrown type is split by origin (ADR 0107 decision 2). The decision compares the
-    // identity of the violation — if the same violation arises from the declaration alone, the
-    // remedy is fixing the distribution (a 500 equivalent); if it arises only once the overrides are
-    // involved, the remedy is fixing the settings (a 400 equivalent).
-    const message = `${where}: ${violation}`;
-    throw violation === optionsViolation(writeOptions(declared))
-      ? new Error(message)
-      : new ModelInputError(message);
+    throw refusalError(where, violation, optionsViolation(writeOptions(declared)));
   }
   return effective;
 };
 
 /**
- * The check that looks at **only the caller's explicit settings** (input-caused = `ModelInputError`).
+ * Composes the quant declaration with the user's explicit settings ({@link composeSessionOptions}),
+ * judges the result on the Sessions that receive it (`receivers` — {@link applicabilityRefusal}: a
+ * value no receiving Session can run, or one none of them has a place for, is refused), and returns
+ * the `SessionOptions` passed to them. A refusal's thrown type is split by origin, as a broken
+ * combination's is: an `Error` when the declaration alone is refused the same way, else a
+ * `ModelInputError`.
  *
- * MUST: entries without a quant declaration (the surfaces of `fromAssets` that take no manifest) run
- * this check **before opening a single byte of the assets**. Without it, the same wrong setting
- * travels down to Session construction, turns into the runtime's `ExecutionError`, and the
- * classification diverges from the entries that have a manifest. It decides the same as
- * {@link resolveSessionOptions} with the declaration `{}`.
+ * MUST: called from the family's admission step, once part 0 of every receiving component is open
+ * (**before a single byte of the weight parts is fetched**). Called later, both an unsupported
+ * declaration and a wrong explicit setting would fail only after a GB-scale fetch.
+ *
+ * @param receivers The Sessions this load builds that receive settings ({@link receivingSessions}).
+ * @param where Subject of the diagnostic (`"anima.Pipeline: quant 'bf16'"`).
  */
-export const assertSessionOverrides = (
-  policy: FamilySessionPolicy,
+export const resolveSessionOptions = (
+  receivers: readonly ReceivingSession[],
+  declared: SessionSpec,
   overrides: SessionOverrides,
   where: string,
-): void => {
-  resolveSessionOptions(policy, {}, overrides, where);
+): SessionOptions => {
+  if (receivers.length === 0) {
+    throw new Error(`${where}: no Session receives the settings (the family's routing is empty)`);
+  }
+  const effective = composeSessionOptions(declared, overrides, where);
+  const refusal = applicabilityRefusal(receivers, effective);
+  if (refusal !== undefined) {
+    const alone = writeOptions(declared);
+    throw refusalError(
+      where,
+      refusal,
+      optionsViolation(alone) === undefined ? applicabilityRefusal(receivers, alone) : undefined,
+    );
+  }
+  return effective;
 };

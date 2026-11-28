@@ -11,7 +11,8 @@
  * the checks are redone and the table follows. Fault injected while writing it (2026-11-28): the
  * practical preset's `attentionScoreStorage` in the table set to `"f16"` — the case went red.
  *
- * What it reads: the local distribution mirror (`models/karume-moss-image`), never the network.
+ * What it reads: the local distribution mirror (`models/karume-moss-image` — its manifest and the
+ * DiT pair's part 0, on which the preset is judged as the admission judges it), never the network.
  * MOSS-Image is a local distribution with no Hugging Face revision (ADR 0138 addendum of
  * 2026-11-01), so the mirror is the distribution the checks were run on and this protects it — a
  * `session` changed under a checked name in that mirror fails here. It does not protect a
@@ -29,6 +30,7 @@ import {
   MOSS_PRACTICAL_PRESET,
   MOSS_PRESET_NAMES,
   MOSS_REFERENCE_PRESET,
+  MOSS_SESSION_ROUTING,
   mossAcquireGpuOptions,
   mossPreset,
   mossPresetOf,
@@ -37,6 +39,8 @@ import {
 import { mossDitStageNeeds } from "../src/moss/dit-stage.ts";
 import { generateMoss } from "../src/moss/generate.ts";
 import { MOSS_GET_MIRROR, MOSS_MIRROR, mossMirrorPresent } from "./helpers/moss-dit.ts";
+import { openMirrorComponent } from "./helpers/mirror.ts";
+import { receivingSessions } from "../src/session/options.ts";
 
 const MIRROR_PRESENT = mossMirrorPresent();
 if (!MIRROR_PRESENT) {
@@ -103,7 +107,29 @@ describe("MOSS-Image presets of the distribution", () => {
         expect(Object.keys(entry.quants).sort(), model).toEqual([...MOSS_PRESET_NAMES].sort());
         for (const [name, quant] of Object.entries(entry.quants)) {
           const where = `karume-moss-image ${model} '${name}'`;
-          expect(mossPresetOf(name, quant.session, where), where).toEqual(mossPreset(name));
+          // The preset is judged on its DiT pair's part 0, as the admission judges it.
+          const graphs = new Map<
+            string,
+            Awaited<ReturnType<typeof openMirrorComponent>>["graph"]
+          >();
+          for (const role of ["dit", "dit_skip22"]) {
+            graphs.set(
+              role,
+              (await openMirrorComponent(MOSS_MIRROR, role, { model, quant: name })).graph,
+            );
+          }
+          const receivers = receivingSessions(
+            MOSS_SESSION_ROUTING,
+            (role) => {
+              const graph = graphs.get(role);
+              if (graph === undefined) throw new Error(`${where}: no graph '${role}'`);
+              return { graph };
+            },
+            ["dit", "dit_skip22"],
+          );
+          expect(mossPresetOf(name, quant.session, receivers, where), where).toEqual(
+            mossPreset(name),
+          );
           checked += 1;
         }
       }

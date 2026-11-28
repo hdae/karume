@@ -414,8 +414,8 @@ WAN22_I8_SERIES = "wan2.2-ti2v-5b-i8-dyn"
 #: presets with an f16 decoder are `f16+dit8…`, those with an i8 decoder `i8…`). The 32-latent tile
 #: pair (ADR 0134 decision 5) names the same label as the decoder — a borrowing pair runs on the
 #: lender's weights of the same label, so the labels within a preset do not diverge. The 3
-#: attention and linear `session` keys are the fields the TS side's acceptance table
-#: (`WAN_SESSION_POLICY`) takes.
+#: attention and linear `session` keys reach the DiT's Session, on whose graph the TS side's
+#: admission judges them (its routing, `WAN_SESSION_ROUTING`).
 #:
 #: The knob tokens of preset names (ADR 0074 §3 / ADR 0133 decision 6): `a8` = `linearCompute:
 #: "a8"`, `attn8` = `attentionCompute: "a8"`, `s16` = `attentionScoreStorage: "f16"`, `online` =

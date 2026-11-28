@@ -156,6 +156,64 @@ const f32Bytes = (values: readonly number[]): Uint8Array<ArrayBuffer> =>
   new Uint8Array(Float32Array.from(values).buffer);
 
 /**
+ * A declaration-only spec whose output is a `linear` of its first input instead of the `mul` —
+ * the same surface (inputs, output) with a place for the linear execution knobs: the weight
+ * `[n, k]` (`k` the first input's last dimension, `n` the output's, both static) stored as `codec`
+ * (`int8-sym` per row, or `f32`), zero bytes, and an f32 bias. Its values are never read either.
+ */
+export const linearPlaceContainer = async (
+  graph: string,
+  spec: TensorlessGraphSpec,
+  codec: "int8-sym" | "f32",
+): Promise<TestContainer> => {
+  const first = spec.inputs[0];
+  const k = first.shape[first.shape.length - 1];
+  const n = spec.output.shape[spec.output.shape.length - 1];
+  if (typeof k !== "number" || typeof n !== "number") {
+    throw new Error(`linearPlaceContainer(${graph}): the last dimensions must be static`);
+  }
+  const declaration = parseIrDeclarationValue({
+    format: "karume-ir",
+    version: 2,
+    requires: { ops: ["linear"] },
+    symbols: spec.symbols ?? [],
+    inputs: spec.inputs.map((input) => ({ name: input.name, dtype: "f32", shape: input.shape })),
+    outputs: [spec.output.name],
+    initializers: { w: {}, b: {} },
+    values: {
+      w: { dtype: "f32", shape: [n, k] },
+      b: { dtype: "f32", shape: [n] },
+      [spec.output.name]: { dtype: "f32", shape: spec.output.shape },
+    },
+    states: {},
+    nodes: [{ op: "linear", ins: [first.name, "w", "b"], outs: [spec.output.name], attrs: {} }],
+  });
+  const weight: TensorInput =
+    codec === "f32"
+      ? { graph, initializer: "w", bytes: f32Bytes(Array(n * k).fill(0)), encoding: { codec } }
+      : {
+          graph,
+          initializer: "w",
+          bytes: new Uint8Array(new ArrayBuffer(n * k)),
+          encoding: {
+            codec,
+            groupSize: k,
+            scale: { bytes: f32Bytes(Array(n).fill(1)), dtype: "f32" },
+          },
+        };
+  return await writeContainer({
+    graphs: { [graph]: declaration },
+    consts: [],
+    weights: [
+      weight,
+      { graph, initializer: "b", bytes: f32Bytes(Array(n).fill(0)), encoding: { codec: "f32" } },
+    ],
+    assets: [],
+    provenance: { license: "test" },
+  });
+};
+
+/**
  * The smallest runnable component (a single `linear(x, w, b)`, static 2×2). Replacing `op` makes it
  * "a graph that cannot run" (the IR parser does not look at the op name's spelling, so what fails
  * is the capability check = admission).

@@ -178,8 +178,6 @@ maintainer's ruling of 2026-11-06).
        machine's; the kernel keys that only other step shapes select. Checking a `reorder` strategy inside its op band
        on the corpus's activations (replaying one op on values taken from an `exact` run) is built when a defect shows
        that the kernel checks' own inputs miss something (the maintainer's ruling of 2026-11-16).
-     - The derived applicability check that replaces the `FamilySessionPolicy` tables (ADR 0147 follow-ups, code item
-       4).
      - The subgroup GEMV, the subgroup RMS reduction and the byte-plane GEMV are `reorder` strategies with no
        end-to-end gain measured on any adapter, so no geometry profile lists them and no Session selects them; they run
        through the private key `REORDER_STRATEGIES` (the kernel checks and tests). A measured gain lists a strategy in
@@ -493,7 +491,7 @@ maintainer's ruling of 2026-11-06).
   canary, is not built (ADR [0152](decisions/0152-maintained-specs-and-declared-numeric-requirements.md) decision 3). The remaining items keep
   their numbers. Each code item is its own commit with its behaviour tests and states its blast radius:
   - **Code** (the decisions name what each changes):
-    4. The derived applicability check at admission replaces the twelve `FamilySessionPolicy` tables: one pure runtime
+    4. **Done (2026-11-28).** The derived applicability check at admission replaces the twelve `FamilySessionPolicy` tables: one pure runtime
        function shared with the recipe builders' predicates; the structurally impossible combinations of decision 7 move
        from the first run to admission (tested with a fetch spy); the linear rejections become one shared violation function
        used by admission, `buildLinear` and the estimate; `WRITERS` exhaustiveness, the error type by origin and the routing
@@ -504,7 +502,10 @@ maintainer's ruling of 2026-11-06).
        one function (`linearComputeViolation`) that the selection, the i8a8 program and the estimate call, and a GPU-free
        gate over every preset of the local mirrors (`packages/e2e/tests/e2e_option_applicability_mirror_test.ts`);
        MOSS-Image's knob table no longer gates, and `packages/models/tests/moss_preset_test.ts` holds the mirror's
-       presets to the knobs their checks ran on. Not built: the families' admission still reads the tables.
+       presets to the knobs their checks ran on. Every family's admission judges the composed settings on its
+       receiving Sessions' part 0 (`resolveSessionOptions` over the family's `*_SESSION_ROUTING` —
+       [spec/numerics.md](spec/numerics.md#which-options-a-graph-accepts)), with fetch-spy tests for anima, MOSS-Image and
+       Gemma; the tables are gone.
     5. The public applicability query API (user story, export diff, surface snapshot, CHANGELOG) and one line on how to query
        in the model card; the fixed override type covering every numerics option of `SessionOptions` replaces
        `SessionOverrides`, and gemma's explicit `fullStateStorage` folds into it (decision 7).
@@ -517,8 +518,9 @@ maintainer's ruling of 2026-11-06).
        where the path is requested (decisions 6 and 9).
     8. `/kernel-check` (the workbench's `kernel-check` entry) covers the default kernels; where the per-GPU evidence
        records are kept for good is decided with it (decision 9).
-    9. Wiring: gemma forwards `linearCompute` once the derived check admits it; Wan's text stage passes umT5's options
-       (wiring only — no umT5 `i8-a8` preset, perf-ledger K-80 / K-81) (decision 7).
+    9. Wiring (decision 7): **done** for gemma, which hands every resolved quant setting to its target and drafter
+       (2026-11-28). Wan's text stage stays at `{}`: wiring umT5's options into it is part of the umT5 `i8-a8` work
+       that follows the root fix (perf-ledger K-80 / K-81), not of this item.
     10. `packedStaticQuantize` passes NaN through (so it becomes exact) (decisions 2 and 5).
     11. `packedStaticQuantize` and `integerGemv` assessed against decision 6's test (certainly on / off);
         each that fails becomes a string union at the next breaking change of this area or at 1.0, whichever comes first.
@@ -540,8 +542,8 @@ maintainer's ruling of 2026-11-06).
     inventory of device-driven choices of 2026-11-09 into `docs/research/` (decision 8); the first per-GPU evidence records on
     the two everyday environments (decision 9).
   - **For a later ruling**: whether Anima's sha rows, recorded on its practical preset, move to its reference preset (decision
-    11; re-recording needs the GPU); the wording of ADR 0126's re-entry condition 2 and of perf-ledger K-80 / K-81, which name
-    the acceptance tables decision 7 removes (changed only with the maintainer's agreement); whether the old rule "a band's
+    11; re-recording needs the GPU); the wording of ADR 0126's re-entry condition 2, which names the
+    acceptance tables decision 7 removed (changed only with the maintainer's agreement); whether the old rule "a band's
     derivation table sits in the docstring of the test constant" (ADR 0058 decision 4 ②, not restated by ADR 0147) should be
     restated.
   - **Stale statements found on 2026-11-09 (report only, not yet fixed)**: the `DECIDED` comment above the parallel shapes of the default profile (`linearGemv.parallelShapes`, then `PARALLEL_SHAPES`)
@@ -673,7 +675,7 @@ maintainer's ruling of 2026-11-06).
 
 - **MOSS-Image (the subpath `@karume/models/moss`, published on Hugging Face as `hdae/karume-moss-image` with 0.15.1 — ADRs [0138](decisions/0138-moss-image-dit-vae.md) and [0137](decisions/0137-qwen3_5-text-encoder.md), accepted)**: what remains is other GPUs' sha rows (this family's rows exist for `node-nvidia-geforce-rtx-3080-ti` only — ADR 0106) and the text encoder at T = 4,096 (ADR 0137 open point 2). Its speed candidates are perf-ledger F-10 to F-12.
 
-- **gemma4 prefill in w4a8 (perf-ledger K-60, maintainer 2026-10-17 "in the backlog")**: design of an acceptance table that keeps decode on the M=1 GEMV and puts only prefill (chunks of M=768) on `linearCompute: "a8"` × i4 (switching by M). Today's a8 falls to the GEMM skeleton even at M=1 and is several times slower than the GEMV ([research 2026-09-19](research/2026-09-19-qat-speed-recon.md); perf-ledger K-60), so opening the acceptance table is not enough.
+- **gemma4 prefill in w4a8 (perf-ledger K-60, maintainer 2026-10-17 "in the backlog")**: design that keeps decode on the M=1 GEMV and puts only prefill (chunks of M=768) on `linearCompute: "a8"` × i4 (switching by M). Since 2026-11-28 `linearCompute: "a8"` is accepted on Gemma's graphs and reaches its Sessions, but it moves every M: today's a8 falls to the GEMM skeleton even at M=1 and is several times slower than the GEMV ([research 2026-09-19](research/2026-09-19-qat-speed-recon.md); perf-ledger K-60), so accepting it is not enough.
 
 - **Root fix for the rows that collapse under umT5's a8 (perf-ledger K-81, filed 2026-10-18, maintainer: "root fix first, not even opt-in")**: per-token int8 crushes the remaining components in the rows of function words (spaces, commas, articles, suffixes) ([research 2026-10-18](research/2026-10-18-a8-umt5-sbv2.md) §6; the main cause is token-specific outliers in the input of the FFN exit `wo`; mixing a8 per linear or layer does not remove it). Candidate = per-row mixing (only rows whose crest exceeds a threshold take the f32 path — row routing in the runtime's `linear-i8a8`). An equivalent transform on the export side only helps fixed channels. Once this is closed, re-evaluate umt5's `i8-a8` (the adoption line and the work needed are in K-81).
 

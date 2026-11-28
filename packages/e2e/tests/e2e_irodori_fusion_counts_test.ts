@@ -11,8 +11,7 @@ import { readTextFile } from "@karume/test-support/fs";
 import { test } from "vite-plus/test";
 import { assertEquals } from "@std/assert";
 import { parseManifest } from "@karume/hub";
-import { IRODORI_SESSION_POLICY } from "../../models/src/irodori/admission.ts";
-import { resolveSessionOptions } from "../../models/src/session/options.ts";
+import { composeSessionOptions } from "../../models/src/session/options.ts";
 import { mirrorPresent, mirrorRoot } from "../../models/tests/helpers/mirror.ts";
 import type { IrGraph } from "../../runtime/src/format/ir.ts";
 import type { FusionCounts } from "../../runtime/src/runtime/fusion.ts";
@@ -324,12 +323,7 @@ for (const name of IRODORI_VARIANTS) {
           `${model}: the graphs planned`,
         );
         for (const [preset, quant] of Object.entries(entry.quants)) {
-          const ditOptions = resolveSessionOptions(
-            IRODORI_SESSION_POLICY,
-            quant.session,
-            {},
-            preset,
-          );
+          const ditOptions = composeSessionOptions(quant.session, {}, preset);
           for (const [component, counts] of Object.entries(expected)) {
             const storage = quant.weights[component];
             const graph = await readDistributionGraph(

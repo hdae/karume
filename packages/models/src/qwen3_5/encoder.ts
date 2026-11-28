@@ -53,30 +53,15 @@ import type { SessionSpec } from "@karume/hub";
 import { settleAbort } from "../concurrency/abort.ts";
 import { createOperationChain } from "../concurrency/serial.ts";
 import type { GraphOwner } from "../hub/components.ts";
-import { type FamilySessionPolicy, resolveSessionOptions } from "../session/options.ts";
+import { resolveSessionOptions } from "../session/options.ts";
 import { type Qwen3_5GraphContract, qwen3_5GraphContract } from "./graph-contract.ts";
 import { qwen3_5HiddenStates, qwen3_5SessionInputs } from "./session-io.ts";
 
 /** The message prefix (the class name). */
 const OWNER = "Qwen3_5TextEncoder";
 
-/**
- * The execution knobs the text encoder accepts from a distribution's `session` declaration: none.
- * The verified form is the i8 storage run in f32 (ADR 0137 decision 5 — the storage check in
- * `./graph-contract.ts`); a knob is accepted only after it is verified against the CPU reference the
- * same way, never passed to the runtime silently.
- *
- * NOTE: the `export` is for the host test that pins "no key accepted" (not on any public surface).
- */
-export const QWEN3_5_TEXT_ENCODER_SESSION_POLICY: FamilySessionPolicy = {
-  numerics: false,
-  linearCompute: false,
-  convCompute: false,
-  attentionCompute: false,
-  attentionScoreStorage: false,
-  packedStaticQuantize: false,
-  integerGemv: false,
-};
+/** The component the encoder runs, as a refusal names it (MOSS-Image's role of the same graph). */
+const COMPONENT = "text_encoder";
 
 /** The part of a Session the encoder uses (narrow, so a test can stand in for the GPU). */
 export type Qwen3_5Session = Pick<Session, "run" | "diagnostics" | "dispose">;
@@ -93,9 +78,11 @@ export type Qwen3_5TextComponent = GraphOwner & {
 /** Options of {@link Qwen3_5TextEncoder.open}. */
 export type Qwen3_5TextEncoderOptions = {
   /**
-   * The distribution's `session` declaration for this component (default `{}`). It goes through
-   * {@link QWEN3_5_TEXT_ENCODER_SESSION_POLICY}, which accepts no key — a declaration fails loudly
-   * here instead of reaching the runtime unverified.
+   * The distribution's `session` declaration for this component (default `{}`). It is judged on
+   * the component's graph before the Session is built (`resolveSessionOptions`): a value the graph
+   * cannot run, or one with no place in it, fails loudly here instead of reaching the runtime. The
+   * verified form is the i8 storage run in f32 (ADR 0137 decision 5 — the storage check in
+   * `./graph-contract.ts`).
    */
   readonly session?: SessionSpec;
   /**
@@ -153,7 +140,7 @@ export class Qwen3_5TextEncoder {
   ): Promise<Qwen3_5TextEncoder> {
     const contract = qwen3_5GraphContract(component, OWNER);
     const sessionOptions = resolveSessionOptions(
-      QWEN3_5_TEXT_ENCODER_SESSION_POLICY,
+      [{ role: COMPONENT, graph: component.graph, receives: "all" }],
       options.session ?? {},
       {},
       OWNER,

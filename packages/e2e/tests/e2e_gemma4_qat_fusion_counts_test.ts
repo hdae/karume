@@ -13,7 +13,7 @@ import { readTextFile } from "@karume/test-support/fs";
 import { test } from "vite-plus/test";
 import { assertEquals } from "@std/assert";
 import { parseManifest } from "@karume/hub";
-import { resolveGemmaSessionOptions } from "../../models/src/gemma/session-options.ts";
+import { composeSessionOptions } from "../../models/src/session/options.ts";
 import type { FusionCounts } from "../../runtime/src/runtime/fusion.ts";
 import type { ContainerManifest } from "../../runtime/tests/helpers/container-graph.ts";
 import { GEMMA4_QAT_MIRROR } from "../../models/tests/helpers/gemma-mirror.ts";
@@ -87,7 +87,7 @@ test.skipIf(!AVAILABLE)(
       assertEquals(Object.keys(quants), ["i4", "i4-fast"], `${model}: the presets planned`);
       for (const [preset, quant] of Object.entries(quants)) {
         assertEquals(quant.weights[component], storage, `${model} ${preset}: ${component}`);
-        const options = resolveGemmaSessionOptions(quant.session, {}, `${model} ${preset}`);
+        const options = composeSessionOptions(quant.session, {}, `${model} ${preset}`);
         for (const rows of [1, 4, 8, 32]) {
           assertEquals(
             decodeFusionCounts(graph, rows, options),

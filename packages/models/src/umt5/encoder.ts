@@ -89,7 +89,11 @@ import {
   sessionGpuFeatures,
   toAcquireGpuOptions,
 } from "../session/gpu-features.ts";
-import { type FamilySessionPolicy, resolveSessionOptions } from "../session/options.ts";
+import {
+  receivingSessions,
+  resolveSessionOptions,
+  type SessionRouting,
+} from "../session/options.ts";
 import { assertUmt5PipelineConfig, UMT5_PIPELINE_MAJOR, UMT5_PIPELINE_NAME } from "./config.ts";
 import { type Umt5GraphContract, umt5GraphContract } from "./graph-contract.ts";
 import { buildUmt5RelativePositionBuckets, UMT5_MAX_LENGTH } from "./relative-position.ts";
@@ -191,30 +195,22 @@ export type Encoding = {
 };
 
 /**
- * The execution knobs the umT5 encoder accepts (the manifest's quant declaration). It accepts no key:
- * the distribution has a single preset, i8 weights run in f32, and the storage decides the form of
- * execution (ADR 0119 decision 5 — the storage check in `./graph-contract.ts`). If a declaration
- * appears, verify it against reference values before accepting it — never pass it to the runtime
- * silently.
+ * The Session the quant's execution settings reach: the encoder's, the family's one graph. The
+ * distribution has a single preset, i8 weights run in f32 (ADR 0119 decision 5 — the storage check in
+ * `./graph-contract.ts`); which (key, value) the graph accepts is derived from it at admission
+ * (`resolveSessionOptions`), so a caller-written manifest can declare `linearCompute: "a8"` on the i8
+ * linears — no preset ships it (docs/limitations.md, the umT5 encoder under `"a8"`).
  *
- * NOTE: the `export` is for the tests that cover the acceptance tables of every family and pin the
- * equivalence of the distribution mirror (not exposed on `mod.ts` / the subpath surface — ADR 0008).
+ * NOTE: the `export` is for the mirror tests that judge every quant of the distributions on the
+ * family's own routing (not exposed on `mod.ts` / the subpath surface — ADR 0008).
  */
-export const UMT5_ENCODER_SESSION_POLICY: FamilySessionPolicy = {
-  numerics: false,
-  linearCompute: false,
-  convCompute: false,
-  attentionCompute: false,
-  attentionScoreStorage: false,
-  packedStaticQuantize: false,
-  integerGemv: false,
-};
+export const UMT5_ENCODER_SESSION_ROUTING: SessionRouting = { [TEXT_ENCODER]: { receives: "all" } };
 
 /** The material the family admission ({@link admitUmt5}) settles. */
 type Umt5Admission = {
   readonly quantName: string;
   readonly quant: Quant;
-  /** The effective settings after passing the quant declaration through the acceptance table ({@link UMT5_ENCODER_SESSION_POLICY}). */
+  /** The effective settings of the quant declaration, judged on the encoder's graph ({@link UMT5_ENCODER_SESSION_ROUTING}). */
   readonly sessionOptions: SessionOptions;
   /**
    * The quant declaration plus the features the effective settings need (both the request and the
@@ -309,10 +305,10 @@ const admitUmt5 = (
         " experimental mirror made by intake] can be used only as Wan's component replacement [text_encoder in components])",
     );
   }
-  // An unsupported declaration fails before the components are opened (= before the weight parts are
-  // fetched) (the one implementation shared by every family).
+  // A declaration the encoder's graph cannot take fails here, on part 0, before the weight parts
+  // are fetched (the one implementation shared by every family).
   const sessionOptions = resolveSessionOptions(
-    UMT5_ENCODER_SESSION_POLICY,
+    receivingSessions(UMT5_ENCODER_SESSION_ROUTING, open, [TEXT_ENCODER]),
     quant.session,
     {},
     `${OWNER}: quant '${quantName}'`,

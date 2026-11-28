@@ -15,6 +15,21 @@ measurements in `docs/research/`.
 
 ## [Unreleased]
 
+### Breaking
+
+- `@karume/models`: every pipeline judges its quant's `session` and the explicit options on the graphs of the
+  Sessions that receive them (part 0 of each component, before any weight part is fetched), in place of a table per
+  family of the keys it accepts. A value a receiving Session cannot run — `linearCompute: "f16"` on int8 or int4
+  weights, an a8 attention with a mask — is refused there instead of at the first run after the upload; a value none
+  of them has a place for (`linearCompute: "a8"` on float weights, `packedStaticQuantize` on a graph without its
+  pairing) is refused instead of running with no effect; a reference value (`"f32"`, `false`) and `numerics` are
+  accepted everywhere. Keys a family refused before are accepted where its graphs have a place, for example
+  `numerics` on Anima and Irodori, `linearCompute: "a8"` on Gemma 4's int4 targets and int8 drafters and on umT5,
+  `"f16"` on BiRefNet, Depth Anything and SigLIP2. Every distributed preset is accepted as before. A refusal names the
+  key, the value, the component and the reason (`linearCompute "f16" cannot run on 'transformer': …`, `… has no effect: no op
+  of 'dit' takes it at any input shape`), and keeps its type by origin (`Error` from the declaration,
+  `ModelInputError` from the explicit options).
+
 ### Added
 
 - `@karume/runtime/tune`: the GEMV sweep times the device table's choices too (the profile its device resolves to, at
@@ -208,6 +223,14 @@ measurements in `docs/research/`.
   linear is counted as before. An a8 linear on a per-channel int8 weight whose `k` passes the i32 reduction
   guard now fails the estimate with execution's message, where the estimate returned a number and the Session failed
   at its first run.
+- `@karume/runtime`: the estimate also fails, with execution's class and message, on a linear the selection refuses
+  for its weight's storage (`linearCompute` `"a8"` or `"f16"` on int2 weights, `"f16"` on int8 or int4 weights), where
+  it returned a number. An int4 linear under `linearCompute: "a8"` with more than 2³² − 1 weight elements, or with a
+  group past the w4a8 guard, fails with `ExecutionError` naming the rule when its program is built (was a
+  `CodegenError` from the kernel's params).
+- `@karume/models`: Gemma 4 hands every resolved quant setting (each key of the manifest vocabulary) to its target and
+  drafter Sessions and their estimates; `linearCompute` from a quant reaches them now. MOSS-Image refuses again, before
+  the weights are fetched, a quant whose `session` its DiT pair cannot run.
 
 ## [0.24.0] - 2026-11-25
 

@@ -1,33 +1,28 @@
 // The mapping from the manifest's `session` (manifest-owned vocabulary) to runtime
-// `SessionOptions`. It is the spelling contract of ADR 0038 §3 itself, and a gap is a **silent
-// degradation** (runtime silently ignores unknown keys). All eight families use the same function,
-// so its checks are gathered here in one place too (originally they were split into two, in the
-// anima / sbv2 pipeline tests, and the other five families had no check that called the mapping
-// directly).
+// `SessionOptions`, its composition with explicit settings, and the judgement of the result on the
+// graphs of the Sessions that receive it. The mapping is the spelling contract of ADR 0038 §3 itself,
+// and a gap is a **silent degradation** (runtime silently ignores unknown keys). Every family uses the
+// same functions, so their checks are gathered here in one place too (originally they were split
+// into two, in the anima / sbv2 pipeline tests, and the other families had no check that called the
+// mapping directly).
 
 import { assert, assertEquals, assertThrows } from "@std/assert";
 import { describe, it, test } from "vite-plus/test";
 import type { SessionSpec } from "@karume/hub";
 import { sessionOptionsViolation } from "@karume/runtime";
 import { numericLevels } from "../../runtime/src/runtime/numerics.ts";
-import { ANIMA_SESSION_POLICY } from "../src/anima/pipeline.ts";
-import { BIREFNET_SESSION_POLICY } from "../src/birefnet/pipeline.ts";
-import { DEPTH_ANYTHING_SESSION_POLICY } from "../src/depth-anything/pipeline.ts";
-import { EMBEDDINGGEMMA_SESSION_POLICY } from "../src/embeddinggemma/pipeline.ts";
+import { mergeGraph } from "../../runtime/tests/helpers/merged-graph.ts";
+import type { DeclarationJson } from "../../runtime/tests/helpers/model-fixture.ts";
 import { ModelInputError } from "../src/errors.ts";
-import { GEMMA_SESSION_POLICY } from "../src/gemma/session-options.ts";
-import { IRODORI_SESSION_POLICY } from "../src/irodori/admission.ts";
-import { SBV2_SESSION_POLICY } from "../src/sbv2/pipeline.ts";
 import {
-  assertSessionOverrides,
-  type FamilySessionPolicy,
+  composeSessionOptions,
+  type ReceivingSession,
+  receivingSessions,
   resolveSessionOptions,
   type SessionOverrides,
   toSessionOptions,
 } from "../src/session/options.ts";
-import { SIGLIP2_SESSION_POLICY } from "../src/siglip2/pipeline.ts";
-import { UMT5_ENCODER_SESSION_POLICY } from "../src/umt5/encoder.ts";
-import { WAN_SESSION_POLICY } from "../src/wan/family.ts";
+import { FAMILY_SESSION_ROUTINGS } from "./helpers/session-routing.ts";
 
 test("toSessionOptions: maps the declared keys one by one (an unspecified key creates no field at all)", () => {
   assertEquals(toSessionOptions({}), {});
@@ -97,32 +92,7 @@ test("toSessionOptions: keeps explicit false and true for the int8 GEMV booleans
 });
 
 // ---- Composition (explicit > quant declaration > runtime default) — ADR 0058 addendum 2026-09-26
-// ----
-
-/**
- * A policy table that accepts all 7 keys (to look at the rules themselves, apart from any family's
- * table).
- */
-const ALL: FamilySessionPolicy = {
-  numerics: true,
-  linearCompute: true,
-  convCompute: true,
-  attentionCompute: true,
-  attentionScoreStorage: true,
-  packedStaticQuantize: true,
-  integerGemv: true,
-};
-
-/** A table that accepts only the linear execution form (the same shape as irodori / sbv2). */
-const LINEAR_ONLY: FamilySessionPolicy = {
-  ...ALL,
-  numerics: false,
-  convCompute: false,
-  attentionCompute: false,
-  attentionScoreStorage: false,
-  packedStaticQuantize: false,
-  integerGemv: false,
-};
+// ---- (`composeSessionOptions`, the half of `resolveSessionOptions` that needs no graph)
 
 /** A spec with every key filled (a new key fails this declaration's type check). */
 const FULL: Required<SessionSpec> = {
@@ -145,15 +115,14 @@ const overridesWith = (key: string, value: unknown): SessionOverrides => {
   return overrides;
 };
 
-describe("resolveSessionOptions: precedence per key", () => {
+describe("composeSessionOptions: precedence per key", () => {
   it("uses the explicit value if present, otherwise the declaration, and creates no field if neither exists", () => {
-    assertEquals(resolveSessionOptions(ALL, {}, {}, "test"), {});
-    assertEquals(resolveSessionOptions(ALL, { linearCompute: "a8" }, {}, "test"), {
+    assertEquals(composeSessionOptions({}, {}, "test"), {});
+    assertEquals(composeSessionOptions({ linearCompute: "a8" }, {}, "test"), {
       linearCompute: "a8",
     });
     assertEquals(
-      resolveSessionOptions(
-        ALL,
+      composeSessionOptions(
         { linearCompute: "a8", attentionCompute: "a8" },
         {
           linearCompute: "f16",
@@ -162,7 +131,7 @@ describe("resolveSessionOptions: precedence per key", () => {
       ),
       { linearCompute: "f16", attentionCompute: "a8" },
     );
-    assertEquals(resolveSessionOptions(ALL, {}, { attentionScoreStorage: "f16" }, "test"), {
+    assertEquals(composeSessionOptions({}, { attentionScoreStorage: "f16" }, "test"), {
       attentionScoreStorage: "f16",
     });
   });
@@ -172,28 +141,27 @@ describe("resolveSessionOptions: precedence per key", () => {
       numerics: { ops: { linear: "reorder" } },
       packedStaticQuantize: true,
     } as const;
-    assertEquals(resolveSessionOptions(ALL, declared, { packedStaticQuantize: false }, "test"), {
+    assertEquals(composeSessionOptions(declared, { packedStaticQuantize: false }, "test"), {
       numerics: { ops: { linear: "reorder" } },
       packedStaticQuantize: false,
     });
     assertEquals(
-      resolveSessionOptions(ALL, declared, { packedStaticQuantize: undefined }, "test"),
+      composeSessionOptions(declared, { packedStaticQuantize: undefined }, "test"),
       declared,
     );
   });
 
   it("does not reject values that depend on GPU capabilities (f16 compute) at this layer", () => {
-    assertEquals(resolveSessionOptions(ALL, {}, { linearCompute: "f16" }, "test"), {
+    assertEquals(composeSessionOptions({}, { linearCompute: "f16" }, "test"), {
       linearCompute: "f16",
     });
   });
 });
 
-describe("resolveSessionOptions: numerics composes per field", () => {
+describe("composeSessionOptions: numerics composes per field", () => {
   it("an explicit level wins over the declared level", () => {
     assertEquals(
-      resolveSessionOptions(
-        ALL,
+      composeSessionOptions(
         { numerics: { level: "reorder" } },
         { numerics: { level: "exact" } },
         "test",
@@ -204,8 +172,7 @@ describe("resolveSessionOptions: numerics composes per field", () => {
 
   it("an explicit op kind wins over the same declared op kind and keeps the other declared ones", () => {
     assertEquals(
-      resolveSessionOptions(
-        ALL,
+      composeSessionOptions(
         { numerics: { ops: { linear: "reorder", attention: "reorder" } } },
         { numerics: { ops: { attention: "exact" } } },
         "test",
@@ -215,8 +182,7 @@ describe("resolveSessionOptions: numerics composes per field", () => {
   });
 
   it("an explicit { ops: { attention: 'exact' } } keeps a declared level 'reorder' for linear", () => {
-    const effective = resolveSessionOptions(
-      ALL,
+    const effective = composeSessionOptions(
       { numerics: { level: "reorder" } },
       { numerics: { ops: { attention: "exact" } } },
       "test",
@@ -230,8 +196,7 @@ describe("resolveSessionOptions: numerics composes per field", () => {
   });
 
   it("an explicit level keeps the declared op kinds (the narrower scope still wins)", () => {
-    const effective = resolveSessionOptions(
-      ALL,
+    const effective = composeSessionOptions(
       { numerics: { ops: { attention: "exact" } } },
       { numerics: { level: "reorder" } },
       "test",
@@ -245,19 +210,18 @@ describe("resolveSessionOptions: numerics composes per field", () => {
   });
 
   it("with one side only, that side is the value as given", () => {
-    assertEquals(resolveSessionOptions(ALL, { numerics: { level: "reorder" } }, {}, "test"), {
+    assertEquals(composeSessionOptions({ numerics: { level: "reorder" } }, {}, "test"), {
       numerics: { level: "reorder" },
     });
-    assertEquals(
-      resolveSessionOptions(ALL, {}, { numerics: { ops: { linear: "reorder" } } }, "test"),
-      { numerics: { ops: { linear: "reorder" } } },
-    );
+    assertEquals(composeSessionOptions({}, { numerics: { ops: { linear: "reorder" } } }, "test"), {
+      numerics: { ops: { linear: "reorder" } },
+    });
   });
 
   it("an explicit null or non-object numerics is a ModelInputError, not a fall-back to the declaration", () => {
     for (const value of [null, 0, "reorder", true, []]) {
       assertThrows(
-        () => resolveSessionOptions(ALL, FULL, overridesWith("numerics", value), "test"),
+        () => composeSessionOptions(FULL, overridesWith("numerics", value), "test"),
         ModelInputError,
         "test: options.numerics must be an object",
       );
@@ -276,7 +240,7 @@ describe("resolveSessionOptions: numerics composes per field", () => {
   ] as const) {
     it(`an explicit ${JSON.stringify(numerics)} is a ModelInputError, not a fall-back to the declaration`, () => {
       assertThrows(
-        () => resolveSessionOptions(ALL, FULL, overridesWith("numerics", numerics), "test"),
+        () => composeSessionOptions(FULL, overridesWith("numerics", numerics), "test"),
         ModelInputError,
         `test: ${message}`,
       );
@@ -284,7 +248,7 @@ describe("resolveSessionOptions: numerics composes per field", () => {
   }
 });
 
-describe("resolveSessionOptions: settings that cannot be accepted", () => {
+describe("composeSessionOptions: settings that cannot be accepted", () => {
   it("an invalid explicit value does not fall back to the declaration, throws ModelInputError and never converts the value", () => {
     let conversions = 0;
     const object = {
@@ -307,7 +271,7 @@ describe("resolveSessionOptions: settings that cannot be accepted", () => {
         // The declaration is filled with accepted values — a regression that falls back to it with
         // `??` would pass here.
         assertThrows(
-          () => resolveSessionOptions(ALL, FULL, overridesWith(key, value), "test"),
+          () => composeSessionOptions(FULL, overridesWith(key, value), "test"),
           ModelInputError,
           `test: ${message}`,
         );
@@ -316,62 +280,18 @@ describe("resolveSessionOptions: settings that cannot be accepted", () => {
     assertEquals(conversions, 0);
   });
 
-  it("a declared key the policy table rejects is a plain Error before fetching (even when hidden by an explicit value)", () => {
-    for (const key of ["attentionCompute", "numerics", "packedStaticQuantize"] as const) {
-      const declared = { [key]: FULL[key] } satisfies SessionSpec;
-      const error = assertThrows(
-        () => resolveSessionOptions(LINEAR_ONLY, declared, {}, "test"),
-        Error,
-        `test: session.${key} is not supported`,
-      );
-      assert(
-        !(error instanceof ModelInputError),
-        "an asset inconsistency was thrown as an input-error type",
-      );
-    }
-    // An explicit setting does not hide a faulty declaration (a declaration that is not accepted is
-    // an asset inconsistency whether or not it is overridden).
-    assertThrows(
-      () =>
-        resolveSessionOptions(
-          LINEAR_ONLY,
-          { attentionCompute: "a8" },
-          {
-            linearCompute: "f32",
-          },
-          "test",
-        ),
-      Error,
-      "session.attentionCompute is not supported",
-    );
-  });
-
-  it("an explicit key the policy table rejects is a ModelInputError (not silently dropped)", () => {
-    assertThrows(
-      () => resolveSessionOptions(LINEAR_ONLY, {}, { attentionCompute: "f16" }, "test"),
-      ModelInputError,
-      "test: attentionCompute cannot be specified for this family",
-    );
-    // undefined means "not specified", so it passes whatever the policy table says.
-    assertEquals(
-      resolveSessionOptions(LINEAR_ONLY, {}, { attentionCompute: undefined }, "test"),
-      {},
-    );
-  });
-
   it("a combination violation uses runtime's verdict and message, with the thrown type chosen by origin", () => {
     // Arising from the declaration alone = an asset inconsistency (the caller cannot fix it by
     // changing settings) → plain Error.
     const declaredOnly = { attentionCompute: "f16", attentionScoreStorage: "f16" } as const;
-    const fromAsset = assertThrows(() => resolveSessionOptions(ALL, declaredOnly, {}, "test"));
+    const fromAsset = assertThrows(() => composeSessionOptions(declaredOnly, {}, "test"));
     assert(fromAsset instanceof Error && !(fromAsset instanceof ModelInputError));
     assertEquals(fromAsset.message, `test: ${sessionOptionsViolation(declaredOnly)}`);
     // Arising only with an explicit setting involved = an input error → ModelInputError (the
     // message comes from the same single runtime function).
     const fromInput = assertThrows(
       () =>
-        resolveSessionOptions(
-          ALL,
+        composeSessionOptions(
           { attentionScoreStorage: "f16" },
           {
             attentionCompute: "f16",
@@ -393,11 +313,11 @@ describe("resolveSessionOptions: settings that cannot be accepted", () => {
       packedStaticQuantize: true,
     } as const;
     assertThrows(
-      () => resolveSessionOptions(ALL, declared, {}, "test"),
+      () => composeSessionOptions(declared, {}, "test"),
       Error,
       'packedStaticQuantize needs linear at the level "reorder" (numerics) with linearCompute "f32"',
     );
-    assertEquals(resolveSessionOptions(ALL, declared, { linearCompute: "f32" }, "test"), {
+    assertEquals(composeSessionOptions(declared, { linearCompute: "f32" }, "test"), {
       linearCompute: "f32",
       numerics: { ops: { linear: "reorder" } },
       packedStaticQuantize: true,
@@ -409,22 +329,21 @@ describe("resolveSessionOptions: settings that cannot be accepted", () => {
       numerics: { ops: { linear: "reorder" } },
       packedStaticQuantize: true,
     } as const;
-    assertEquals(resolveSessionOptions(ALL, packed, { integerGemv: true }, "test"), {
+    assertEquals(composeSessionOptions(packed, { integerGemv: true }, "test"), {
       ...packed,
       integerGemv: true,
     });
     const requires = `test: ${sessionOptionsViolation({ integerGemv: true })}`;
     assert(requires.includes("integerGemv requires packedStaticQuantize: true"));
     assertThrows(
-      () => resolveSessionOptions(ALL, {}, { integerGemv: true }, "test"),
+      () => composeSessionOptions({}, { integerGemv: true }, "test"),
       ModelInputError,
       requires,
     );
     // An explicit false lifts the packed declaration the integer GEMV depends on: input-caused.
     assertThrows(
       () =>
-        resolveSessionOptions(
-          ALL,
+        composeSessionOptions(
           { ...packed, integerGemv: true },
           { packedStaticQuantize: false },
           "test",
@@ -435,57 +354,206 @@ describe("resolveSessionOptions: settings that cannot be accepted", () => {
   });
 });
 
-describe("assertSessionOverrides", () => {
-  it("gives the same verdict as resolveSessionOptions against the declaration {}", () => {
-    const cases: readonly SessionOverrides[] = [
-      {},
-      { linearCompute: "f16" },
-      { attentionCompute: "f16", attentionScoreStorage: "f16" },
-      { packedStaticQuantize: true },
-      { numerics: { level: "reorder" } },
-      overridesWith("linearCompute", null),
-      overridesWith("numerics", null),
+// ---- The judgement on the receiving Sessions' graphs (ADR 0147 decision 7) ----
+
+/** One linear `[M, 64] × [64, 64]` whose weight is stored as `codec` (or borrowed). */
+const linearDeclaration = (shared: boolean): DeclarationJson => ({
+  format: "karume-ir",
+  version: 2,
+  requires: { ops: ["linear"] },
+  symbols: ["M"],
+  inputs: [{ name: "x", dtype: "f32", shape: ["M", 64] }],
+  outputs: ["y"],
+  initializers: { w: shared ? { shared: true } : {}, b: {} },
+  values: {
+    w: { dtype: "f32", shape: [64, 64] },
+    b: { dtype: "f32", shape: [64] },
+    y: { dtype: "f32", shape: ["M", 64] },
+  },
+  nodes: [{ op: "linear", ins: ["x", "w", "b"], outs: ["y"], attrs: {} }],
+});
+const linearGraph = (codec: "int8-sym" | "f32") =>
+  mergeGraph(linearDeclaration(false), { w: codec });
+const I8 = linearGraph("int8-sym");
+const F32 = linearGraph("f32");
+
+/** One Session receiving every key. */
+const receiving = (role: string, graph: ReceivingSession["graph"]): ReceivingSession => ({
+  role,
+  graph,
+  receives: "all",
+});
+
+/** The refusal of `run`, checked to be of exactly `type` (an `Error` that is not a `ModelInputError`, or one). */
+const refusalOf = (run: () => unknown, type: "asset" | "input"): string => {
+  const error = assertThrows(run);
+  assert(error instanceof Error);
+  assertEquals(error instanceof ModelInputError, type === "input", error.message);
+  return error.message;
+};
+
+describe("resolveSessionOptions: the effective settings judged on the receiving Sessions", () => {
+  /**
+   * Fault: judge the settings without the receivers\' graphs (accept every value the runtime\'s
+   * combination check passes) — f16 on the i8 linear passes, and the first run refuses it.
+   */
+  it("refuses a value a receiving Session cannot run: an Error when declared, a ModelInputError when explicit, naming where, the key, the value and the component", () => {
+    const message =
+      "test: linearCompute \"f16\" cannot run on 'model': linear [M,64] × [64,64]: linearCompute 'f16'" +
+      " cannot be combined with i8-resident weights (w8a16 is not implemented)." +
+      " Set linearCompute to 'a8', or store this weight as f32 / f16 / bf16";
+    const receivers = [receiving("model", I8)];
+    assertEquals(
+      refusalOf(
+        () => resolveSessionOptions(receivers, { linearCompute: "f16" }, {}, "test"),
+        "asset",
+      ),
+      message,
+    );
+    assertEquals(
+      refusalOf(
+        () => resolveSessionOptions(receivers, {}, { linearCompute: "f16" }, "test"),
+        "input",
+      ),
+      message,
+    );
+    // The effective settings are judged: an explicit value in place of the declared one runs.
+    assertEquals(
+      resolveSessionOptions(receivers, { linearCompute: "f16" }, { linearCompute: "a8" }, "test"),
+      { linearCompute: "a8" },
+    );
+  });
+
+  /** Fault: accept a value without a place — a8 on the f32 linear passes and changes nothing. */
+  it("refuses a value no receiving Session has a place for, by origin", () => {
+    const message =
+      "test: linearCompute \"a8\" has no effect: no op of 'model' takes it at any input shape";
+    const receivers = [receiving("model", F32)];
+    assertEquals(
+      refusalOf(
+        () => resolveSessionOptions(receivers, { linearCompute: "a8" }, {}, "test"),
+        "asset",
+      ),
+      message,
+    );
+    assertEquals(
+      refusalOf(
+        () => resolveSessionOptions(receivers, {}, { linearCompute: "a8" }, "test"),
+        "input",
+      ),
+      message,
+    );
+  });
+
+  it("judges no reference value and never numerics", () => {
+    const settings = { numerics: { level: "reorder" }, linearCompute: "f32" } as const;
+    assertEquals(resolveSessionOptions([receiving("model", F32)], settings, {}, "test"), settings);
+  });
+
+  /**
+   * The union rule: refused when any receiving Session cannot run the value, accepted when at least
+   * one has a place for it. Fault: require a place in every receiving Session — the f32 graph has
+   * none for a8 and the pair is refused.
+   */
+  it("accepts a value one receiving Session has a place for, and refuses one any of them cannot run", () => {
+    const pair = [receiving("int8", I8), receiving("float", F32)];
+    assertEquals(resolveSessionOptions(pair, { linearCompute: "a8" }, {}, "test"), {
+      linearCompute: "a8",
+    });
+    assert(
+      refusalOf(
+        () => resolveSessionOptions(pair, { linearCompute: "f16" }, {}, "test"),
+        "asset",
+      ).startsWith(`test: linearCompute "f16" cannot run on 'int8': `),
+    );
+  });
+
+  /**
+   * Fault: judge every key on every receiving Session, whatever its route — the i8 linear of the
+   * Session that receives only the conv knob counts as an a8 place.
+   */
+  it("counts a key only on the Sessions whose route receives it", () => {
+    const receivers: readonly ReceivingSession[] = [
+      receiving("transformer", F32),
+      { role: "vae", graph: I8, receives: ["convCompute"] },
     ];
-    const verdict = (run: () => void): string | undefined => {
-      try {
-        run();
-        return undefined;
-      } catch (error) {
-        assert(
-          error instanceof ModelInputError,
-          "a violation from explicit settings alone is an input error",
-        );
-        return error.message;
-      }
-    };
-    for (const overrides of cases) {
-      assertEquals(
-        verdict(() => assertSessionOverrides(ALL, overrides, "test")),
-        verdict(() => resolveSessionOptions(ALL, {}, overrides, "test")),
-      );
-    }
+    assertEquals(
+      refusalOf(
+        () => resolveSessionOptions(receivers, { linearCompute: "a8" }, {}, "test"),
+        "asset",
+      ),
+      "test: linearCompute \"a8\" has no effect: no op of 'transformer' takes it at any input shape",
+    );
+    assertEquals(
+      refusalOf(
+        () =>
+          resolveSessionOptions(
+            [{ role: "vae", graph: I8, receives: ["convCompute"] }],
+            { linearCompute: "a8" },
+            {},
+            "test",
+          ),
+        "asset",
+      ),
+      'test: linearCompute "a8" has no effect: no component of this model receives it',
+    );
+  });
+
+  /** Fault: judge a borrower without its lender — its borrowed i8 weight reads as f32, no place. */
+  it("judges a component that borrows weights with its lender's graph", () => {
+    const borrower = mergeGraph(linearDeclaration(true));
+    assertEquals(
+      resolveSessionOptions(
+        [{ role: "skip", graph: borrower, receives: "all", lender: I8 }],
+        { linearCompute: "a8" },
+        {},
+        "test",
+      ),
+      { linearCompute: "a8" },
+    );
+  });
+
+  it("refuses an empty list of receiving Sessions", () => {
+    refusalOf(() => resolveSessionOptions([], {}, {}, "test"), "asset");
   });
 });
 
-describe("the families' policy tables", () => {
-  it("the tables of all 10 families have every key of SessionSpec (the run-time counterpart of the type's exhaustiveness)", () => {
-    // The tables' type is the exhaustive `Required<SessionSpec>`, so a new key fails the type
-    // check. This is the counterpart for a change that loosens the type (making it `Partial`, for
-    // example) and so passes the type check.
-    const policies = {
-      anima: ANIMA_SESSION_POLICY,
-      birefnet: BIREFNET_SESSION_POLICY,
-      "depth-anything": DEPTH_ANYTHING_SESSION_POLICY,
-      embeddinggemma: EMBEDDINGGEMMA_SESSION_POLICY,
-      gemma: GEMMA_SESSION_POLICY,
-      irodori: IRODORI_SESSION_POLICY,
-      sbv2: SBV2_SESSION_POLICY,
-      siglip2: SIGLIP2_SESSION_POLICY,
-      "umt5-encoder": UMT5_ENCODER_SESSION_POLICY,
-      wan: WAN_SESSION_POLICY,
+describe("receivingSessions and the families' routings", () => {
+  it("takes the routed roles among the opened ones, with their lenders' graphs", () => {
+    const skip = mergeGraph(linearDeclaration(true));
+    const graphs = new Map([
+      ["dit", I8],
+      ["skip", skip],
+      ["text", F32],
+    ]);
+    const open = (role: string) => {
+      const graph = graphs.get(role);
+      assert(graph !== undefined, role);
+      return { graph };
     };
-    for (const [family, policy] of Object.entries(policies)) {
-      assertEquals(Object.keys(policy).sort(), Object.keys(FULL).sort(), family);
+    const routing = { dit: { receives: "all" }, skip: { receives: "all", lender: "dit" } } as const;
+    assertEquals(receivingSessions(routing, open, ["text", "dit", "skip"]), [
+      { role: "dit", graph: I8, receives: "all" },
+      { role: "skip", graph: skip, receives: "all", lender: I8 },
+    ]);
+  });
+
+  /**
+   * A route receives every key or keys of the vocabulary, and a lender is a component its routing
+   * judges too (admission opens it beside its borrower). Fault: route Wan's `_32` decoders to a
+   * lender the routing does not list — the lender's graph would never be opened for the judgement.
+   */
+  it("routes only keys of the vocabulary, and lends only from routed components", () => {
+    for (const [family, routing] of Object.entries(FAMILY_SESSION_ROUTINGS)) {
+      for (const [role, route] of Object.entries(routing)) {
+        if (route.receives !== "all") {
+          assert(route.receives.length > 0, `${family} ${role}`);
+          for (const key of route.receives) assert(Object.hasOwn(FULL, key), `${family} ${role}`);
+        }
+        if (route.lender !== undefined) {
+          assert(Object.hasOwn(routing, route.lender), `${family} ${role} → ${route.lender}`);
+        }
+      }
     }
   });
 });
