@@ -370,10 +370,10 @@ maintainer's ruling of 2026-11-06).
        lookup (`gemmShapeGeometry`); the k88 set's candidate list moves with the field. This machine's 8 corpus census
        rows that the tile moves are rewritten, every output row unchanged in the full `vp test`. Pitfall kept: a
        derivation with `--grid-records` on a table that carries the field reads today's tile as the rule's own, so no
-       pair clears ×1.05 and the regenerated table carries none — derive against the table without the field. Left,
-       in this order:
-       - G5: the end-to-end Session A/B (depth-anything, siglip2 so400m, lucida 1024, Gemma 4 E2B / E4B prefill at
-         P = 1K and 4K) against the same table without the field — K-116's kill criterion;
+       pair clears ×1.05 and the regenerated table carries none — derive against the table without the field. The
+       end-to-end Session A/B against the same table without the field (K-116's kill criterion) kept the rule on
+       2026-11-28: Depth Anything v2 ×0.849 and SigLIP2 so400m ×0.853, the other targets under the 5 % line, every
+       output identical ([research 2026-11-28](research/2026-11-28-gemm-grid-fill.md) §6). Left:
        - G6: other devices — their own grid records, which the benchmark page's default run takes since 2026-11-28 (a
          record with rounded GPU timestamps is no evidence: Chrome needs its WebGPU developer-features flag) —, and
          ladders with the skeleton forms where their tables carry forms;

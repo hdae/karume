@@ -137,3 +137,38 @@ would add its 33 cases: about 7 to 8 min here at 5 to 7 rounds, about a tenth mo
 protocol's 80 ms target on any device, so most of the timed part does not shrink or grow with the GPU; a slower device
 adds where its smaller tiles run long passes (the 16 × 16 arm of a full grid is up to 3.5 times the default's pass) and
 in its compile and warm-start times (inference, not measured on another device).
+
+## 6. End to end: the Session A/B of the adopted rule (2026-11-28)
+
+The kill criterion of perf-ledger K-116, measured on the RTX 3080 Ti (Node 24 + Dawn, table `nvidia-ampere`): the
+Session A/B of `@karume/runtime/tune` (`runSessionAb`, judged by `judgeSessionAb` at `minGain` 0.05) of one forward per
+run, the arm `grid` on the registered table and the arm `base` on the same table without `gemmGrid`, every visit on a
+device of its own acquired with its arm's profile, ABBA after an untimed round, the GPU idle and cooled before each
+target. The runner, the `karume-session-ab/1` records and the temperature logs are outside git
+(`outputs/misc/gemm-grid-g5-2026-11-28/`).
+
+| Target (preset's storage) | Rounds | base median / min (ms) | grid median / min (ms) | grid ÷ base (median) | Judgement | Dispatches whose tile changed |
+| --- | --- | --- | --- | --- | --- | --- |
+| Depth Anything v2 small (f32) | 7 | 64.5 / 59.1 | 54.8 / 50.9 | ×0.849 | adopt | 96 of 96 |
+| SigLIP2 so400m (f32) | 7 | 123.0 / 122.2 | 104.9 / 103.8 | ×0.853 | adopt | 218 of 224 |
+| lucida at 1024 (f32) | 7 | 1457.0 / 1430.1 | 1440.0 / 1392.8 | ×0.988 | inconclusive | 232 of 294 |
+| Gemma 4 QAT E2B prefill, P = 1K (i4) | 7 | 523.6 / 519.8 | 506.4 / 503.5 | ×0.967 | reject (faster, under 5 %) | 410 of 1108 |
+| Gemma 4 QAT E2B prefill, P = 4K (i4) | 7 | 2107.4 / 2099.0 | 2037.6 / 2021.3 | ×0.967 | reject (faster, under 5 %) | 2050 of 3324 |
+| Gemma 4 QAT E4B prefill, P = 1K (i4) | 9 | 949.6 / 945.0 | 941.4 / 892.6 | ×0.991 | inconclusive | 516 of 1376 |
+| Gemma 4 QAT E4B prefill, P = 4K (i4) | 9 | 3822.6 / 3794.8 | 3727.1 / 3566.8 | ×0.975 | inconclusive | 2580 of 4128 |
+
+- **The rule stays**: two families clear the 5 % line (the kill line asks for one). The gain sits in the f32 vision
+  encoders; the kernel-level ratios of §4 (×0.549 for depth-anything, ×0.728 for so400m) are diluted end to end by the
+  time outside the GEMM.
+- **Identity**: every run of both arms equals the base arm's first run word for word (307,200 words of the depth map,
+  1,152 of the SigLIP2 embedding, 1,048,576 of lucida's graph logits). A Gemma prefill's host output is its first token
+  only, so each arm also generated 32 greedy tokens outside the timed span, identical on all four targets — weaker than
+  word identity of the prefill's states, which the pipeline does not expose.
+- **Every changed key is a linear or bmm tile** (`reg128x128` to `reg64x64`, `reg64x32` or `reg32x32`); no other key
+  differs between the arms.
+- **What the figures do not carry**: the two E4B rows are a second pass — the first, at 7 rounds, had three runs of 35
+  to 42 s against 3.8 s at P = 4K (one in `base`, two in `grid`, the SM clock held, the power cap the only clock-event
+  reason: this machine's transient slow state, not the arm), and read ×0.995 and ×0.974, both inconclusive. In the
+  second pass two `grid` runs at P = 4K still took 5.6 s, and the `grid` arm at P = 1K is bimodal (893 to 910 ms or 970
+  to 1,070 ms against a steady 946 ms of `base`; not explained). lucida's round means drift upward in both arms as the
+  GPU warms (about 1,443 to 1,477 ms), which ABBA balances.
