@@ -596,6 +596,55 @@ describe("resolveSessionOptions: the effective settings judged on the receiving 
     );
   });
 
+  /**
+   * The packed pairing is planned at sampled bindings; one the planner refuses stays a refusal of
+   * the option with the subject and the key. The fixture's activation `[1, H]` takes the first
+   * reader's k (2048), and the second reader's weight `[16, 1024]` cannot be planned on it. Fault:
+   * let the planner's error out of the judgement — a bare `ExecutionError` with no subject.
+   */
+  it("refuses packed activations whose pairing cannot be planned at a sampled binding, naming where and the key", () => {
+    const graph = mergeGraph({
+      format: "karume-ir",
+      version: 2,
+      requires: { ops: ["linear", "static_quantize"] },
+      symbols: ["H"],
+      inputs: [{ name: "src", dtype: "f32", shape: [1, "H"] }],
+      outputs: ["y0", "y1"],
+      initializers: { w0: {}, b0: {}, w1: {}, b1: {} },
+      values: {
+        x: { dtype: "f32", shape: [1, "H"] },
+        w0: { dtype: "f32", shape: [16, 2048] },
+        b0: { dtype: "f32", shape: [16] },
+        y0: { dtype: "f32", shape: [1, 16] },
+        w1: { dtype: "f32", shape: [16, 1024] },
+        b1: { dtype: "f32", shape: [16] },
+        y1: { dtype: "f32", shape: [1, 16] },
+      },
+      nodes: [
+        { op: "static_quantize", ins: ["src"], outs: ["x"], attrs: { scale: Math.fround(0.01) } },
+        { op: "linear", ins: ["x", "w0", "b0"], outs: ["y0"], attrs: {} },
+        { op: "linear", ins: ["x", "w1", "b1"], outs: ["y1"], attrs: {} },
+      ],
+    });
+    const message = refusalOf(
+      () =>
+        resolveSessionOptions(
+          [receiving("model", graph)],
+          {},
+          { numerics: { level: "reorder" }, packedStaticQuantize: true },
+          "test",
+        ),
+      "input",
+    );
+    assert(
+      message.startsWith(
+        "test: packedStaticQuantize true cannot run on 'model': the packed pairing cannot be judged:" +
+          ' the graph cannot be planned at {"H":2048} (',
+      ),
+      message,
+    );
+  });
+
   it("refuses an empty list of receiving Sessions", () => {
     refusalOf(() => resolveSessionOptions([], {}, {}, "test"), "asset");
   });

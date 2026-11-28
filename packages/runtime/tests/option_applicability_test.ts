@@ -717,7 +717,7 @@ describe("packedStaticQuantize and integerGemv", () => {
    * one pairs where the weight's k does.
    *
    * Fault: bind the activation's last dimension like the others (to a row count) — the plan cannot
-   * be made at any binding (the linear's k differs) and the check throws.
+   * be made at any binding (the linear's k differs) and the check refuses the option.
    */
   it("counts a pairing whose last dimension is symbolic at the binding its reader fixes", () => {
     const declaration = linearsDeclaration([1, "H"], [BOTH]);

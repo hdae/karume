@@ -54,7 +54,13 @@ import { attentionScoreUsesF16 } from "../kernels/score-storage.ts";
 import { slotStateStorage, stateStorageDepthViolation } from "../kernels/state-storage.ts";
 import type { IrDim, IrDtype, IrGraph, IrNode } from "../format/ir.ts";
 import { attentionBand, stateReadonly } from "../ops/attrs.ts";
-import { ATTENTION_OP, CONV3D_OP, LINEAR_OP, STATIC_QUANTIZE_OP } from "../ops/names.ts";
+import {
+  ATTENTION_OP,
+  CONV3D_OP,
+  LINEAR_OP,
+  OpContractError,
+  STATIC_QUANTIZE_OP,
+} from "../ops/names.ts";
 import { type AttentionSeats, attentionRoute, UNREAD_ATTENTION_DEVICE } from "./attention-route.ts";
 import { packedActivationPairs, packedActivationReader, sessionFusionRules } from "./fusion.ts";
 import { slidingSlotWindows } from "./generation-context.ts";
@@ -98,7 +104,10 @@ export type OptionApplicability = {
   readonly value: string | boolean;
   /** The ops the value selects a kernel for at some binding (0: none at any binding). */
   readonly places: number;
-  /** Why the graph cannot run the value at all, at any binding (absent: it can). */
+  /**
+   * Why the graph cannot run the value at all, at any binding, or why its places cannot be read (a
+   * binding the packed pairing is planned at that the planner refuses). Absent: it can.
+   */
   readonly refusal?: string;
 };
 
@@ -441,11 +450,15 @@ const PAIRING_LIMITS = {
  * attention knobs stay at their reference values: the pairing reads no attention decision, and the
  * online attention's route reads a device fact. A graph without `static_quantize` has no pairing and
  * is not planned.
+ *
+ * A binding the planner refuses makes the pairing a refusal naming that binding (loud, as the run
+ * at it would be): the options it judges are refused rather than accepted on a pairing that was
+ * never read.
  */
 const packedPairing = (
   facts: GraphFacts,
   options: SessionOptions,
-): { readonly pairs: number; readonly integerLinears: number } => {
+): { readonly pairs: number; readonly integerLinears: number; readonly refusal?: string } => {
   const { graph } = facts;
   if (!graph.nodes.some((node) => node.op === STATIC_QUANTIZE_OP)) {
     return { pairs: 0, integerLinears: 0 };
@@ -474,13 +487,24 @@ const packedPairing = (
       sharedOrPooledWeights: borrowed,
     });
     for (const bindings of pairingBindings(graph)) {
-      const stateShapes = new Map(
-        Object.entries(graph.states).map(([name, slot]) => [
-          name,
-          resolveShape(slot.shape, bindings),
-        ]),
-      );
-      const { nodes } = planGraph(graph, bindings, stateShapes);
+      let nodes: ReturnType<typeof planGraph>["nodes"];
+      try {
+        const stateShapes = new Map(
+          Object.entries(graph.states).map(([name, slot]) => [
+            name,
+            resolveShape(slot.shape, bindings),
+          ]),
+        );
+        nodes = planGraph(graph, bindings, stateShapes).nodes;
+      } catch (error) {
+        // The planner refuses a binding with these two; anything else is a defect and propagates.
+        if (!(error instanceof ExecutionError || error instanceof OpContractError)) throw error;
+        return {
+          pairs: 0,
+          integerLinears: 0,
+          refusal: `the packed pairing cannot be judged: the graph cannot be planned at ${JSON.stringify(bindings)} (${error.message})`,
+        };
+      }
       const packed = packedActivationPairs(nodes, context);
       for (const name of packed.keys()) pairs.add(name);
       for (const plan of nodes) {
@@ -530,12 +554,12 @@ export const sessionOptionApplicability = (
   }
   if (knobs.fullStateStorage !== "f32") judgements.push(fullStateStorageApplicability(facts));
   if (options.packedStaticQuantize === true || options.integerGemv === true) {
-    const { pairs, integerLinears } = packedPairing(facts, options);
+    const { pairs, integerLinears, refusal } = packedPairing(facts, options);
     if (options.packedStaticQuantize === true) {
-      judgements.push(judged("packedStaticQuantize", true, pairs, undefined));
+      judgements.push(judged("packedStaticQuantize", true, pairs, refusal));
     }
     if (options.integerGemv === true) {
-      judgements.push(judged("integerGemv", true, integerLinears, undefined));
+      judgements.push(judged("integerGemv", true, integerLinears, refusal));
     }
   }
   return judgements;

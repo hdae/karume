@@ -127,7 +127,8 @@ measurements in `docs/research/`.
   to a value other than its reference value, it returns from a graph's declaration and `planWeightResidency` alone —
   no device, no weight byte — how many ops the value selects a kernel for at some binding (`places`) and why the
   graph cannot run the value at all (`refusal`), with the predicates execution uses. A graph that borrows weights is
-  judged with its lender's graph (`lender`).
+  judged with its lender's graph (`lender`). A graph the packed pairing cannot be planned on at a sampled binding gives
+  a refusal naming the binding.
 
 ### Changed
 

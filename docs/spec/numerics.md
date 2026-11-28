@@ -185,7 +185,8 @@ receives them, before any weight part is fetched (`resolveSessionOptions` in
   mask, with a band, with GQA when both head counts are static, with a head depth D or a **static**
   key length N above 131,072 — a symbolic N is left to the first run); for the states form and the
   readonly form, any value but `"f32"` of either attention option; for the full state slots, f16
-  storage with an odd static depth.
+  storage with an odd static depth; for `packedStaticQuantize` and `integerGemv`, a binding the
+  packed pairing is planned at that the planner refuses (the refusal names the binding).
 - **Places.** `linearCompute: "a8"`: the linears the i8a8 path takes; `"f16"`: the float-stored
   linears. `convCompute: "a8"`: the conv3d nodes whose int8 weight the w8a8 kernel takes.
   `attentionCompute: "a8"`: the fused attentions where ①QK or ③PV takes the i8a8 stage at some
