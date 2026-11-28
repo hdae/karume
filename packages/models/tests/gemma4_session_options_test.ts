@@ -64,7 +64,15 @@ describe("Gemma's quant execution settings", () => {
     assertEquals(resolve(fast, reference, "test"), reference);
     assertEquals(resolve(reference, fast, "test"), fast);
   });
-  it("rejects invalid combinations of the effective settings", () => {
+  it("does not hide an unsupported declaration behind an override, and rejects invalid combinations of the effective settings", () => {
+    // The target's int4 linear cannot run f16: the declaration is refused as an asset
+    // inconsistency, also when the caller replaces the value.
+    const hidden = assertThrows(
+      () => resolve({ linearCompute: "f16" }, { linearCompute: "f32" }, "test"),
+      Error,
+      "test: linearCompute \"f16\" cannot run on 'model': ",
+    );
+    assert(!(hidden instanceof ModelInputError), hidden.message);
     assertThrows(
       () => resolve(packedFast, { numerics: { ops: { linear: "exact" } } }, "test"),
       ModelInputError,

@@ -27,8 +27,9 @@ measurements in `docs/research/`.
   `numerics` on Anima and Irodori, `linearCompute: "a8"` on Gemma 4's int4 targets and int8 drafters and on umT5,
   `"f16"` on BiRefNet, Depth Anything and SigLIP2. Every distributed preset is accepted as before. A refusal names the
   key, the value, the component and the reason (`linearCompute "f16" cannot run on 'transformer': …`, `… has no effect: no op
-  of 'dit' takes it at any input shape`), and keeps its type by origin (`Error` from the declaration,
-  `ModelInputError` from the explicit options).
+  of 'dit' takes it at any input shape`), and keeps its type by origin: an `Error` when the refused key's value is the
+  declaration's, whatever else the caller set, a `ModelInputError` when the caller set it. A declared value the
+  receiving graphs cannot take is refused also when an explicit value replaces it, as the tables refused a declared key.
 
 ### Added
 

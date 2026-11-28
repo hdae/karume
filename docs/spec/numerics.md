@@ -166,6 +166,13 @@ receives them, before any weight part is fetched (`resolveSessionOptions` in
 - **The union rule.** A value is refused when any Session that receives the key has a refusal;
   otherwise it is accepted when at least one of them has a place, and refused when none has (it
   would change nothing).
+- **The declaration on its own.** When explicit options are given, the preset's declaration is
+  judged first, whatever they set: a declared value the receiving Sessions cannot run, or have no
+  place for, is refused also when an explicit value replaces it. The declaration is judged alone;
+  when it breaks a combination alone — `packedStaticQuantize` without the linear level `reorder`,
+  which the caller may supply — it is judged with the caller's values for the keys it leaves unset;
+  when that breaks a combination too, only the composed settings are judged (the combination check
+  on them stands). The composed settings are judged next.
 - **Routing.** A family states which of its components receive which keys (its `*_SESSION_ROUTING`);
   a component it does not list is built with the runtime defaults. Wan's VAE decoders receive
   `convCompute` alone; a text stage receives nothing. A component that borrows weights is judged
@@ -194,6 +201,9 @@ receives them, before any weight part is fetched (`resolveSessionOptions` in
   no built-in table has is not seen by admission.
 - **Messages and types.** A refusal names the family's subject, the key, the value and the reason:
   `<where>: <key> "<value>" cannot run on '<component>': <the runtime's refusal>`, or
-  `<where>: <key> "<value>" has no effect: no op of '<component>' takes it at any input shape`. It is
-  an `Error` when the declaration alone is refused the same way, and a `ModelInputError` when it is
-  refused only with the explicit options.
+  `<where>: <key> "<value>" has no effect: no op of '<component>' takes it at any input shape`. Its
+  type follows where the refused key's value comes from: an `Error` when the value is the
+  declaration's (the caller did not set that key, or the refusal is of the declaration judged on its
+  own), whatever else the caller set, and a `ModelInputError` when the caller set it. A broken
+  combination involves several keys: it is an `Error` when the declaration alone breaks it the same
+  way, and a `ModelInputError` otherwise.

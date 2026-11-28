@@ -245,21 +245,21 @@ const optionsViolation = (options: SessionOptions): string | undefined => {
 };
 
 /**
- * The `numerics` of the effective settings when both sides give one: explicit over declared, per
- * field. With one side only the ordinary per-key rule already gives it, so nothing is returned.
+ * The `numerics` of composed settings when both sides give one: `upper` over `lower`, per field.
+ * With one side only the ordinary per-key rule already gives it, so nothing is returned.
  *
- * MUST: an explicit value the runtime rejects is not merged — it stays as given and fails in the
- * check that follows. Merging it would hide the fault: a `null` level would fall back to the
- * declaration, and an unknown field or an `ops` that is not an object would be dropped.
+ * MUST: an `upper` value the runtime rejects is not merged — it stays as given and fails in the
+ * check that follows. Merging it would hide the fault: a `null` level would fall back to `lower`,
+ * and an unknown field or an `ops` that is not an object would be dropped.
  */
 const composeNumerics = (
-  declared: SessionSpec["numerics"],
-  explicit: SessionOptions["numerics"],
+  lower: SessionOptions["numerics"],
+  upper: SessionOptions["numerics"],
 ): Pick<SessionOptions, "numerics"> => {
-  if (declared === undefined || explicit === undefined) return {};
-  if (sessionOptionsViolation({ numerics: explicit }) !== undefined) return {};
-  const level = explicit.level ?? declared.level;
-  const ops = { ...declared.ops, ...explicit.ops };
+  if (lower === undefined || upper === undefined) return {};
+  if (sessionOptionsViolation({ numerics: upper }) !== undefined) return {};
+  const level = upper.level ?? lower.level;
+  const ops = { ...lower.ops, ...upper.ops };
   return {
     numerics: {
       ...(level === undefined ? {} : { level }),
@@ -268,13 +268,29 @@ const composeNumerics = (
   };
 };
 
+/**
+ * `upper` over `lower`: per key `upper`'s field if it has one, else `lower`'s, and `numerics` per
+ * field ({@link composeNumerics}).
+ *
+ * ?? is not used because it would send null back to `lower` — a field of `upper` overrides `lower`
+ * whatever its value, and an invalid value fails in the check that follows.
+ */
+const composed = (lower: SessionOptions, upper: SessionOptions): SessionOptions => ({
+  ...lower,
+  ...upper,
+  ...composeNumerics(lower.numerics, upper.numerics),
+});
+
 /** The value of a judgement as the messages spell it (`"a8"`, `true`). */
 const valueText = (value: OptionApplicability["value"]): string => JSON.stringify(value);
 
+/** A refusal of the judgement: the key it is about and its message (without the subject). */
+type ApplicabilityRefusal = { readonly key: OptionApplicability["key"]; readonly message: string };
+
 /**
- * Why the effective settings cannot be accepted on the receiving Sessions, or `undefined` when they
- * can — the derived applicability check (ADR 0147 decision 7), per (key, value) that is not the
- * runtime's reference value, under the union rule:
+ * Why `options` cannot be accepted on the receiving Sessions, or `undefined` when they can — the
+ * derived applicability check (ADR 0147 decision 7), per (key, value) that is not the runtime's
+ * reference value and that `judges` selects, under the union rule:
  *
  * - **refused** when any Session that receives the key cannot run the value at all (a structural
  *   impossibility — the runtime's own refusal, read from the graph before any weight is fetched);
@@ -293,7 +309,8 @@ const valueText = (value: OptionApplicability["value"]): string => JSON.stringif
 const applicabilityRefusal = (
   receivers: readonly ReceivingSession[],
   options: SessionOptions,
-): string | undefined => {
+  judges: (key: OptionApplicability["key"]) => boolean,
+): ApplicabilityRefusal | undefined => {
   // No setting, nothing to judge (the runtime defaults are the reference values).
   if (Object.keys(options).length === 0) return undefined;
   const judged = receivers.map((receiver) => ({
@@ -309,6 +326,7 @@ const applicabilityRefusal = (
   // the graph: every Session's list has the same keys, in the same order.
   const keys = judged[0]?.judgements ?? [];
   for (const { key, value } of keys) {
+    if (!judges(key)) continue;
     const received = judged.flatMap(({ receiver, judgements }) =>
       receiver.receives === "all" || receiver.receives.some((name) => name === key)
         ? judgements
@@ -318,30 +336,74 @@ const applicabilityRefusal = (
     );
     const refused = received.find(({ judgement }) => judgement.refusal !== undefined);
     if (refused !== undefined) {
-      return `${key} ${valueText(value)} cannot run on '${refused.receiver.role}': ${refused.judgement.refusal}`;
+      return {
+        key,
+        message: `${key} ${valueText(value)} cannot run on '${refused.receiver.role}': ${refused.judgement.refusal}`,
+      };
     }
     if (!received.some(({ judgement }) => judgement.places > 0)) {
       const roles = received.map(({ receiver }) => `'${receiver.role}'`);
-      return roles.length === 0
-        ? `${key} ${valueText(value)} has no effect: no component of this model receives it`
-        : `${key} ${valueText(value)} has no effect: no op of ${roles.join(" / ")} takes it at any input shape`;
+      return {
+        key,
+        message:
+          roles.length === 0
+            ? `${key} ${valueText(value)} has no effect: no component of this model receives it`
+            : `${key} ${valueText(value)} has no effect: no op of ${roles.join(" / ")} takes it at any input shape`,
+      };
     }
   }
   return undefined;
 };
 
-/** The refusal as thrown: an `Error` when the declaration alone gives it, else a `ModelInputError`. */
-const refusalError = (
+/**
+ * A broken combination as thrown: an `Error` when the declaration alone breaks it the same way,
+ * else a `ModelInputError`.
+ */
+const combinationError = (
   where: string,
-  refusal: string,
+  violation: string,
   declarationAlone: string | undefined,
 ): Error => {
-  // Only the thrown type is split by origin (ADR 0107 decision 2). The decision compares the
-  // identity of the refusal — if the same refusal arises from the declaration alone, the remedy is
-  // fixing the distribution (a 500 equivalent); if it arises only once the overrides are involved,
-  // the remedy is fixing the settings (a 400 equivalent).
-  const message = `${where}: ${refusal}`;
-  return refusal === declarationAlone ? new Error(message) : new ModelInputError(message);
+  // Only the thrown type is split by origin (ADR 0107 decision 2). A combination involves several
+  // keys, so the decision compares the identity of the violation — if the same violation arises
+  // from the declaration alone, the remedy is fixing the distribution (a 500 equivalent); if it
+  // arises only once the overrides are involved, the remedy is fixing the settings (a 400
+  // equivalent).
+  const message = `${where}: ${violation}`;
+  return violation === declarationAlone ? new Error(message) : new ModelInputError(message);
+};
+
+/**
+ * `explicit` over `declared` ({@link composed}), with the value ranges and combinations checked —
+ * both sides already copied out of the caller's objects (`writeOptions`).
+ */
+const composeChecked = (
+  declared: SessionOptions,
+  explicit: SessionOptions,
+  where: string,
+): SessionOptions => {
+  const effective = composed(declared, explicit);
+  const violation = optionsViolation(effective);
+  if (violation !== undefined) {
+    throw combinationError(where, violation, optionsViolation(declared));
+  }
+  return effective;
+};
+
+/**
+ * The settings a declaration's own values are judged in ({@link resolveSessionOptions}): the
+ * declaration alone; when it breaks a combination on its own — its packed activations rely on the
+ * linear level a caller supplies — the declaration over the explicit settings (its keys keep the
+ * declared values, the keys it leaves unset take the caller's); `undefined` when that breaks a
+ * combination too, and only the composed settings are judged.
+ */
+const declarationContext = (
+  declared: SessionOptions,
+  explicit: SessionOptions,
+): SessionOptions | undefined => {
+  if (optionsViolation(declared) === undefined) return declared;
+  const completed = composed(explicit, declared);
+  return optionsViolation(completed) === undefined ? completed : undefined;
 };
 
 /**
@@ -358,7 +420,7 @@ const refusalError = (
  * - An invalid explicit value (`null` / non-boolean / a spelling outside the accepted set) does not
  *   fall back to the declaration; it is a `ModelInputError`.
  * - A combination that breaks a requirement is refused, the thrown type split by origin
- *   ({@link refusalError}).
+ *   ({@link combinationError}).
  *
  * NOTE: `export` is for the census table of the tests, which keys a bundle by these effective
  * settings; a family's admission calls {@link resolveSessionOptions}, which judges them on its graphs
@@ -368,36 +430,33 @@ export const composeSessionOptions = (
   declared: SessionSpec,
   overrides: SessionOverrides,
   where: string,
-): SessionOptions => {
+): SessionOptions =>
   // So that a getter cannot swap the value that was checked for the value used in the merge, the
   // explicit settings are read once and copied into a plain object (`writeOptions` reads each field
   // once and creates no field for `undefined`).
-  const explicit = writeOptions(overrides);
-  // ?? is not used because it would send null back to the declaration — an explicit field overrides
-  // the declaration whatever its value, and an invalid value fails in the check right after.
-  const effective: SessionOptions = {
-    ...writeOptions(declared),
-    ...explicit,
-    ...composeNumerics(declared.numerics, explicit.numerics),
-  };
-  const violation = optionsViolation(effective);
-  if (violation !== undefined) {
-    throw refusalError(where, violation, optionsViolation(writeOptions(declared)));
-  }
-  return effective;
-};
+  composeChecked(writeOptions(declared), writeOptions(overrides), where);
 
 /**
  * Composes the quant declaration with the user's explicit settings ({@link composeSessionOptions}),
- * judges the result on the Sessions that receive it (`receivers` — {@link applicabilityRefusal}: a
- * value no receiving Session can run, or one none of them has a place for, is refused), and returns
- * the `SessionOptions` passed to them. A refusal's thrown type is split by origin, as a broken
- * combination's is: an `Error` when the declaration alone is refused the same way, else a
- * `ModelInputError`.
+ * judges both on the Sessions that receive them (`receivers` — {@link applicabilityRefusal}: a value
+ * no receiving Session can run, or one none of them has a place for, is refused), and returns the
+ * `SessionOptions` passed to them.
+ *
+ * - **The declaration is judged on its own**, whatever the caller sets: a declared value is refused
+ *   as a plain `Error` even when an explicit value replaces it (a declaration a family cannot run is
+ *   an asset inconsistency on every load). It is judged in the settings
+ *   {@link declarationContext} gives: the declaration alone, or, when it relies on the caller for the
+ *   linear level its packed activations need, completed with the caller's settings for the keys it
+ *   leaves unset.
+ * - **The composed settings are judged next.** A refusal's type follows where the refused key's
+ *   value comes from: an `Error` when the caller did not set that key (the value is the
+ *   declaration's), a `ModelInputError` when the caller did.
  *
  * MUST: called from the family's admission step, once part 0 of every receiving component is open
  * (**before a single byte of the weight parts is fetched**). Called later, both an unsupported
  * declaration and a wrong explicit setting would fail only after a GB-scale fetch.
+ *
+ * SPEC: docs/spec/numerics.md#which-options-a-graph-accepts
  *
  * @param receivers The Sessions this load builds that receive settings ({@link receivingSessions}).
  * @param where Subject of the diagnostic (`"anima.Pipeline: quant 'bf16'"`).
@@ -411,15 +470,47 @@ export const resolveSessionOptions = (
   if (receivers.length === 0) {
     throw new Error(`${where}: no Session receives the settings (the family's routing is empty)`);
   }
-  const effective = composeSessionOptions(declared, overrides, where);
-  const refusal = applicabilityRefusal(receivers, effective);
+  // Each side is read once (`writeOptions`), as in `composeSessionOptions`.
+  const declaredOptions = writeOptions(declared);
+  const explicit = writeOptions(overrides);
+  const effective = composeChecked(declaredOptions, explicit, where);
+  // With no explicit setting the composed settings are the declaration, judged below with every
+  // refusal of the declaration's.
+  if (Object.keys(explicit).length > 0) {
+    const context = declarationContext(declaredOptions, explicit);
+    const declarationRefusal =
+      context === undefined
+        ? undefined
+        : applicabilityRefusal(receivers, context, (key) => Object.hasOwn(declaredOptions, key));
+    if (declarationRefusal !== undefined) {
+      throw new Error(`${where}: ${declarationRefusal.message}`);
+    }
+  }
+  const refusal = applicabilityRefusal(receivers, effective, () => true);
   if (refusal !== undefined) {
-    const alone = writeOptions(declared);
-    throw refusalError(
-      where,
-      refusal,
-      optionsViolation(alone) === undefined ? applicabilityRefusal(receivers, alone) : undefined,
-    );
+    // Only the thrown type is split by origin (ADR 0107 decision 2): a value the declaration gives
+    // needs the distribution fixed (a 500 equivalent), one the caller gives needs the settings fixed
+    // (a 400 equivalent).
+    const message = `${where}: ${refusal.message}`;
+    throw Object.hasOwn(explicit, refusal.key) ? new ModelInputError(message) : new Error(message);
   }
   return effective;
+};
+
+/**
+ * Judges explicit Session options outside the manifest vocabulary (Gemma's `fullStateStorage`) on
+ * the receiving Sessions, under the same union rule as {@link resolveSessionOptions}. Only a caller
+ * sets them, so a refusal is a `ModelInputError`.
+ *
+ * MUST: called where {@link resolveSessionOptions} is (part 0 of every receiving component open,
+ * before any weight part is fetched), after the option's value range is checked — the runtime's
+ * judgement reads a checked value.
+ */
+export const assertExplicitOptionsApplicable = (
+  receivers: readonly ReceivingSession[],
+  options: Pick<SessionOptions, "fullStateStorage">,
+  where: string,
+): void => {
+  const refusal = applicabilityRefusal(receivers, options, () => true);
+  if (refusal !== undefined) throw new ModelInputError(`${where}: ${refusal.message}`);
 };

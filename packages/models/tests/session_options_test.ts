@@ -417,10 +417,93 @@ describe("resolveSessionOptions: the effective settings judged on the receiving 
       ),
       message,
     );
-    // The effective settings are judged: an explicit value in place of the declared one runs.
+  });
+
+  /**
+   * The declaration is judged on its own, whatever the caller sets: a declared value the graphs
+   * cannot run, or have no place for, is an asset inconsistency on every load. Fault: judge only the
+   * composed settings — the declared f16 hidden by the explicit a8 loads, and the declared conv a8
+   * beside an explicit linear key is classified as the caller's.
+   */
+  it("a declared value the receiving graphs cannot take is a plain Error before fetching (even when hidden by an explicit value)", () => {
     assertEquals(
-      resolveSessionOptions(receivers, { linearCompute: "f16" }, { linearCompute: "a8" }, "test"),
-      { linearCompute: "a8" },
+      refusalOf(
+        () =>
+          resolveSessionOptions(
+            [receiving("model", I8)],
+            { linearCompute: "f16" },
+            { linearCompute: "a8" },
+            "test",
+          ),
+        "asset",
+      ),
+      "test: linearCompute \"f16\" cannot run on 'model': linear [M,64] × [64,64]: linearCompute 'f16'" +
+        " cannot be combined with i8-resident weights (w8a16 is not implemented)." +
+        " Set linearCompute to 'a8', or store this weight as f32 / f16 / bf16",
+    );
+    assertEquals(
+      refusalOf(
+        () =>
+          resolveSessionOptions(
+            [receiving("model", F32)],
+            { attentionCompute: "a8" },
+            { attentionCompute: "f32" },
+            "test",
+          ),
+        "asset",
+      ),
+      "test: attentionCompute \"a8\" has no effect: no op of 'model' takes it at any input shape",
+    );
+    // A declared key the caller did not set stays the declaration's, whatever else the caller sets.
+    assertEquals(
+      refusalOf(
+        () =>
+          resolveSessionOptions(
+            [receiving("model", F32)],
+            { linearCompute: "f16", convCompute: "a8" },
+            { linearCompute: "f32" },
+            "test",
+          ),
+        "asset",
+      ),
+      "test: convCompute \"a8\" has no effect: no op of 'model' takes it at any input shape",
+    );
+  });
+
+  /**
+   * A declaration whose packed activations rely on the linear level a caller supplies (the
+   * combination is checked on the composed settings) is judged completed with that level, and the
+   * refusal of its packed key stays the declaration's. Fault: classify by whether the declaration
+   * alone is refused the same way — it breaks the combination on its own, so the refusal reads as
+   * the caller's.
+   */
+  it("judges declared packed activations with the level the caller supplies, as the declaration's", () => {
+    assertEquals(
+      refusalOf(
+        () =>
+          resolveSessionOptions(
+            [receiving("model", F32)],
+            { packedStaticQuantize: true },
+            { numerics: { ops: { linear: "reorder" } } },
+            "test",
+          ),
+        "asset",
+      ),
+      "test: packedStaticQuantize true has no effect: no op of 'model' takes it at any input shape",
+    );
+    // The caller's own packed key on the same graph is the caller's.
+    assertEquals(
+      refusalOf(
+        () =>
+          resolveSessionOptions(
+            [receiving("model", F32)],
+            {},
+            { numerics: { ops: { linear: "reorder" } }, packedStaticQuantize: true },
+            "test",
+          ),
+        "input",
+      ),
+      "test: packedStaticQuantize true has no effect: no op of 'model' takes it at any input shape",
     );
   });
 
