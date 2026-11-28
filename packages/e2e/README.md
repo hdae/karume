@@ -6,10 +6,17 @@ exporter output, `inputs/`) and a GPU; the all-skip gates (`KARUME_ALLOW_NO_ASSE
 `KARUME_ALLOW_NO_DISTRIBUTION`, `KARUME_ALLOW_NO_GPU`) make a machine without them fail loudly
 instead of passing empty. Two kinds of file here need less:
 
-- The three gates that run in the core lane (`CORE_E2E_TESTS` in
-  `packages/runtime/tests/verify_lanes_test.ts`) need no GPU and no weights:
-  `e2e_ab_gate_test.ts` judges synthetic inputs, `e2e_assets_gate_test.ts` checks that the asset
-  roots are complete, and `e2e_session_options_mirror_test.ts` reads only the mirrors' manifests.
+- The twelve files that run in the core lane (`CORE_E2E_TESTS` in
+  `packages/runtime/tests/verify_lanes_test.ts`) need no weights: `e2e_ab_gate_test.ts` judges
+  synthetic inputs, `e2e_assets_gate_test.ts` checks that the asset roots are complete,
+  `e2e_session_options_mirror_test.ts` reads only the mirrors' manifests and
+  `e2e_option_applicability_mirror_test.ts` only part 0 of their containers;
+  `e2e_fusion_candidates_report_test.ts` (opt-in) writes the fusion candidate tables of the mirrors'
+  graphs; `ew_chain_rule_plan_test.ts`, `vae_rms_silu_rule_plan_test.ts`,
+  `fusion_candidates_test.ts` and `fusion_counts_context_test.ts` plan small synthetic graphs; and
+  `e2e_ew_chain_rule_test.ts`, `e2e_vae_rms_silu_rule_test.ts` and
+  `e2e_external_fusion_rule_test.ts` run fusion rules on the GPU on small synthetic graphs (an
+  explicit SKIP without an adapter).
 - The `*_host*_test.ts` files compare host-side code with goldens from the local assets and need
   no GPU.
 

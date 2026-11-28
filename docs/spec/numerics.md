@@ -206,9 +206,14 @@ receives them, before any weight part is fetched (`resolveSessionOptions` in
   when the default profile or any built-in profile gives one. A profile injected with
   `acquireGpu({ geometryProfile })` is not read: an injected table that adds a packed row for a shape
   no built-in table has is not seen by admission.
-- **Messages and types.** A refusal names the family's subject, the key, the value and the reason:
-  `<where>: <key> "<value>" cannot run on '<component>': <the runtime's refusal>`, or
-  `<where>: <key> "<value>" has no effect: no op of '<component>' takes it at any input shape`. Its
+- **Messages and types.** A refusal names the family's subject, the key, the value (as JSON:
+  `"a8"`, `true`) and the reason, in one of three forms:
+  `<where>: <key> "<value>" cannot run on '<component>': <the runtime's refusal>` (the first
+  receiving Session with a refusal);
+  `<where>: <key> "<value>" has no effect: no op of '<component>' takes it at any input shape`, with
+  every receiving Session of the key named, joined with ` / ` (`no op of 'dit' / 'dit_skip22' takes
+  it …`); or `<where>: <key> "<value>" has no effect: no component of this model receives it`, when
+  no receiving Session's route takes the key. Its
   type follows where the refused key's value comes from: an `Error` when the value is the
   declaration's (the caller did not set that key, or the refusal is of the declaration judged on its
   own), whatever else the caller set, and a `ModelInputError` when the caller set it. A broken

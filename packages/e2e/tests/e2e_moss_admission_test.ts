@@ -3,8 +3,9 @@
 // `f32+dit8` declaring `linearCompute: "f16"` (w8a16 is not implemented) — read through a source
 // that records every file and fails on a weight part or asset of that quant
 // (`helpers/weightless-mirror.ts`). No GPU: the refusal comes in the admission hook, on part 0 of
-// the components (a fake shared device whose features and limits pass every check stands in for one). This is the before-fetch knob check the per-preset knob table used to give, now
-// made by the judgement on the graphs.
+// the components (a fake shared device whose features and limits pass every check stands in for
+// one). This is the before-fetch knob check the per-preset knob table used to give, now made by
+// the judgement on the graphs.
 //
 // Fault (checked 2026-11-28): the admission composes the settings without judging them on the DiT
 // pair's graphs (`composeSessionOptions` in place of `resolveSessionOptions` in `mossPresetOf`) —

@@ -354,10 +354,12 @@ dot product, and S in VRAM has f32 width. The canonical source of the decision i
 
 ## The umT5 encoder under `linearCompute: "a8"`: a few rows of real prompts collapse, and no preset ships it
 
-A caller-written umT5 manifest may declare `linearCompute: "a8"` (its int8 linears are places for it), and under it 2 to 5
-rows of a real prompt's embedding collapse to a cosine of 0.05 to 0.5 against the unquantized reference, the shape where the
-per-token scale of a row with strong outliers crushes the rest (the figures of [perf-ledger](perf-ledger.md) K-80); the
-distribution ships no preset with it until the root fix (K-81) closes.
+A caller-written umT5 manifest loaded by the standalone encoder (`Umt5Encoder`) may declare `linearCompute: "a8"` (its
+int8 linears are places for it), and under it 2 to 5 rows of a real prompt's embedding collapse to a cosine of 0.05 to
+0.5 against the unquantized reference, the shape where the per-token scale of a row with strong outliers crushes the rest
+(the figures of [perf-ledger](perf-ledger.md) K-80); the distribution ships no preset with it until the root fix (K-81)
+closes. Wan's text stage is not affected: it builds the umT5 Session with `{}`, and its routing hands the text encoder no
+setting, so a caller-written umT5 plugged into Wan runs f32.
 
 ## On devices without dp4a, a8 does not get faster (a warning only, no fallback)
 

@@ -90,7 +90,7 @@ export type WanAbPipeline = AsyncDisposable & {
 export type WanAbSubject = {
   /** The log prefix (`[e2e] <label> A/B …`). */
   readonly label: string;
-  /** The family of the census table and the acceptance table (the manifest's pipeline name). */
+  /** The family of the census table and of the composition (the manifest's pipeline name). */
   readonly family: "wan-ti2v";
   /** The model under test (explicit, because a band is declared per model × preset × frame count). */
   readonly model: string;
@@ -212,7 +212,7 @@ const observeStep1 = async (
 export const declaredSessionOf = (subject: WanAbSubject): SessionSpec =>
   quantOf(parseManifest(subject.manifestText), subject.model, subject.practical).session;
 
-/** The effective options after passing the declaration through the family's composition (acceptance table — `WAN_SESSION_POLICY`) (the census table's key and the census expectations). */
+/** The effective options after passing the declaration through the family's composition (`composeSessionOptions`) (the census table's key and the census expectations). */
 export const effectiveSessionOf = (
   subject: WanAbSubject,
   session: SessionSpec,

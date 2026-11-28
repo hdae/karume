@@ -305,8 +305,8 @@ const PRACTICAL_DECLARED = distManifestText !== undefined;
 
 /**
  * The practical preset's effective SessionOptions (the `session` of the distribution manifest's preset passed through
- * the family's acceptance table — the bundle's only source of truth is the manifest's quant preset, ADR 0110 decision
- * 1. The test does not copy the bundle's values).
+ * the family's composition — the bundle's only source of truth is the manifest's quant preset, ADR 0110 decision 1.
+ * The test does not copy the bundle's values).
  */
 const practicalSessionOptions = (seat: DeclaredSeat): SessionOptions => {
   if (distManifestText === undefined) {
