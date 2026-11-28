@@ -495,6 +495,16 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
       );
     });
 
+    /** The explicit linearCompute is resolved like the quant's keys and handed to both Sessions. */
+    it("an explicit linearCompute reaches the target Session and the drafter Session", async () => {
+      // The packed branch's int4 linear is the place "a8" has (the drafter has no linear).
+      await load({ speculative: {}, linearCompute: "a8" }, {}, targetComponent(true));
+      assertEquals(
+        sessionOptions.map((options) => options.linearCompute),
+        ["a8", "a8"],
+      );
+    });
+
     it("unset, the field does not exist on either Session's options", async () => {
       await load({ speculative: {} });
       assertEquals(sessionOptions.length, 2);

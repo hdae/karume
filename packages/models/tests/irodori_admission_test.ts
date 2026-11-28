@@ -760,6 +760,18 @@ test("admitIrodori: an accepted explicit linearCompute passes the checks and pro
   );
 });
 
+test("admitIrodori: an explicit numeric requirement is accepted (a level demands no place) and proceeds to the asset stage", async () => {
+  await assertRejects(
+    async () =>
+      await Pipeline.fromAssets(
+        { manifest: parseManifest(manifestText()), assets: await assetsWith({}) },
+        { numerics: { level: "reorder" } },
+      ),
+    Error,
+    "irodori: asset 'tokenizer' is missing",
+  );
+});
+
 test("admitIrodori: an explicit f16 the shared GPU does not support fails by name before acquiring the GPU", async () => {
   // The quant declaration does not require shader-f16. The requirement is derived from the
   // effective settings (it neither falls back to f32 silently nor waits until the Session build

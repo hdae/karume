@@ -468,6 +468,15 @@ export type PipelineOptions = {
    */
   readonly linearCompute?: SessionOptions["linearCompute"];
   /**
+   * The numeric requirement (the level per op kind), composed with the quant's declaration per
+   * field: the explicit `level` if given, else the declared one; per op kind the explicit level if
+   * given, else the declared one (when omitted: the quant's `session` declaration → the runtime
+   * default `exact`). The runtime setting of the same name is the source of truth for its meaning.
+   * It applies **only to the DiT (transformer) Session**, as {@link PipelineOptions.linearCompute}
+   * does. An invalid value is a `ModelInputError` (ADR 0107).
+   */
+  readonly numerics?: SessionOptions["numerics"];
+  /**
    * Execution form of fused attention, taking precedence over the quant's declaration (precedence
    * and shader-f16 handling as in {@link PipelineOptions.linearCompute}). Combined with
    * `attentionScoreStorage: "f16"` it is a combination the runtime does not accept, so

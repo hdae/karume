@@ -418,6 +418,14 @@ export type PipelineOptions = {
    * `src/irodori/admission.ts`), refused before the weights are fetched.
    */
   readonly linearCompute?: SessionOptions["linearCompute"];
+  /**
+   * The numeric requirement (the level per op kind) of `dit` / `dit_context`, composed with the
+   * quant's declaration per field: the explicit `level` if given, else the declared one; per op kind
+   * the explicit level if given, else the declared one (when omitted: the quant's `session`
+   * declaration → the runtime default `exact`). The runtime setting of the same name is the source
+   * of truth for its meaning. An invalid value is a `ModelInputError` (ADR 0107).
+   */
+  readonly numerics?: SessionOptions["numerics"];
 };
 
 /**

@@ -398,7 +398,7 @@ test("fromAssets: an explicit numeric requirement is accepted (a level demands n
     () =>
       Pipeline.fromAssets(
         { manifest: parseManifest(manifestText()), assets: COMPONENTS },
-        optionsWith("numerics", { level: "reorder" }),
+        { numerics: { level: "reorder" } },
       ),
     Error,
     "asset 'tokenizer' is missing",

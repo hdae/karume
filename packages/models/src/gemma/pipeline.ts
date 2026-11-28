@@ -491,6 +491,20 @@ export type PipelineOptions = {
    */
   readonly numerics?: SessionOptions["numerics"];
   /**
+   * The execution form of the linears. The runtime setting of the same name is the source of truth
+   * for its meaning. Resolved in the order explicit value → the selected quant's session → the
+   * runtime default, and passed to both target and drafter. Judged at admission on the graphs of the
+   * Sessions this load builds (the target, and the drafter under {@link PipelineOptions.speculative}),
+   * before any weight part is fetched: `"a8"` needs an int-stored linear in one of them (an int4
+   * target's, or the int8 drafter's — on a float target, only under `speculative`), and `"f16"`
+   * is refused when one of them stores a linear as an integer (an int4 target's, or the int8
+   * drafter's under `speculative`); int2 storage (the mobile QAT line's) runs neither. A refusal
+   * of an explicit value is a `ModelInputError`. `"f16"` needs the device's shader-f16;
+   * a GPU acquired by the pipeline gets the requirement added, and a shared GPU (`gpu`) without it
+   * fails before the weights are fetched.
+   */
+  readonly linearCompute?: SessionOptions["linearCompute"];
+  /**
    * Passes the fixed-SRQ activations to the parallel GEMV as packed int8. The runtime setting of the
    * same name is the source of truth for its meaning and scope (ADR 0105). Rejected unless linear
    * runs at `reorder`. Resolved in the order explicit value → the selected quant's session → the

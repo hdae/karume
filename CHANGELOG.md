@@ -132,6 +132,8 @@ measurements in `docs/research/`.
   graph cannot run the value at all (`refusal`), with the predicates execution uses. A graph that borrows weights is
   judged with its lender's graph (`lender`). A graph the packed pairing cannot be planned on at a sampled binding gives
   a refusal naming the binding.
+- `@karume/models`: the option types list the explicit execution settings their admission now honours where the graphs
+  take them: `linearCompute` on `gemma.PipelineOptions`, `numerics` on Anima's and Irodori's `PipelineOptions`.
 
 ### Changed
 
