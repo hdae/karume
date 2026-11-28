@@ -19,7 +19,13 @@
 //   preset of a family): {@link NEWLY_ACCEPTED} (the table refused the key, the check accepts at
 //   least one preset), {@link NEWLY_REJECTED} (the table accepted the key, the check refuses at least
 //   one) and {@link UNCHANGED};
-// - a borrower's own places: true on its graph alone, not only through the union with its lender.
+// - a borrower's own places: true on its graph alone, not only through the union with its lender;
+// - the same on the Sessions a **default load** opens (no option that opens a component —
+//   `OPENED_ON_REQUEST` in `helpers/preset-receivers.ts`): every declared `session` is accepted
+//   there too, and the cells where its verdicts differ from those with every component opened are
+//   pinned in {@link DEFAULT_LOAD} (Gemma 4 opens its drafter only under `speculative`, so its
+//   float-target presets accept `linearCompute: "a8"` only with the int8 drafter, and accept `"f16"`
+//   without it).
 //
 // `numerics` is not judged (a level admits strategies and demands none), so `numerics: "reorder"`
 // is accepted by every family, where the tables accepted it for Gemma 4 only.
@@ -35,8 +41,12 @@ import { sessionOptionApplicability } from "../../runtime/src/runtime/option-app
 import type { SessionOptions } from "../../runtime/src/runtime/session-types.ts";
 import { planWeightResidency } from "../../runtime/src/runtime/weight-residency.ts";
 import type { ContainerManifest } from "../../runtime/tests/helpers/container-graph.ts";
-import { type ReceivingSession, resolveSessionOptions } from "../../models/src/session/options.ts";
-import { presetReceivers } from "./helpers/preset-receivers.ts";
+import {
+  assertExplicitOptionsApplicable,
+  type ReceivingSession,
+  resolveSessionOptions,
+} from "../../models/src/session/options.ts";
+import { type PresetLoad, presetReceivers } from "./helpers/preset-receivers.ts";
 
 const MODELS_ROOT = new URL("../../../models/", import.meta.url);
 
@@ -53,8 +63,8 @@ const BORROWER_OPTIONS: Readonly<Record<string, "linearCompute" | "convCompute">
 /**
  * The option cases: each sets one option at a value other than its reference value, with what that
  * value requires. `fullStateStorage` is an explicit option of Gemma 4 alone, outside the manifest
- * vocabulary (`resolveSessionOptions` does not take it), so it is judged there only, with the
- * runtime's function under the same union rule.
+ * vocabulary (`resolveSessionOptions` does not take it), so it is judged there only, as Gemma 4's
+ * admission judges it (`assertExplicitOptionsApplicable`, the same union rule).
  */
 const CASES: Readonly<Record<string, SessionOptions>> = {
   "linearCompute=a8": { linearCompute: "a8" },
@@ -211,20 +221,24 @@ const UNCHANGED: readonly Row[] = [
   ["wan-ti2v", "integerGemv=true", 0, 5, 0],
 ];
 
+/**
+ * The cells whose counts on the Sessions a default load opens differ from the ones above (every
+ * component opened). Every other cell counts the same on both loads.
+ */
+const DEFAULT_LOAD: readonly Row[] = [
+  // Without the drafter: the 4 presets with a float target have no place for "a8" and accept "f16";
+  // the 8 with an int target take "a8" and refuse "f16". With it, the int8 drafter gives every preset
+  // an "a8" place and refuses "f16".
+  ["gemma4", "linearCompute=a8", 8, 4, 0],
+  ["gemma4", "linearCompute=f16", 4, 0, 8],
+];
+
 type Verdict = "accepted" | "noPlace" | "structural";
 
-/**
- * The verdict admission gives one case on one preset: `resolveSessionOptions` with the case as the
- * explicit settings (and `declared` as the declaration), read from what it throws.
- */
-const verdictOf = (
-  receivers: readonly ReceivingSession[],
-  declared: SessionOptions,
-  explicit: SessionOptions,
-  where: string,
-): Verdict => {
+/** The verdict of one admission call, read from what it throws. */
+const verdictOfCall = (call: () => unknown): Verdict => {
   try {
-    resolveSessionOptions(receivers, declared, explicit, where);
+    call();
     return "accepted";
   } catch (error) {
     if (!(error instanceof Error)) throw error;
@@ -234,22 +248,23 @@ const verdictOf = (
   }
 };
 
-/** The union rule on the runtime's judgement of one key outside the vocabulary (`fullStateStorage`). */
-const runtimeVerdictOf = (
+/**
+ * The verdict admission gives one case on one preset: `resolveSessionOptions` with the case as the
+ * explicit settings (and `declared` as the declaration).
+ */
+const verdictOf = (
+  receivers: readonly ReceivingSession[],
+  declared: SessionOptions,
+  explicit: SessionOptions,
+  where: string,
+): Verdict => verdictOfCall(() => resolveSessionOptions(receivers, declared, explicit, where));
+
+/** The verdict of a key outside the vocabulary (`fullStateStorage`), as Gemma 4's admission judges it. */
+const explicitVerdictOf = (
   receivers: readonly ReceivingSession[],
   options: SessionOptions,
-): Verdict => {
-  const judgements = receivers.flatMap((receiver) =>
-    sessionOptionApplicability(
-      receiver.graph,
-      planWeightResidency(receiver.graph),
-      options,
-      receiver.lender,
-    ),
-  );
-  if (judgements.some((judgement) => judgement.refusal !== undefined)) return "structural";
-  return judgements.some((judgement) => judgement.places > 0) ? "accepted" : "noPlace";
-};
+  where: string,
+): Verdict => verdictOfCall(() => assertExplicitOptionsApplicable(receivers, options, where));
 
 /**
  * Reads one mirror's manifest (`undefined` when there is none).
@@ -314,7 +329,10 @@ test.skipIf(MIRRORS.length === 0)(
     const roots = new Map<string, URL>(
       MIRRORS.map(([name]) => [`${MIRROR_OWNER}/${name}`, new URL(`${name}/`, MODELS_ROOT)]),
     );
-    const counts = new Map<string, [number, number, number]>();
+    const counts: Readonly<Record<PresetLoad, Map<string, [number, number, number]>>> = {
+      "every component": new Map(),
+      default: new Map(),
+    };
     const declaredRefusals: string[] = [];
     // A borrower's own a8 places (the DiT pair's `dit_skip22`, the Wan `_32` decoders): true on its
     // own graph, not only through the union with its lender.
@@ -334,6 +352,10 @@ test.skipIf(MIRRORS.length === 0)(
           const where = `${mirror} ${model} '${quantName}'`;
           // The family's routing (an unknown pipeline name fails there rather than SKIPs).
           const receivers = await presetReceivers(source, family, model, quant.weights);
+          const loads: Readonly<Record<PresetLoad, readonly ReceivingSession[]>> = {
+            "every component": receivers,
+            default: await presetReceivers(source, family, model, quant.weights, "default"),
+          };
           for (const receiver of receivers) {
             const option = Object.hasOwn(BORROWER_OPTIONS, receiver.role)
               ? BORROWER_OPTIONS[receiver.role]
@@ -349,18 +371,21 @@ test.skipIf(MIRRORS.length === 0)(
               `${where} ${receiver.role} ${option}=a8 places=${judgement.places}`,
             );
           }
-          const declared = verdictOf(receivers, quant.session ?? {}, {}, where);
-          if (declared !== "accepted") declaredRefusals.push(`${where}: ${declared}`);
-          for (const [name, options] of Object.entries(CASES)) {
-            if (Object.hasOwn(EXPLICIT_ONLY, name) && !EXPLICIT_ONLY[name].includes(family))
-              continue;
-            const cell = `${family}\t${name}`;
-            const count = counts.get(cell) ?? [0, 0, 0];
-            const verdict = Object.hasOwn(EXPLICIT_ONLY, name)
-              ? runtimeVerdictOf(receivers, options)
-              : verdictOf(receivers, {}, options, `${where} ${name}`);
-            count[verdict === "accepted" ? 0 : verdict === "noPlace" ? 1 : 2] += 1;
-            counts.set(cell, count);
+          for (const load of ["every component", "default"] as const) {
+            const loaded = loads[load];
+            const declared = verdictOf(loaded, quant.session ?? {}, {}, where);
+            if (declared !== "accepted") declaredRefusals.push(`${where} (${load}): ${declared}`);
+            for (const [name, options] of Object.entries(CASES)) {
+              if (Object.hasOwn(EXPLICIT_ONLY, name) && !EXPLICIT_ONLY[name].includes(family))
+                continue;
+              const cell = `${family}\t${name}`;
+              const count = counts[load].get(cell) ?? [0, 0, 0];
+              const verdict = Object.hasOwn(EXPLICIT_ONLY, name)
+                ? explicitVerdictOf(loaded, options, `${where} ${name}`)
+                : verdictOf(loaded, {}, options, `${where} ${name}`);
+              count[verdict === "accepted" ? 0 : verdict === "noPlace" ? 1 : 2] += 1;
+              counts[load].set(cell, count);
+            }
           }
         }
       }
@@ -376,11 +401,26 @@ test.skipIf(MIRRORS.length === 0)(
       borrowerPlaces.join("\n"),
     );
     assertEquals(borrowerPlaces.length, 6, borrowerPlaces.join("\n"));
+    const lines = (rows: readonly Row[]) =>
+      rows.map(([family, option, ...count]) => `${family}\t${option}\t${count.join("/")}`);
+    const every = [...NEWLY_ACCEPTED, ...NEWLY_REJECTED, ...UNCHANGED];
     assertEquals(
-      [...counts].map(([cell, count]) => `${cell}\t${count.join("/")}`).sort(),
-      [...NEWLY_ACCEPTED, ...NEWLY_REJECTED, ...UNCHANGED]
-        .map(([family, option, ...count]) => `${family}\t${option}\t${count.join("/")}`)
-        .sort(),
+      [...counts["every component"]].map(([cell, count]) => `${cell}\t${count.join("/")}`).sort(),
+      lines(every).sort(),
+    );
+    // The default load: the cells of DEFAULT_LOAD, and every other cell as with every component.
+    const differing = new Set(DEFAULT_LOAD.map(([family, option]) => `${family}\t${option}`));
+    assertEquals(
+      [...counts.default].map(([cell, count]) => `${cell}\t${count.join("/")}`).sort(),
+      lines([
+        ...every.filter(([family, option]) => !differing.has(`${family}\t${option}`)),
+        ...DEFAULT_LOAD,
+      ]).sort(),
+    );
+    // A row of DEFAULT_LOAD states a difference, not a copy of the row above.
+    assertEquals(
+      lines(DEFAULT_LOAD).filter((line) => lines(every).includes(line)),
+      [],
     );
   },
 );

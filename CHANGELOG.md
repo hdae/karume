@@ -25,7 +25,10 @@ measurements in `docs/research/`.
   pairing) is refused instead of running with no effect; a reference value (`"f32"`, `false`) and `numerics` are
   accepted everywhere. Keys a family refused before are accepted where its graphs have a place, for example
   `numerics` on Anima and Irodori, `linearCompute: "a8"` on Gemma 4's int4 targets and int8 drafters and on umT5,
-  `"f16"` on BiRefNet, Depth Anything and SigLIP2. Every distributed preset is accepted as before. A refusal names the
+  `"f16"` on BiRefNet, Depth Anything and SigLIP2. The judgement is on the Sessions the load builds: on Gemma 4's
+  presets with a float target, `linearCompute: "a8"` is accepted only under `speculative` (the int8 drafter takes it)
+  and `"f16"` only without it. Every distributed preset is accepted as before, on a default load and with every
+  component. A refusal names the
   key, the value, the component and the reason (`linearCompute "f16" cannot run on 'transformer': …`, `… has no effect: no op
   of 'dit' takes it at any input shape`), and keeps its type by origin: an `Error` when the refused key's value is the
   declaration's, whatever else the caller set, a `ModelInputError` when the caller set it. A declared value the

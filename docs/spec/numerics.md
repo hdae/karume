@@ -179,6 +179,11 @@ receives them, before any weight part is fetched (`resolveSessionOptions` in
   `convCompute` alone; a text stage receives nothing. A component that borrows weights is judged
   with its lender's graph: it binds the lender's resident record, its storage class and the conv3d
   w8a8 layout the lender's upload gave it.
+- **The Sessions of this load.** The receiving Sessions are the ones the load builds: Gemma 4 builds
+  its drafter only under `speculative`, EmbeddingGemma its towers only when they are requested. A
+  value can therefore be accepted on one load and refused on another: on Gemma 4's presets with a
+  float target, `linearCompute: "a8"` is accepted only under `speculative` (the int8 drafter has
+  its places), and `"f16"` only without it (the drafter cannot run it).
 - **Refusals**, read from the functions execution refuses with: for linear, `linearComputeViolation`
   (i2 storage computes in f32 only; f16 compute on i8 or i4 storage; under the i8a8 path, k above
   131,072 on i8 storage, a group above 2,113,664 or more than 2³² − 1 weight elements on i4 storage);
