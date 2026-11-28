@@ -8,29 +8,34 @@
  * before fetching weights rejects a value with a refusal, and a value without a place (it would
  * change nothing, silently).
  *
- * - **The same predicates as execution.** Every rule is read from the function the recipe builders
- *   and the memory estimate call: `linearComputeViolation` and `linearTakesI8a8` for linear,
- *   `fusedAttentionViolation`, `stateAttentionVariantViolation` and the stage predicates of
- *   `attentionRoute` for attention, `conv3dTapMajorInitializers` for conv3d, the packed and integer
- *   GEMV eligibility (`linearGemvPackedEligible`, `integerGemvVariantFor`) for the packed pairing,
- *   and `slotStateStorage` with `stateStorageDepthViolation` for the full state slots. Nothing here
- *   restates a rule.
+ * - **The same predicates as execution.** Every rule is read from the function the recipe builders,
+ *   the fusion pass and the memory estimate call: `linearComputeViolation` and `linearTakesI8a8` for
+ *   linear, `fusedAttentionViolation`, `stateAttentionVariantViolation` and the stage predicates of
+ *   `attentionRoute` for attention, `conv3dTapMajorInitializers` for conv3d, the fusion pass's own
+ *   pairing for the packed activations (`packedActivationPairs` and `packedActivationReader`, under
+ *   the fusion context a Session builds), and `slotStateStorage` with `stateStorageDepthViolation`
+ *   for the full state slots. Nothing here restates a rule.
  * - **Static facts only.** Op kinds, weight storage, n / k / group and the dimensions the
  *   declaration fixes. A dimension that is symbolic can take any value at some binding: the place
  *   counts where some value of it gives one, and a refusal that reads it is left to the first run
- *   (the rule "falls back silently at the binding of a given run" stays the run's).
+ *   (the rule "falls back silently at the binding of a given run" stays the run's). A refusal that
+ *   the static dimensions decide is made here, wherever execution would make it: the attention
+ *   guard on a static key length N among them.
  * - **The same on every device.** A predicate that reads a geometry profile (the packed pairing reads
  *   the profile's parallel GEMV rows) counts a place when the default profile or any built-in
- *   profile gives one, so no adapter accepts what another rejects.
+ *   profile gives one, so no adapter accepts what another rejects. A profile a caller injects with
+ *   `acquireGpu({ geometryProfile })` is not read.
  * - **A fusion adds no place and no refusal of its own.** The linear prologue (perf-ledger F-4) folds
  *   a producer only into a linear the selection sends to the i8a8 path and declines elsewhere; the
- *   packed pairing is counted from its own conditions ({@link packedPairing}).
+ *   packed pairing is the pass's ({@link packedPairing}).
  * - `numerics` is not judged: a level admits strategies and demands none
  *   (SPEC: docs/spec/numerics.md#the-declaration), and what it admits depends on the device's
  *   geometry profile. A reference value (`"f32"`, `false`) selects nothing and is not judged either.
  *
- * Borrowed weights (`seat: "shared"`) have the lender's storage, which the graph does not hold: a
- * rule that reads the storage skips them, and a caller judges them on the lender's graph.
+ * A borrowed weight (`seat: "shared"`) runs with its lender's resident record: its class (Session
+ * construction refuses a lender whose class differs from the one the borrower expects) and the
+ * conv3d w8a8 layout the lender's upload gave it. The rules read both from the lender's graph, which
+ * the caller passes.
  *
  * NOTE: pure and device-free (no import touches the GPU). Not part of the public surface of mod.ts
  * (ADR 0008).
@@ -44,27 +49,38 @@ import {
   isFloatStorage,
   LINEAR_GEMV_PARALLEL_MAX_ROWS,
   type LinearGemvChoices,
-  linearGemvPackedEligible,
 } from "../kernels/linear-gemv.ts";
-import { integerGemvVariantFor } from "../kernels/linear-gemv-integer.ts";
 import { attentionScoreUsesF16 } from "../kernels/score-storage.ts";
 import { slotStateStorage, stateStorageDepthViolation } from "../kernels/state-storage.ts";
 import type { IrDim, IrDtype, IrGraph, IrNode } from "../format/ir.ts";
-import { attentionBand, staticQuantizeScale, stateReadonly } from "../ops/attrs.ts";
+import { attentionBand, stateReadonly } from "../ops/attrs.ts";
 import { ATTENTION_OP, CONV3D_OP, LINEAR_OP, STATIC_QUANTIZE_OP } from "../ops/names.ts";
 import { type AttentionSeats, attentionRoute, UNREAD_ATTENTION_DEVICE } from "./attention-route.ts";
+import { packedActivationPairs, packedActivationReader, sessionFusionRules } from "./fusion.ts";
 import { slidingSlotWindows } from "./generation-context.ts";
 import { linearTakesI8a8 } from "./linear-route.ts";
 import { linearComputeViolation, type LinearComputeFacts } from "./linear-strategies.ts";
-import { conv3dTapMajorInitializers } from "./plan.ts";
+import {
+  conv3dTapMajorInitializers,
+  countUses,
+  ExecutionError,
+  planGraph,
+  resolveShape,
+} from "./plan.ts";
 import {
   fusedAttentionViolation,
   stateAttentionVariantViolation,
 } from "./recipe-builders/attention.ts";
-import { plannedResidentWeights } from "./session-fusion-context.ts";
+import {
+  plannedResidentWeights,
+  sessionFusionContext,
+  sessionFusionKnobs,
+  sharedOrPooledWeights,
+} from "./session-fusion-context.ts";
 import { executionKnobDefaults } from "./session-options-check.ts";
 import type { SessionOptions } from "./session-types.ts";
-import type { WeightResidency } from "./weight-residency.ts";
+import { CORE_TRANSIENT_LIMITS } from "./transient-plan.ts";
+import { planWeightResidency, type WeightResidency } from "./weight-residency.ts";
 
 /** The options the check judges: the named approximations of `SessionOptions`. */
 export type ApplicabilityKey =
@@ -103,37 +119,43 @@ const dimValues = (dim: IrDim | undefined): readonly number[] =>
     ? [dim]
     : Array.from({ length: SYMBOLIC_SAMPLES }, (_, index) => index + 1);
 
-/** The row counts `numel(shape[:-1])` reaches in the parallel GEMV's range 1..8 at some binding. */
-const gemvRows = (shape: readonly IrDim[]): readonly number[] => {
-  const lead = shape.slice(0, -1);
-  const fixed = lead.reduce<number>(
-    (product, dim) => product * (typeof dim === "number" ? dim : 1),
-    1,
-  );
-  const rows = Array.from({ length: LINEAR_GEMV_PARALLEL_MAX_ROWS }, (_, index) => index + 1);
-  return lead.every((dim) => typeof dim === "number")
-    ? rows.filter((m) => m === fixed)
-    : rows.filter((m) => m % fixed === 0);
-};
-
 /** The GEMV choices of the default profile and of every built-in one. */
 const gemvChoicesOfEveryProfile = (): readonly LinearGemvChoices[] => [
   DEFAULT_GEOMETRY_PROFILE.linearGemv,
   ...BUILTIN_GEOMETRY_PROFILES.map((profile) => resolveGeometryProfile(profile).linearGemv),
 ];
 
+/**
+ * The residency plan with each borrowed initializer in its lender's class (a borrowed initializer
+ * has its lender's name; `lender` is the lender's plan). MUST: a borrowed initializer without a
+ * class of its own there fails loudly — judged as f32, a borrower that runs a8 on its lender's i8
+ * weights would report no place.
+ */
+const withLenderClasses = (
+  residency: ReadonlyMap<string, WeightResidency>,
+  lender: ReadonlyMap<string, WeightResidency> | undefined,
+): ReadonlyMap<string, WeightResidency> =>
+  new Map(
+    [...residency].map(([name, planned]): [string, WeightResidency] => {
+      if (planned.seat !== "shared") return [name, planned];
+      const lent = lender?.get(name);
+      if (lent === undefined || lent.seat === "shared") {
+        throw new ExecutionError(
+          `initializer '${name}' is borrowed (shared), and ${
+            lent === undefined ? "no lender graph declares it" : "the lender graph borrows it too"
+          } (pass the graph that owns it)`,
+        );
+      }
+      return [name, lent];
+    }),
+  );
+
 /** One linear node as the rules read it. */
 type LinearSite = {
-  readonly node: IrNode;
   /** `[x] × [weight]` with the declared dimensions. */
   readonly operands: string;
-  /** Its weight's storage, or `undefined` for a borrowed weight (the lender's, unknown here). */
-  readonly weight: LinearComputeFacts | undefined;
-  readonly n: number;
-  /** The row counts of the parallel GEMV's range its input reaches. */
-  readonly rows: readonly number[];
-  /** Every operand f32 and the bias present (what a packed reader needs besides its weight). */
-  readonly plain: boolean;
+  /** Its weight's storage (a borrowed one's is its lender's). */
+  readonly weight: LinearComputeFacts;
 };
 
 /** One attention node as the rules read it. */
@@ -151,8 +173,10 @@ type AttentionSite = {
 /** The graph facts every judgement reads, gathered once. */
 type GraphFacts = {
   readonly graph: IrGraph;
-  /** The declared dtype of a value (an input or an entry of `values`). */
-  readonly dtypeOf: (name: string) => IrDtype;
+  /** The residency plan as declared (borrowed weights as `shared`). */
+  readonly residency: ReadonlyMap<string, WeightResidency>;
+  /** The residency plan with the borrowed weights in their lender's classes. */
+  readonly classes: ReadonlyMap<string, WeightResidency>;
   readonly linears: readonly LinearSite[];
   readonly attentions: readonly AttentionSite[];
   /** The conv3d nodes whose weight the w8a8 kernel takes (reordered at upload under `"a8"`). */
@@ -162,6 +186,7 @@ type GraphFacts = {
 const graphFacts = (
   graph: IrGraph,
   residency: ReadonlyMap<string, WeightResidency>,
+  lender: IrGraph | undefined,
 ): GraphFacts => {
   const declared = (
     name: string,
@@ -169,9 +194,12 @@ const graphFacts = (
     const input = graph.inputs.find((spec) => spec.name === name);
     return input ?? graph.values[name];
   };
-  const resident = plannedResidentWeights(residency);
-  const storageOf = (name: string): LinearComputeFacts["weightStorage"] | "borrowed" => {
-    if (residency.get(name)?.seat === "shared") return "borrowed";
+  const classes = withLenderClasses(
+    residency,
+    lender === undefined ? undefined : planWeightResidency(lender),
+  );
+  const resident = plannedResidentWeights(classes);
+  const storageOf = (name: string): LinearComputeFacts["weightStorage"] => {
     const weight = resident.get(name);
     if (weight === undefined || weight.storage === "i4f16") return "f32";
     return weight.storage;
@@ -181,26 +209,20 @@ const graphFacts = (
     return weight?.storage === "i4" ? weight.groupSize : undefined;
   };
   const shapeText = (name: string): string => `[${declared(name).shape.join(",")}]`;
-  const tapMajor = conv3dTapMajorInitializers(graph);
+  // A borrowed weight is in the w8a8 layout when its lender's upload reordered it.
+  const lent = lender === undefined ? new Set<string>() : conv3dTapMajorInitializers(lender);
+  const own = conv3dTapMajorInitializers(graph);
+  const tapMajor = (name: string): boolean =>
+    residency.get(name)?.seat === "shared" ? lent.has(name) : own.has(name);
   const linears: LinearSite[] = [];
   const attentions: AttentionSite[] = [];
   let conv3dW8a8 = 0;
   for (const node of graph.nodes) {
     if (node.op === LINEAR_OP) {
       const [n, k] = declared(node.ins[1]).shape.map(Number);
-      const storage = storageOf(node.ins[1]);
       linears.push({
-        node,
         operands: `${shapeText(node.ins[0])} × ${shapeText(node.ins[1])}`,
-        weight:
-          storage === "borrowed"
-            ? undefined
-            : { weightStorage: storage, groupSize: groupOf(node.ins[1]), k },
-        n,
-        rows: gemvRows(declared(node.ins[0]).shape),
-        plain:
-          node.ins.length === 3 &&
-          [...node.ins, ...node.outs].every((name) => declared(name).dtype === "f32"),
+        weight: { weightStorage: storageOf(node.ins[1]), groupSize: groupOf(node.ins[1]), n, k },
       });
     } else if (node.op === ATTENTION_OP) {
       const where = `nodes (${node.op})`;
@@ -224,16 +246,10 @@ const graphFacts = (
       });
     } else if (node.op === CONV3D_OP) {
       const weight = node.ins[1];
-      if (tapMajor.has(weight) && storageOf(weight) === "i8") conv3dW8a8 += 1;
+      if (tapMajor(weight) && storageOf(weight) === "i8") conv3dW8a8 += 1;
     }
   }
-  return {
-    graph,
-    dtypeOf: (name) => declared(name).dtype,
-    linears,
-    attentions,
-    conv3dW8a8,
-  };
+  return { graph, residency, classes, linears, attentions, conv3dW8a8 };
 };
 
 /** The first refusal of a list (sites in graph order). */
@@ -252,15 +268,10 @@ const linearComputeApplicability = (
   facts: GraphFacts,
   compute: "a8" | "f16",
 ): OptionApplicability => {
-  const sites = facts.linears.flatMap((site) => (site.weight === undefined ? [] : [site.weight]));
   const refusal = firstRefusal(
-    facts.linears.map((site) =>
-      site.weight === undefined
-        ? undefined
-        : linearComputeViolation(site.operands, site.weight, compute),
-    ),
+    facts.linears.map((site) => linearComputeViolation(site.operands, site.weight, compute)),
   );
-  const places = sites.filter((weight) =>
+  const places = facts.linears.filter(({ weight }) =>
     compute === "a8"
       ? linearTakesI8a8(compute, weight.weightStorage, weight.k)
       : isFloatStorage(weight.weightStorage),
@@ -297,8 +308,9 @@ const A8_SEAT: AttentionSeats = { attentionCompute: "a8", attentionScoreStorage:
  *
  * Under `"a8"` an attention is a place where ①QK or ③PV takes the i8a8 stage at some binding (the
  * stage predicates of `attentionRoute`). The combination guard of fused attention is asked with the
- * requested mode and the static dimensions; the reduction guard reads the route of the static ones
- * (a seat with S in f32, on which `attentionRoute` reads no device fact).
+ * requested mode and the static dimensions; the reduction guards (the head depth D and the key
+ * length N) read the route of the static ones (a seat with S in f32, on which `attentionRoute` reads
+ * no device fact), so a static N past the guard is refused here as at the first run.
  */
 const attentionComputeApplicability = (
   facts: GraphFacts,
@@ -389,77 +401,97 @@ const fullStateStorageApplicability = (facts: GraphFacts): OptionApplicability =
 };
 
 /**
- * The packed pairing (ADR 0105) on the declaration: the `static_quantize` nodes whose every consumer
- * would read packed int8 words, and, among those consumers, the integer GEMV linears.
+ * The bindings the packed pairing is planned at: every symbol at one value from 1 to
+ * `LINEAR_GEMV_PARALLEL_MAX_ROWS` (the rows the parallel GEMV and its packed form serve), except a
+ * symbol that is the whole last dimension of a linear's activation, which takes that linear's k —
+ * the weight's static dimension fixes it at every binding a run can have.
+ */
+const pairingBindings = (graph: IrGraph): readonly Readonly<Record<string, number>>[] => {
+  const symbols = new Set(graph.symbols);
+  const fixed = new Map<string, number>();
+  for (const node of graph.nodes) {
+    if (node.op !== LINEAR_OP) continue;
+    const x = (graph.inputs.find((spec) => spec.name === node.ins[0]) ?? graph.values[node.ins[0]])
+      .shape;
+    const last = x[x.length - 1];
+    if (typeof last === "string" && symbols.has(last) && !fixed.has(last)) {
+      fixed.set(last, Number(graph.values[node.ins[1]].shape[1]));
+    }
+  }
+  return Array.from({ length: LINEAR_GEMV_PARALLEL_MAX_ROWS }, (_, index) =>
+    Object.fromEntries(graph.symbols.map((symbol) => [symbol, fixed.get(symbol) ?? index + 1])),
+  );
+};
+
+/** The device limits the pairing is planned under: the WebGPU core binding limit, no grid cap. */
+const PAIRING_LIMITS = {
+  maxStorageBufferBindingSize: CORE_TRANSIENT_LIMITS.maxStorageBufferBindingSize,
+  maxComputeWorkgroupsPerDimension: Number.MAX_SAFE_INTEGER,
+} as const;
+
+/**
+ * The packed pairing (ADR 0105): the `static_quantize` values the fusion pass hands over as packed
+ * int8 words at some binding on some profile, and among their readers the linears that read them
+ * with the integer GEMV.
  *
- * A consumer reads packed words when it is the activation of a linear on an integer-resident weight
- * whose shape, at a row count its input reaches, takes the packed form of the parallel GEMV
- * (`linearGemvPackedEligible`, on some profile) or, under `integerGemv`, the integer GEMV
- * (`integerGemvVariantFor`) — the two choices the selection reads packed words with. The pairing
- * holds for one profile and one row count at a time, as a Session runs one of each. The other
- * conditions are the pass's (`packedStaticQuantizeValues` in fusion.ts) read from the declaration: not
- * a graph output, f32, a last dimension that is a multiple of 16 and a positive finite scale.
- *
- * NOTE: the pass also leaves out a `static_quantize` a fusion rule takes into its window, which
- * depends on the plan; counting it here errs toward a place.
+ * It is the pass's own decision: the graph is planned at each of {@link pairingBindings} (a plan the
+ * declaration cannot give at a binding fails loudly), and the pairing is `packedActivationPairs` and
+ * `packedActivationReader` under the fusion context a Session with these options builds
+ * (`sessionFusionContext`) on the weights' classes, with the GEMV choices of each profile. The
+ * attention knobs stay at their reference values: the pairing reads no attention decision, and the
+ * online attention's route reads a device fact. A graph without `static_quantize` has no pairing and
+ * is not planned.
  */
 const packedPairing = (
   facts: GraphFacts,
-  integerGemv: boolean,
+  options: SessionOptions,
 ): { readonly pairs: number; readonly integerLinears: number } => {
   const { graph } = facts;
-  const choices = gemvChoicesOfEveryProfile();
-  const outputs = new Set(graph.outputs);
-  let pairs = 0;
-  let integerLinears = 0;
-  for (const node of graph.nodes) {
-    if (node.op !== STATIC_QUANTIZE_OP) continue;
-    const [output] = node.outs;
-    const value = graph.values[output];
-    const k = staticDim(value.shape[value.shape.length - 1]);
-    const scale = staticQuantizeScale(node.attrs, `nodes (${node.op})`);
-    const f32 = [...node.ins, ...node.outs].every((name) => facts.dtypeOf(name) === "f32");
-    if (outputs.has(output) || !f32 || k === undefined || k <= 0 || k % 16 !== 0) continue;
-    if (!Number.isFinite(scale) || scale <= 0) continue;
-    const uses = graph.nodes.filter((use) => use.ins.includes(output));
-    const readers = facts.linears.filter((site) => site.node.ins[0] === output);
-    if (uses.length === 0 || readers.length !== uses.length) continue;
-    const integerOf = (site: LinearSite, m: number): boolean =>
-      integerGemv &&
-      site.weight !== undefined &&
-      integerGemvVariantFor(
-        site.weight.weightStorage,
-        site.weight.groupSize,
-        m,
-        site.n,
-        site.weight.k,
-      ) !== undefined;
-    const reads = (site: LinearSite, choice: LinearGemvChoices, m: number): boolean => {
-      const weight = site.weight;
-      if (weight === undefined || !site.plain || isFloatStorage(weight.weightStorage)) return false;
-      if (site.node.ins.indexOf(output) !== 0 || site.node.ins.lastIndexOf(output) !== 0)
-        return false;
-      return (
-        integerOf(site, m) ||
-        linearGemvPackedEligible(
-          choice,
-          weight.weightStorage,
-          m,
-          site.n,
-          weight.k,
-          weight.groupSize,
-        ) !== undefined
-      );
-    };
-    // The readers share their input, so they reach the same row counts.
-    const bindings = choices.flatMap((choice) =>
-      readers[0].rows.flatMap((m) => (readers.every((site) => reads(site, choice, m)) ? [m] : [])),
-    );
-    if (bindings.length === 0) continue;
-    pairs += 1;
-    integerLinears += readers.filter((site) => bindings.some((m) => integerOf(site, m))).length;
+  if (!graph.nodes.some((node) => node.op === STATIC_QUANTIZE_OP)) {
+    return { pairs: 0, integerLinears: 0 };
   }
-  return { pairs, integerLinears };
+  const rules = sessionFusionRules(undefined);
+  const knobs = {
+    ...sessionFusionKnobs(options, rules),
+    attentionCompute: "f32",
+    attentionScoreStorage: "f32",
+  } as const;
+  const useCounts = countUses(graph);
+  const outputNames = new Set(graph.outputs);
+  const residentWeights = plannedResidentWeights(facts.classes);
+  const borrowed = sharedOrPooledWeights(facts.residency, undefined);
+  const pairs = new Set<string>();
+  const integerLinears = new Set<IrNode>();
+  for (const linearGemv of gemvChoicesOfEveryProfile()) {
+    const context = sessionFusionContext({
+      rules,
+      knobs,
+      useCounts,
+      outputNames,
+      limits: PAIRING_LIMITS,
+      linearGemv,
+      residentWeights,
+      sharedOrPooledWeights: borrowed,
+    });
+    for (const bindings of pairingBindings(graph)) {
+      const stateShapes = new Map(
+        Object.entries(graph.states).map(([name, slot]) => [
+          name,
+          resolveShape(slot.shape, bindings),
+        ]),
+      );
+      const { nodes } = planGraph(graph, bindings, stateShapes);
+      const packed = packedActivationPairs(nodes, context);
+      for (const name of packed.keys()) pairs.add(name);
+      for (const plan of nodes) {
+        const input = plan.node.ins[0];
+        if (packed.has(input) && packedActivationReader(plan, input, context) === "integer-gemv") {
+          integerLinears.add(plan.node);
+        }
+      }
+    }
+  }
+  return { pairs: pairs.size, integerLinears: integerLinears.size };
 };
 
 /**
@@ -468,17 +500,21 @@ const packedPairing = (
  *
  * MUST: `options` has passed `sessionOptionsViolation` (the values are read as checked ones, and the
  * combinations it refuses are not restated here). The judgement of one option reads the others only
- * where its kernels do: the packed pairing reads `integerGemv`.
+ * where its kernels do: the packed pairing reads `integerGemv` and the linear level.
  *
  * @param residency The graph's weight residency plan (`planWeightResidency`).
+ * @param lender The graph that lends this graph's borrowed (`shared`) initializers (a borrowed
+ *   initializer has its lender's name). Required when the graph borrows a weight; a borrowed
+ *   initializer it does not own fails loudly.
  */
 export const sessionOptionApplicability = (
   graph: IrGraph,
   residency: ReadonlyMap<string, WeightResidency>,
   options: SessionOptions,
+  lender?: IrGraph,
 ): readonly OptionApplicability[] => {
   const knobs = executionKnobDefaults(options);
-  const facts = graphFacts(graph, residency);
+  const facts = graphFacts(graph, residency, lender);
   const judgements: OptionApplicability[] = [];
   if (knobs.linearCompute !== "f32") {
     judgements.push(linearComputeApplicability(facts, knobs.linearCompute));
@@ -494,12 +530,13 @@ export const sessionOptionApplicability = (
   }
   if (knobs.fullStateStorage !== "f32") judgements.push(fullStateStorageApplicability(facts));
   if (options.packedStaticQuantize === true || options.integerGemv === true) {
-    const integerGemv = options.integerGemv === true;
-    const { pairs, integerLinears } = packedPairing(facts, integerGemv);
+    const { pairs, integerLinears } = packedPairing(facts, options);
     if (options.packedStaticQuantize === true) {
       judgements.push(judged("packedStaticQuantize", true, pairs, undefined));
     }
-    if (integerGemv) judgements.push(judged("integerGemv", true, integerLinears, undefined));
+    if (options.integerGemv === true) {
+      judgements.push(judged("integerGemv", true, integerLinears, undefined));
+    }
   }
   return judgements;
 };

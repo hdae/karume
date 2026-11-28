@@ -880,8 +880,9 @@ const consumersByValue = (nodes: readonly NodePlan[]): ReadonlyMap<string, reado
 };
 
 /**
- * Whether this consumer is "a linear that can receive packed activations" (the consumer-side
- * condition of the ADR 0105 pairing).
+ * The strategy with which this consumer would read `name` as packed activations — the integer GEMV
+ * or the packed form of the parallel GEMV — or `undefined` when it is not "a linear that can receive
+ * packed activations" (the consumer-side condition of the ADR 0105 pairing).
  *
  * MUST: take it only in the activation slot (`ins[0]`). When the same value arrives as weight /
  * bias, that binding expects f32 words, so switching to packed gives a silent wrong value.
@@ -892,15 +893,24 @@ const consumersByValue = (nodes: readonly NodePlan[]): ReadonlyMap<string, reado
  * 0105 addendum 1) — making forms packed where it does not help is a pure loss, producer SRQ
  * included. A byte-plane GEMV linear (`linearGemvPlanes`) never reads packed, whatever the tables
  * say: its kernel binds f32 quads only, and the selection refuses the pairing for it.
+ * MUST: the one statement of the consumer side. The pass reads it here
+ * ({@link packedStaticQuantizeValues}) and admission's applicability check counts the integer GEMV
+ * linears with it (`sessionOptionApplicability` in option-applicability.ts).
  */
-const readsPackedActivation = (plan: NodePlan, name: string, context: FusionContext): boolean => {
-  if (plan.node.op !== "linear" || plan.node.ins.length !== 3) return false;
+export const packedActivationReader = (
+  plan: NodePlan,
+  name: string,
+  context: FusionContext,
+): "integer-gemv" | "gemv-parallel-packed" | undefined => {
+  if (plan.node.op !== "linear" || plan.node.ins.length !== 3) return undefined;
   if (plan.node.ins[0] !== name || plan.node.ins[1] === name || plan.node.ins[2] === name) {
-    return false;
+    return undefined;
   }
-  if (!allF32([plan])) return false;
+  if (!allF32([plan])) return undefined;
   const weight = context.weightLayouts?.get(plan.node.ins[1]);
-  if (weight === undefined || weight.storage === "f16" || weight.storage === "bf16") return false;
+  if (weight === undefined || weight.storage === "f16" || weight.storage === "bf16") {
+    return undefined;
+  }
   // The selection's own answer to "this linear, with packed activations declared": only the integer
   // GEMV and the packed form of the parallel GEMV read packed words.
   const resolution = resolveLinearStrategy({
@@ -912,10 +922,9 @@ const readsPackedActivation = (plan: NodePlan, name: string, context: FusionCont
     packed: { role: "read" },
     prologue: undefined,
   });
-  return (
-    "choice" in resolution &&
-    (resolution.choice.id === "integer-gemv" || resolution.choice.id === "gemv-parallel-packed")
-  );
+  if (!("choice" in resolution)) return undefined;
+  const { id } = resolution.choice;
+  return id === "integer-gemv" || id === "gemv-parallel-packed" ? id : undefined;
 };
 
 /**
@@ -936,7 +945,7 @@ const readsPackedActivation = (plan: NodePlan, name: string, context: FusionCont
  *    identity SRQ and cannot be lowered to int8 codes).
  * 4. There is at least one consumer, and **every one of them** is the activation slot of a
  *    parallel-GEMV linear of a form where packed was measured to help, or (under `integerGemv`) of
- *    an integer GEMV linear ({@link readsPackedActivation}). If even one GEMM / sequential GEMV /
+ *    an integer GEMV linear ({@link packedActivationReader}). If even one GEMM / sequential GEMV /
  *    other op / form measured not to help is mixed in, it stays f32.
  * 5. No fused step other than {@link LINEAR_STATIC_QUANTIZE_RULE} consumes the value.
  *
@@ -975,11 +984,33 @@ const packedStaticQuantizeValues = (
     if (!Number.isFinite(scale) || scale <= 0) continue;
     const uses = consumers.get(output.name) ?? [];
     if (uses.length === 0) continue;
-    if (!uses.every((use) => readsPackedActivation(use, output.name, context))) continue;
+    if (!uses.every((use) => packedActivationReader(use, output.name, context) !== undefined)) {
+      continue;
+    }
     packed.set(output.name, scale);
   }
   return packed;
 };
+
+/**
+ * The values the pass hands over as packed int8 activations for `nodes` under `context`: the
+ * pairing {@link planFusions} decides from its first scan and plans its final scan with (value name
+ * → the SRQ's scale), without the final scan.
+ *
+ * MUST: the pass's own decision, for a caller that asks whether a pairing forms before any Session
+ * exists — admission's applicability check (`sessionOptionApplicability` in
+ * option-applicability.ts) reads `packedStaticQuantize` places from here, so it cannot count a
+ * pairing the pass leaves out (a `static_quantize` a fusion folds, for one) or miss one it makes.
+ */
+export const packedActivationPairs = <Name extends string>(
+  nodes: readonly NodePlan[],
+  context: FusionContext<Name>,
+): ReadonlyMap<string, number> =>
+  packedStaticQuantizeValues(
+    nodes,
+    scanFusions(nodes, context, triedRules(context), NO_PACKED).steps,
+    context,
+  );
 
 /**
  * Scans the node list and folds it into fused steps. Nodes not grabbed stay plain.

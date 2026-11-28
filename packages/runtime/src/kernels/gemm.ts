@@ -2155,6 +2155,10 @@ const linearVariantWgsl = (
   // ALU ratio it does not work as a speed option, and as a quality option it is a separate ruling once
   // there is demand. Silently falling back to f32 compute would be a silence of the form "the f16
   // variant has no effect only with i8 assets", so it is rejected at the generation entry point.
+  // NOTE: these three are internal assertions of the generator (it has no f16-compute variant for an
+  // integer storage). The selection and admission refuse the same combinations first through
+  // `linearComputeViolation` (src/runtime/linear-strategies.ts), and a test holds the two to one
+  // verdict for every storage (tests/linear_strategies_test.ts).
   if (compute === "f16" && weight === "i2") {
     throw new CodegenError(
       "linear: i2 weight storage × f16 compute is not supported (i2 runs with f32 compute only)",

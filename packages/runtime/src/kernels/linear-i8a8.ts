@@ -162,6 +162,14 @@ export const LINEAR_I8A8_MAX_K = 131072;
 export const LINEAR_W4A8_MAX_GROUP = 2113664;
 
 /**
+ * The largest logical weight element count `n · k` **of w4a8**: the row start is built in u32 as the
+ * logical element number `wcol · dims.k` before it becomes a word position, so a larger product
+ * wraps and reads another output channel's weights ({@link linearI8a8Params}). The i8 variant builds
+ * the row start as a word count, so it has no such bound.
+ */
+export const LINEAR_W4A8_MAX_WEIGHT_ELEMENTS = 0xffff_ffff;
+
+/**
  * Bytes of the i8a8 linear's two in-node temporaries (a pure function): the quantized activations
  * `xq` (four i8 packed per word, `k / 4` words per row) and the per-token scale `xs` (one f32 per
  * row), for `m` rows of reduction length `k` (`k % 4 == 0` on this path — `linearTakesI8a8`).
@@ -798,6 +806,12 @@ ${storeW4a8(geometry, v4)}`
  * position, so if the product wraps it reads another output channel's weights without an exception
  * (the same mechanism as the check on linear's GEMM path — linear.ts). The i8 variant builds the row
  * start as the word count `wcol·k4`, so this check does not apply.
+ *
+ * NOTE: the k guard, the group guard and the element-count guard are internal assertions of this
+ * kernel's params. The selection and admission refuse the same combinations first, at the same
+ * bounds, through `linearComputeViolation` (src/runtime/linear-strategies.ts): a program is built
+ * only for a linear that passed it, and a test holds the two to one verdict on each side of each
+ * bound (tests/linear_strategies_test.ts).
  */
 export const linearI8a8Params = (
   m: number,

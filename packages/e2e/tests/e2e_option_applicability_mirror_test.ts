@@ -81,6 +81,24 @@ const RECEIVERS: Readonly<Record<string, (component: string) => Received | undef
 };
 
 /**
+ * The component that lends each borrowing component its shared initializers (the same preset's): a
+ * borrower is judged with its lender's graph, as it runs with its lender's weights.
+ */
+const LENDERS: Readonly<Record<string, string>> = {
+  drafter: "model",
+  dit_skip22: "dit",
+  vae_decoder_first_32: "vae_decoder_first",
+  vae_decoder_next_32: "vae_decoder_next",
+};
+
+/** The borrowing components on i8 weights, and the option whose own places they are held to. */
+const BORROWER_OPTIONS: Readonly<Record<string, "linearCompute" | "convCompute">> = {
+  dit_skip22: "linearCompute",
+  vae_decoder_first_32: "convCompute",
+  vae_decoder_next_32: "convCompute",
+};
+
+/**
  * The option cases: each sets one option at a value other than its reference value, with what that
  * value requires. `fullStateStorage` is an explicit option of Gemma 4 alone, so it is judged there
  * only.
@@ -240,10 +258,13 @@ const UNCHANGED: readonly Row[] = [
   ["wan-ti2v", "integerGemv=true", 0, 5, 0],
 ];
 
-/** One receiving Session of a preset: its graph, residency plan and the options it is handed. */
+/** One receiving Session of a preset: its graph, residency plans and the options it is handed. */
 type Receiver = {
+  readonly component: string;
   readonly graph: IrGraph;
   readonly residency: ReadonlyMap<string, WeightResidency>;
+  /** The lender's graph, for a component that borrows weights. */
+  readonly lender: IrGraph | undefined;
   readonly received: Received;
 };
 
@@ -254,7 +275,7 @@ const verdictOf = (
 ): "accepted" | "noPlace" | "structural" => {
   const keys = new Set<ApplicabilityKey>();
   const judgements = receivers.flatMap((receiver) =>
-    sessionOptionApplicability(receiver.graph, receiver.residency, options).filter(
+    sessionOptionApplicability(receiver.graph, receiver.residency, options, receiver.lender).filter(
       (judgement) => receiver.received === "all" || receiver.received.includes(judgement.key),
     ),
   );
@@ -329,9 +350,12 @@ test.skipIf(MIRRORS.length === 0)(
     const roots = new Map<string, URL>(
       MIRRORS.map(([name]) => [`${MIRROR_OWNER}/${name}`, new URL(`${name}/`, MODELS_ROOT)]),
     );
-    const receivers = new Map<string, Receiver>();
+    const graphs = new Map<string, IrGraph>();
     const counts = new Map<string, [number, number, number]>();
     const declaredRefusals: string[] = [];
+    // A borrower's own a8 places (the DiT pair's `dit_skip22`, the Wan `_32` decoders): true on its
+    // own graph, not only through the union with its lender.
+    const borrowerPlaces: string[] = [];
     let presets = 0;
     for (const [mirror, manifest] of MIRRORS) {
       const root = new URL(`${mirror}/`, MODELS_ROOT);
@@ -342,27 +366,51 @@ test.skipIf(MIRRORS.length === 0)(
         }
         for (const [quantName, quant] of Object.entries(entry.quants)) {
           presets += 1;
+          const graphOf = async (component: string): Promise<IrGraph> => {
+            const key = `${mirror}/${model}/${component}/${quant.weights[component]}`;
+            const cached = graphs.get(key);
+            if (cached !== undefined) return cached;
+            const graph = await readDistributionGraph(
+              root,
+              manifest,
+              model,
+              component,
+              quant.weights[component],
+              roots,
+            );
+            graphs.set(key, graph);
+            return graph;
+          };
           const sessions: Receiver[] = [];
-          for (const [component, storage] of Object.entries(quant.weights)) {
+          for (const component of Object.keys(quant.weights)) {
             const received = RECEIVERS[family](component);
             if (received === undefined) continue;
-            const key = `${mirror}/${model}/${component}/${storage}`;
-            let session = receivers.get(key);
-            if (session === undefined) {
-              const graph = await readDistributionGraph(
-                root,
-                manifest,
-                model,
-                component,
-                storage,
-                roots,
-              );
-              session = { graph, residency: planWeightResidency(graph), received };
-              receivers.set(key, session);
-            }
-            sessions.push(session);
+            const graph = await graphOf(component);
+            const lender = Object.hasOwn(LENDERS, component) ? LENDERS[component] : undefined;
+            sessions.push({
+              component,
+              graph,
+              residency: planWeightResidency(graph),
+              lender: lender === undefined ? undefined : await graphOf(lender),
+              received,
+            });
           }
           const where = `${mirror} ${model} '${quantName}'`;
+          for (const session of sessions) {
+            const option = Object.hasOwn(BORROWER_OPTIONS, session.component)
+              ? BORROWER_OPTIONS[session.component]
+              : undefined;
+            if (option === undefined || quant.weights[session.component] !== "i8") continue;
+            const [judgement] = sessionOptionApplicability(
+              session.graph,
+              session.residency,
+              { [option]: "a8" },
+              session.lender,
+            );
+            borrowerPlaces.push(
+              `${where} ${session.component} ${option}=a8 places=${judgement.places}`,
+            );
+          }
           const declared = verdictOf(sessions, quant.session ?? {});
           if (declared !== "accepted") declaredRefusals.push(`${where}: ${declared}`);
           for (const [name, options] of Object.entries(CASES)) {
@@ -380,6 +428,14 @@ test.skipIf(MIRRORS.length === 0)(
     assertEquals(declaredRefusals, []);
     // Do not let a run that read no preset go green.
     if (presets === 0) throw new Error("mirrors exist but not one preset was judged");
+    // Every borrower on i8 weights has places of its own (the two MOSS-Image presets' `dit_skip22`,
+    // the two `_32` decoders of Wan's two i8 presets).
+    assertEquals(
+      borrowerPlaces.filter((line) => line.endsWith("places=0")),
+      [],
+      borrowerPlaces.join("\n"),
+    );
+    assertEquals(borrowerPlaces.length, 6, borrowerPlaces.join("\n"));
     assertEquals(
       [...counts].map(([cell, count]) => `${cell}\t${count.join("/")}`).sort(),
       [...NEWLY_ACCEPTED, ...NEWLY_REJECTED, ...UNCHANGED]

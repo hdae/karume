@@ -54,12 +54,12 @@ export const linearTakesI8a8 = (
  * i8-resident, M = numel(input shape without its last dimension) is 1..8, and
  * {@link integerGemvVariantFor} names a measured variant for (storage, group, M, n, k).
  *
- * MUST: the packed pairing (`readsPackedActivation` in fusion.ts), the linear→SRQ rule and the recipe
- * builder's guard read this same function. The integer kernel binds the activation as `vec4<u32>`
- * packed codes only, so if one side were wider than the other, f32 words would flow into that
- * binding — a silent wrong value with no exception. The kernel runs only when the activation does
- * arrive packed; a linear this function accepts whose producer was not packed keeps its existing
- * path.
+ * MUST: the packed pairing (`packedActivationReader` in fusion.ts), the linear→SRQ rule and the
+ * recipe builder's guard read this same function. The integer kernel binds the activation as
+ * `vec4<u32>` packed codes only, so if one side were wider than the other, f32 words would flow into
+ * that binding — a silent wrong value with no exception. The kernel runs only when the activation
+ * does arrive packed; a linear this function accepts whose producer was not packed keeps its
+ * existing path.
  *
  * @param weightStorage The resident storage of the linear's weight slot (`undefined` = not resident,
  * read as f32).
@@ -86,7 +86,7 @@ export const linearIntegerGemvVariant = (
  * {@link planesGemvVariantFor} names a measured variant for (M, n, k).
  *
  * MUST: the recipe builder (the branch and its guard against packed activations), the packed
- * pairing (`readsPackedActivation` in fusion.ts) and the linear→SRQ rule read this same function.
+ * pairing (`packedActivationReader` in fusion.ts) and the linear→SRQ rule read this same function.
  * The kernel binds the activation as f32 quads, so a linear it accepts must never be paired with
  * packed int8 words (they would be read as f32 — a silent wrong value), and a fusion rule must not
  * take the linear's window and build another kernel in its place (the option would do nothing,

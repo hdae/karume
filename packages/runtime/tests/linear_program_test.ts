@@ -517,6 +517,40 @@ describe("linearProgramFor: the loud failures that need no device", () => {
     );
   });
 
+  it("refuses an i4 linear on the i8a8 path whose group or n · k passes its guard, with ExecutionError", () => {
+    // The smallest group length a container stores (a power of two) past the group guard.
+    const group = 4194304;
+    const cases: readonly (readonly [Case, string])[] = [
+      [
+        {
+          name: "w4a8 past the group guard",
+          id: "i8a8",
+          shape: { m: 4, n: 8, k: group },
+          storage: "i4",
+          groupSize: group,
+          knobs: { linearCompute: "a8" },
+          keys: () => [],
+        },
+        `linear i8a8 [4,${group}] × [8,${group}]: group_size ${group} exceeds the i32 reduction guard 2113664 of the w4a8 path`,
+      ],
+      [
+        {
+          name: "w4a8 past the element index",
+          id: "i8a8",
+          shape: { m: 4, n: 131072, k: 32768 },
+          storage: "i4",
+          groupSize: 32,
+          knobs: { linearCompute: "a8" },
+          keys: () => [],
+        },
+        "linear i8a8 [4,32768] × [131072,32768]: the weight's 4294967296 elements exceed the u32 element index of the w4a8 path",
+      ],
+    ];
+    for (const [testCase, message] of cases) {
+      assertThrows(() => programOf(testCase), ExecutionError, message);
+    }
+  });
+
   it("refuses a packed strategy built without the pairing's scale", () => {
     for (const id of ["integer-gemv", "gemv-parallel-packed"] as const) {
       const testCase = CASES.find((entry) => entry.id === id);

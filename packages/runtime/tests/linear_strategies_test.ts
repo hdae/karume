@@ -7,10 +7,18 @@
 
 import { assertEquals, assertThrows } from "@std/assert";
 import { describe, it } from "vite-plus/test";
+import { CodegenError } from "../src/codegen/errors.ts";
 import { DEFAULT_GEOMETRY_PROFILE } from "../src/kernels/geometry-profile.ts";
+import { linearWgsl } from "../src/kernels/linear.ts";
+import {
+  LINEAR_I8A8_MAX_K,
+  LINEAR_W4A8_MAX_GROUP,
+  linearI8a8Params,
+} from "../src/kernels/linear-i8a8.ts";
 import type { WeightStorage } from "../src/kernels/weight-storage.ts";
 import {
   LINEAR_STRATEGIES,
+  linearComputeViolation,
   type LinearFacts,
   type LinearKnobs,
   linearKnobsOf,
@@ -335,6 +343,62 @@ describe("combinations that are not implemented", () => {
       ExecutionError,
       "declared with a gelu_tanh prologue",
     );
+  });
+
+  /**
+   * The kernels keep their own guards on these combinations as internal assertions; the selection
+   * and admission refuse through `linearComputeViolation`. Fault: relax one side only (drop the i4
+   * half of the f16 rule) — the two verdicts differ for i4.
+   */
+  it("matches the f16 GEMM's own refusals storage for storage", () => {
+    for (const storage of ["f32", "f16", "bf16", "i8", "i4", "i2"] as const) {
+      const groupSize = storage === "i4" ? 32 : undefined;
+      const refused =
+        linearComputeViolation(
+          "[1,64] × [64,64]",
+          { weightStorage: storage, groupSize, n: 64, k: 64 },
+          "f16",
+        ) !== undefined;
+      let thrown = false;
+      try {
+        linearWgsl(storage, true, "f16", undefined, groupSize);
+      } catch (error) {
+        if (!(error instanceof CodegenError)) throw error;
+        thrown = true;
+      }
+      assertEquals(thrown, refused, storage);
+    }
+  });
+
+  /** Fault: move one bound of the i8a8 params (k, the group or n · k) — that pair's verdicts differ. */
+  it("matches the i8a8 params' own refusals on each side of each bound", () => {
+    const cases = [
+      { storage: "i8", n: 4, k: LINEAR_I8A8_MAX_K, groupSize: undefined },
+      { storage: "i8", n: 4, k: LINEAR_I8A8_MAX_K + 4, groupSize: undefined },
+      { storage: "i4", n: 1, k: LINEAR_W4A8_MAX_GROUP, groupSize: LINEAR_W4A8_MAX_GROUP },
+      { storage: "i4", n: 1, k: LINEAR_W4A8_MAX_GROUP + 4, groupSize: LINEAR_W4A8_MAX_GROUP + 4 },
+      { storage: "i4", n: 131071, k: 32768, groupSize: 32 },
+      { storage: "i4", n: 131072, k: 32768, groupSize: 32 },
+    ] as const;
+    const verdicts = cases.map(({ storage, n, k, groupSize }) => {
+      const refused =
+        linearComputeViolation(
+          `[1,${k}] × [${n},${k}]`,
+          { weightStorage: storage, groupSize, n, k },
+          "a8",
+        ) !== undefined;
+      let thrown = false;
+      try {
+        linearI8a8Params(1, n, k, groupSize);
+      } catch (error) {
+        if (!(error instanceof CodegenError)) throw error;
+        thrown = true;
+      }
+      assertEquals(thrown, refused, `${storage} n=${n} k=${k} group=${groupSize}`);
+      return refused;
+    });
+    // Each bound is crossed: the first of each pair passes, the second is refused.
+    assertEquals(verdicts, [false, true, false, true, false, true]);
   });
 });
 

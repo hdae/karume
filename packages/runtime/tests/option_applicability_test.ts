@@ -7,7 +7,7 @@
  * Each case names in its doc comment the one-line fault that turns it red.
  */
 
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertThrows } from "@std/assert";
 import { describe, it } from "vite-plus/test";
 import { DEFAULT_GEOMETRY_PROFILE } from "../src/kernels/geometry-profile.ts";
 import { QUANTIZE_ROWS_PROLOGUE_MAX_DIM } from "../src/kernels/quantize-rows.ts";
@@ -19,7 +19,7 @@ import {
   type OptionApplicability,
   sessionOptionApplicability,
 } from "../src/runtime/option-applicability.ts";
-import { countUses, planGraph } from "../src/runtime/plan.ts";
+import { countUses, ExecutionError, planGraph } from "../src/runtime/plan.ts";
 import type { SessionOptions } from "../src/runtime/session-types.ts";
 import { planWeightResidency } from "../src/runtime/weight-residency.ts";
 import { fullStateGraph } from "./helpers/full-state-graph.ts";
@@ -203,15 +203,54 @@ describe("linearCompute", () => {
   });
 
   /**
-   * Fault: read a borrowed weight as f32 (as `plannedResidentWeights` alone does) — it counts as an
-   * f16 place.
+   * A borrower runs with its lender's weights (Session construction refuses any other class), so its
+   * judgement reads the lender's residency plan and is true on its own.
+   *
+   * Fault: read a borrowed weight as f32 instead of in its lender's class — the a8 place reads 0 and
+   * f16 passes.
    */
-  it("skips a borrowed weight: its storage is the lender's", () => {
+  it("judges a borrowed weight in its lender's class, and fails loudly without it", () => {
     const declaration = linearsDeclaration([1, 64], [{ n: 64, k: 64 }]);
     declaration.initializers.w0 = { shared: true };
-    assertEquals(judgementsOf(mergeGraph(declaration), { linearCompute: "f16" }), [
-      { key: "linearCompute", value: "f16", places: 0 },
+    const borrower = mergeGraph(declaration);
+    const lender = linearGraph("int8-sym");
+    const judge = (options: SessionOptions) =>
+      sessionOptionApplicability(borrower, planWeightResidency(borrower), options, lender);
+    assertEquals(judge({ linearCompute: "a8" }), [
+      { key: "linearCompute", value: "a8", places: 1 },
     ]);
+    const [f16] = judge({ linearCompute: "f16" });
+    assert(f16.refusal?.includes("i8-resident weights (w8a16 is not implemented)"), f16.refusal);
+    assertThrows(
+      () => judgementsOf(borrower, { linearCompute: "a8" }),
+      ExecutionError,
+      "initializer 'w0' is borrowed (shared), and no lender graph declares it",
+    );
+  });
+
+  /** Fault: drop the element-count rule from `linearComputeViolation` — the w4a8 weight passes. */
+  it("refuses a8 on an i4 linear whose n · k passes the w4a8 element index, and admits the bound", () => {
+    // A graph whose weight is planned, never read: the residency plan reads the declaration only.
+    const judge = (n: number, k: number) => {
+      const small = linearGraph({ codec: "int4-sym-g", groupSize: 32 }, { n: 1, k: 32 });
+      const graph: IrGraph = {
+        ...small,
+        inputs: [{ name: "x", dtype: "f32", shape: [1, k] }],
+        values: {
+          ...small.values,
+          w0: { dtype: "f32", shape: [n, k] },
+          b0: { dtype: "f32", shape: [n] },
+          y0: { dtype: "f32", shape: [1, n] },
+        },
+      };
+      return judgementOf(graph, { linearCompute: "a8" }, "linearCompute").refusal;
+    };
+    assertEquals(judge(131071, 32768), undefined);
+    assertEquals(
+      judge(131072, 32768),
+      "linear i8a8 [1,32768] × [131072,32768]: the weight's 4294967296 elements exceed the u32 element" +
+        " index of the w4a8 path (4294967295; set linearCompute to 'f32')",
+    );
   });
 
   /**
@@ -364,6 +403,45 @@ describe("attentionCompute and attentionScoreStorage", () => {
   });
 
   /**
+   * The reduction guards read the route of the static dimensions: a head depth D or a static key
+   * length N past the guard is refused at admission, as at the first run, and a symbolic one is left
+   * to the first run.
+   *
+   * Fault: pass `route: { qk: "f32", pv: "f32" }` to `fusedAttentionViolation` — neither guard is
+   * read and both shapes pass.
+   */
+  it("refuses a8 where D or a static N passes the i32 reduction guard, and leaves a symbolic N", () => {
+    const past = LINEAR_I8A8_MAX_K + 4;
+    assert(
+      refusalOf(
+        attentionGraph({ depth: past }),
+        { attentionCompute: "a8" },
+        "attentionCompute",
+      ).includes(`D=${past} exceeds the i32 reduction guard ${LINEAR_I8A8_MAX_K}`),
+    );
+    assert(
+      refusalOf(
+        attentionGraph({ cols: past }),
+        { attentionCompute: "a8" },
+        "attentionCompute",
+      ).includes(`N=${past} exceeds the i32 reduction guard ${LINEAR_I8A8_MAX_K}`),
+    );
+    assertEquals(
+      judgementOf(
+        attentionGraph({ cols: LINEAR_I8A8_MAX_K }),
+        { attentionCompute: "a8" },
+        "attentionCompute",
+      ).refusal,
+      undefined,
+    );
+    assertEquals(
+      judgementOf(attentionGraph({ cols: "N" }), { attentionCompute: "a8" }, "attentionCompute")
+        .refusal,
+      undefined,
+    );
+  });
+
+  /**
    * Fault: count every fused attention as an a8 place — D = 6 with N = 6 takes the i8a8 stage at
    * neither ①QK nor ③PV, and counts.
    */
@@ -422,7 +500,7 @@ describe("attentionCompute and attentionScoreStorage", () => {
 
 describe("convCompute", () => {
   /** One conv3d `[1, Cin, 4, 4, 4] * [8, Cin, 3, 3, 3]` with its weight stored as `codec`. */
-  const conv3dGraph = (channelsIn: number, codec: "int8-sym" | "f16" | "f32"): IrGraph =>
+  const conv3dGraph = (channelsIn: number, codec: "int8-sym" | "f16" | "f32" | "shared"): IrGraph =>
     mergeGraph(
       {
         format: "karume-ir",
@@ -431,7 +509,7 @@ describe("convCompute", () => {
         symbols: [],
         inputs: [{ name: "x", dtype: "f32", shape: [1, channelsIn, 4, 4, 4] }],
         outputs: ["y"],
-        initializers: { w: {}, b: {} },
+        initializers: { w: codec === "shared" ? { shared: true } : {}, b: {} },
         values: {
           w: { dtype: "f32", shape: [8, channelsIn, 3, 3, 3] },
           b: { dtype: "f32", shape: [8] },
@@ -446,7 +524,7 @@ describe("convCompute", () => {
           },
         ],
       },
-      { w: codec },
+      codec === "shared" ? {} : { w: codec },
     );
 
   /**
@@ -459,6 +537,24 @@ describe("convCompute", () => {
     assertEquals(places(6, "int8-sym"), 0);
     assertEquals(places(8, "f16"), 0);
     assertEquals(places(8, "f32"), 0);
+  });
+
+  /**
+   * A borrower binds its lender's resident record, with the layout the lender's upload gave it.
+   *
+   * Fault: read a borrowed weight's layout from the borrower's own graph (where it has no storage)
+   * — the borrower on an int8 lender reads 0.
+   */
+  it("counts a borrowed conv3d weight where its lender's upload reorders it", () => {
+    const borrower = conv3dGraph(8, "shared");
+    const places = (codec: "int8-sym" | "f16") =>
+      sessionOptionApplicability(
+        borrower,
+        planWeightResidency(borrower),
+        { convCompute: "a8" },
+        conv3dGraph(8, codec),
+      )[0].places;
+    assertEquals([places("int8-sym"), places("f16")], [1, 0]);
   });
 });
 
@@ -576,6 +672,68 @@ describe("packedStaticQuantize and integerGemv", () => {
       judgementOf(packedGraph(BOTH, { m: "M" }), PACKED, "packedStaticQuantize").places,
       1,
     );
+  });
+
+  /**
+   * A `static_quantize` whose producer is an integer linear on a parallel GEMV row is taken into the
+   * linear→static_quantize fusion, so the pass hands it over as f32 words and pairs nothing.
+   *
+   * Fault: read the pairing without the pass's first scan (every `static_quantize` as a plain node)
+   * — the folded one counts.
+   */
+  it("counts no pairing for a static_quantize the linear→static_quantize fusion folds", () => {
+    /** `src → linear(src, wp) → h → static_quantize → x → linear(x, w0)`, with `wp` as `producer`. */
+    const graphOf = (producer: StorageMap["wp"]): IrGraph => {
+      const declaration = linearsDeclaration([1, BOTH.k], [BOTH]);
+      declaration.requires.ops = ["linear", "static_quantize"];
+      declaration.inputs[0] = { name: "src", dtype: "f32", shape: [1, 3840] };
+      declaration.initializers.wp = {};
+      declaration.initializers.bp = {};
+      Object.assign(declaration.values, {
+        wp: { dtype: "f32", shape: [BOTH.k, 3840] },
+        bp: { dtype: "f32", shape: [BOTH.k] },
+        h: { dtype: "f32", shape: [1, BOTH.k] },
+        x: { dtype: "f32", shape: [1, BOTH.k] },
+      });
+      declaration.nodes.unshift(
+        { op: "linear", ins: ["src", "wp", "bp"], outs: ["h"], attrs: {} },
+        { op: "static_quantize", ins: ["h"], outs: ["x"], attrs: { scale: Math.fround(0.00071) } },
+      );
+      return mergeGraph(declaration, {
+        wp: producer,
+        w0: { codec: "int4-sym-g", groupSize: BOTH.group },
+      });
+    };
+    // `[2048, 3840]` at group 32 has a parallel row on every profile, so the fusion takes it.
+    const places = (producer: StorageMap["wp"]) =>
+      judgementOf(graphOf(producer), PACKED, "packedStaticQuantize").places;
+    assertEquals(places({ codec: "int4-sym-g", groupSize: 32 }), 0);
+    // A float-stored producer keeps its own dispatch, and the static_quantize pairs.
+    assertEquals(places("f32"), 1);
+  });
+
+  /**
+   * The weight fixes the last dimension of a linear's activation at every binding, so a symbolic
+   * one pairs where the weight's k does.
+   *
+   * Fault: bind the activation's last dimension like the others (to a row count) — the plan cannot
+   * be made at any binding (the linear's k differs) and the check throws.
+   */
+  it("counts a pairing whose last dimension is symbolic at the binding its reader fixes", () => {
+    const declaration = linearsDeclaration([1, "H"], [BOTH]);
+    declaration.requires.ops = ["linear", "static_quantize"];
+    declaration.inputs[0].name = "src";
+    declaration.values.x = { dtype: "f32", shape: [1, "H"] };
+    declaration.nodes.unshift({
+      op: "static_quantize",
+      ins: ["src"],
+      outs: ["x"],
+      attrs: { scale: Math.fround(0.00071) },
+    });
+    const graph = mergeGraph(declaration, {
+      w0: { codec: "int4-sym-g", groupSize: BOTH.group },
+    });
+    assertEquals(judgementOf(graph, PACKED, "packedStaticQuantize").places, 1);
   });
 
   /**

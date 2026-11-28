@@ -45,7 +45,11 @@ import {
 } from "../kernels/linear-gemv.ts";
 import type { IntegerGemvVariant } from "../kernels/linear-gemv-integer.ts";
 import type { PlanesGemvVariant } from "../kernels/linear-gemv-planes.ts";
-import { LINEAR_I8A8_MAX_K, LINEAR_W4A8_MAX_GROUP } from "../kernels/linear-i8a8.ts";
+import {
+  LINEAR_I8A8_MAX_K,
+  LINEAR_W4A8_MAX_GROUP,
+  LINEAR_W4A8_MAX_WEIGHT_ELEMENTS,
+} from "../kernels/linear-i8a8.ts";
 import { type LinearSplitKSlices, linearSplitKSlices } from "../kernels/linear-splitk.ts";
 import { quantizeRowsPrologueEligible } from "../kernels/quantize-rows.ts";
 import type { WeightStorage } from "../kernels/weight-storage.ts";
@@ -242,6 +246,8 @@ export type LinearComputeFacts = {
   readonly weightStorage: WeightStorage;
   /** The i4 group length of the slot (`undefined` for any other storage). */
   readonly groupSize: number | undefined;
+  /** The output channels (the weight's first dimension). */
+  readonly n: number;
   /** The reduction length (the weight's second dimension). */
   readonly k: number;
 };
@@ -258,18 +264,23 @@ export type LinearComputeFacts = {
  *   i32, which would wrap around (sign included).
  * - The i8a8 path on i4 storage with a group above {@link LINEAR_W4A8_MAX_GROUP}: one group's sum is
  *   one i32 (the flush is per group, so `k` itself is not limited).
+ * - The i8a8 path on i4 storage with `n · k` above {@link LINEAR_W4A8_MAX_WEIGHT_ELEMENTS}: the
+ *   kernel indexes the weight's elements in u32.
  *
  * MUST: the one statement of these rules. The selection refuses with it ({@link LINEAR_SELECTION}),
  * the i8a8 program restates it before it builds (`linearI8a8Program` in linear-program.ts), the
  * memory estimate refuses through both, and the applicability check of admission reads it from a
  * graph's declaration before any weight is fetched (`sessionOptionApplicability` in
  * option-applicability.ts) — a second copy would let admission accept what the first run refuses.
+ * The kernels keep their own guards on these combinations as internal assertions at the same
+ * bounds (`linearI8a8Params` in src/kernels/linear-i8a8.ts, the f16-compute variant of the GEMM in
+ * src/kernels/gemm.ts); tests/linear_strategies_test.ts holds them to this function's verdict.
  *
  * @param operands `[x] × [weight]`, the shapes the message names (declared shapes at admission).
  */
 export const linearComputeViolation = (
   operands: string,
-  { weightStorage, groupSize, k }: LinearComputeFacts,
+  { weightStorage, groupSize, n, k }: LinearComputeFacts,
   linearCompute: LinearKnobs["linearCompute"],
 ): string | undefined => {
   if (weightStorage === "i2" && linearCompute !== "f32") {
@@ -293,6 +304,12 @@ export const linearComputeViolation = (
     return (
       `linear i8a8 ${operands}: group_size ${groupSize} exceeds the i32 reduction guard ${LINEAR_W4A8_MAX_GROUP} of the w4a8 path` +
       " (set linearCompute to 'f32')"
+    );
+  }
+  if (weightStorage === "i4" && n * k > LINEAR_W4A8_MAX_WEIGHT_ELEMENTS) {
+    return (
+      `linear i8a8 ${operands}: the weight's ${n * k} elements exceed the u32 element index of the w4a8 path` +
+      ` (${LINEAR_W4A8_MAX_WEIGHT_ELEMENTS}; set linearCompute to 'f32')`
     );
   }
   return undefined;
@@ -439,16 +456,16 @@ export const LINEAR_SELECTION: readonly SelectionEntry[] = [
         : undefined,
   },
   // The integer dot-product path (opt-in × integer residency × k > 0 × k % 4 == 0 — linear-route.ts).
-  // Its i32 guards (k for i8, the group for i4) are refused when its program is built, through the
-  // same function as the entry below.
+  // Its guards (k for i8, the group and the element count for i4) are refused when its program is
+  // built, through the same function as the entry below.
   { choose: ({ i8a8 }) => (i8a8 ? { id: "i8a8" } : undefined) },
   // The compute forms no strategy implements for this weight (linearComputeViolation: i2 under
   // anything but f32, f16 on i8 / i4). Nothing above chooses a strategy for those: the integer GEMV
   // needs packed activations, which the entries above hold to f32 compute, and the i8a8 path needs
   // i8 / i4 storage under "a8".
   {
-    refuse: ({ operands, weightStorage, groupSize, k, knobs }) =>
-      linearComputeViolation(operands, { weightStorage, groupSize, k }, knobs.linearCompute),
+    refuse: ({ operands, weightStorage, groupSize, n, k, knobs }) =>
+      linearComputeViolation(operands, { weightStorage, groupSize, n, k }, knobs.linearCompute),
   },
   // Small M branches to the GEMV family (ADR 0082). In the bucket M ≤ 64 the default GEMM skeleton has
   // only 4 of its 64 threads write output, and the double barrier per K tile exposes the weight-read
@@ -480,7 +497,8 @@ export const LINEAR_SELECTION: readonly SelectionEntry[] = [
   },
   // The byte-plane GEMV (`REORDER_STRATEGIES.linearGemvPlanes`, linear at `reorder`): an i2 linear
   // of a measured shape at M = 1..8 takes it in place of the i2 GEMV family below. Its activation
-  // is f32 here (a packed one was refused above), and i2 computes in f32 (the first entry).
+  // is f32 here (a packed one was refused above), and i2 computes in f32 (the refusal of the compute
+  // forms above).
   {
     choose: ({ planes }) =>
       planes !== undefined ? { id: "planes-gemv", variant: planes } : undefined,

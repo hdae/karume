@@ -294,6 +294,30 @@ describe("the estimate builds a linear's dispatch program only where it holds te
     );
   });
 
+  /**
+   * The selection's own refusal (`linearComputeViolation`, which a Session's recipe builder throws
+   * at its first run). Fault: return no number but no refusal either (`return undefined` on a
+   * refusal in `linearNodeProgram`) — the estimate gives a number for a Session that cannot run.
+   */
+  it("an f16 linear on a per-channel int8 weight: refused with execution's class and message", () => {
+    const [m, n, k] = [4, 8, 64];
+    const quantized = quantizeI8(fill([n, k], (i) => Math.sin(i * 0.61)).data, [n, k], 0);
+    const model = openGraph(linearGraph(m, n, k), [
+      weight("w", quantized.bytes, {
+        codec: "int8-sym",
+        groupSize: k,
+        scale: { bytes: f32Bytes([...quantized.scale]), dtype: "f32" },
+      }),
+      bias(n),
+    ]);
+    assertThrows(
+      () => model.estimate({ ...LIMITS, linearCompute: "f16" }),
+      ExecutionError,
+      `linear [${m},${k}] × [${n},${k}]: linearCompute 'f16' cannot be combined with i8-resident weights` +
+        " (w8a16 is not implemented). Set linearCompute to 'a8', or store this weight as f32 / f16 / bf16",
+    );
+  });
+
   it("an a8 linear on a per-channel int8 weight whose k passes the i32 reduction guard: refused with execution's class and message", async () => {
     // Its program holds the quantized activations and scales, so the estimate builds it and meets the
     // refusal execution meets building the same program (on a fake GPU: the run fails there).

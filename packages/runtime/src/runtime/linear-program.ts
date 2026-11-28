@@ -594,8 +594,8 @@ export const linearI8a8Geometry = (
  * through i32 wrap-around.
  * The guard's axis depends on the storage form — for i8 it is **k** (the whole reduction is one
  * i32), for i4 **the group length** (flushing is per group, so only one group's worth sits in an
- * i32). Both are rules of `linearComputeViolation` (linear-strategies.ts), the one function
- * admission and the selection read too.
+ * i32) and the weight's element count (indexed in u32). They are rules of `linearComputeViolation`
+ * (linear-strategies.ts), the one function admission and the selection read too.
  */
 const linearI8a8Program = (
   /** `[x] × [weight]`. */
@@ -611,7 +611,7 @@ const linearI8a8Program = (
   dot: I8a8Dot,
 ): LinearProgram => {
   const where = `linear i8a8 ${operands}`;
-  const violation = linearComputeViolation(operands, { weightStorage, groupSize, k }, "a8");
+  const violation = linearComputeViolation(operands, { weightStorage, groupSize, n, k }, "a8");
   if (violation !== undefined) throw new ExecutionError(violation);
   // The quantized activations `xq` (four i8 packed per word) and the per-token scale `xs`.
   // Temporary regions closed inside the node (the bytes from the function the estimate shares).
