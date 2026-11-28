@@ -242,7 +242,7 @@ A release requires (ADR 0005; ADR 0129 d7; `docs/release-runbook.md:114-165`):
 | Turn a sha256 regression check into a tolerance | The proof that the numbers did not move by one bit on this machine | CLAUDE.md; ADR 0005 addendum 2026-10-11; ADR 0106 d3; ADR 0129 d3 |
 | Select a numerics-changing path from capability, storage dtype or shape | The same output on every machine and asset | ADR 0147 d6 |
 | Change the runtime's omitted values for a speed-up | A frozen reference path | ADR 0147 d6 |
-| Keep value defaults or acceptance tables for session options in models code | The preset as the only source of a bundle; acceptance derived from the graph (the existing acceptance tables and MOSS-Image's knob table go — pending) | ADR 0147 d6, d7 |
+| Keep value defaults or acceptance tables for session options in models code | The preset as the only source of a bundle; acceptance derived from the graph (the existing acceptance tables go — pending; MOSS-Image's knob table no longer gates) | ADR 0147 d6, d7 |
 | Add a bulk numerics axis to the runtime (SHOULD NOT) | Per-family, per-storage bundles stay in presets | ADR 0111 d7 |
 | Touch reference rows in a commit that changes practical presets | Evidence that the reference path (empty `session`) is frozen | ADR 0147 d11 |
 | Gate a fusion or kernel on a per-GPU evidence table | Per-class evidence is not a check on that device, and enabling an R or Q path by table selects a numerics path from adapter capabilities | ADR 0147 alternative 1 |

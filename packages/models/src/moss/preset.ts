@@ -1,7 +1,7 @@
 /**
  * The MOSS-Image presets — the execution knobs of the DiT pair (`dit`, `dit_skip22`) (ADR 0138
- * decision 13, stage 5). The names follow ADR 0074's grammar (`<storage>+<component><bits>`
- * then the knobs) and are provisional until the ADR is accepted.
+ * decision 13, stage 5; ADR 0147 decision 7). The names follow ADR 0074's grammar
+ * (`<storage>+<component><bits>` then the knobs) and are provisional until the ADR is accepted.
  *
  * | Preset                     | DiT weights | `dit` / `dit_skip22`                                                                 | `dit_text`  | VAE |
  * | -------------------------- | ----------- | ------------------------------------------------------------------------------------- | ----------- | --- |
@@ -15,12 +15,14 @@
  *   `karume-moss-image` — the visual review passed; ADR 0128 decision 1, ADR 0138 decision 13 and
  *   its addendum of 2026-11-01), resolved by the pipeline (`./pipeline.ts`). This table holds no
  *   default of its own (one owner): the internal entries take the preset explicitly.
- * - **The manifest names a preset; this table owns its knobs** ({@link mossPresetOf}). A quant's
- *   `session` must declare exactly the knobs of the preset of the same name: the checks that make a
- *   preset safe (the self A/B check, the census, the sha rows whose IDs start with the preset's name
- *   — ADR 0138 decision 11) were run on these knobs, so a manifest declaring other knobs under a
- *   checked name, or a preset this table does not know, fails loudly before a weight byte is
- *   fetched. A new preset is added here with its checks first (ADR 0110).
+ * - **A preset's knobs are its manifest's** ({@link mossPresetOf}), as in every family: a quant runs
+ *   the knobs its `session` declares, whatever its name. This table holds the knobs the checks of
+ *   the published presets were run on (the self A/B check, the census, the sha rows whose IDs start
+ *   with the preset's name — ADR 0138 decision 11): the internal entries and the checks take a
+ *   preset from it ({@link mossPreset}), and a test holds each preset the distribution mirror
+ *   declares to the knobs of the same name here (`tests/moss_preset_test.ts`), so a published
+ *   preset cannot run other knobs under a checked name without that test going red. A new preset is
+ *   added here with its checks (ADR 0110).
  * - The knobs reach the Sessions and the headroom estimates as one value ({@link MossPreset.dit}),
  *   so a stage's check sizes the Sessions it opens (`./dit-stage.ts` "Headroom"). The online kernel's
  *   route depends on the device (ADR 0132 decision 5), so its estimate also takes the device's
@@ -54,7 +56,8 @@ export type MossPresetName = typeof MOSS_REFERENCE_PRESET | typeof MOSS_PRACTICA
 
 /** One preset (module doc). */
 export type MossPreset = {
-  readonly name: MossPresetName;
+  /** The quant's name in the manifest (one of {@link MOSS_PRESET_NAMES} for a checked preset). */
+  readonly name: string;
   /** The Session knobs of `dit` and `dit_skip22` (empty for the reference preset). */
   readonly dit: MossDitKnobs;
 };
@@ -94,8 +97,8 @@ export const mossPreset = (name: string): MossPreset => {
 
 /**
  * The keys a MOSS-Image manifest's `session` may declare (the acceptance table —
- * `../session/options.ts`): the DiT pair's three knobs ({@link MossDitKnobs}). The others were not
- * checked on this family, so a declaration of one fails before the weights are fetched.
+ * `../session/options.ts`): the DiT pair's three knobs ({@link MossDitKnobs}). A declaration of
+ * another key fails before the weights are fetched.
  *
  * NOTE: `export` is for the host tests (not on a public surface).
  */
@@ -109,40 +112,15 @@ export const MOSS_SESSION_POLICY: FamilySessionPolicy = {
   integerGemv: false,
 };
 
-/** The same knobs (keys and values) in both. */
-const sameKnobs = (left: SessionOptions, right: SessionOptions): boolean => {
-  const keys = Object.keys(left);
-  return (
-    keys.length === Object.keys(right).length &&
-    keys.every(
-      (key) =>
-        Object.hasOwn(right, key) &&
-        Object.is(left[key as keyof SessionOptions], right[key as keyof SessionOptions]),
-    )
-  );
-};
-
 /**
- * The preset a manifest's quant `name` with the declared `session` stands for (module doc "The
- * manifest names a preset"). `where` names the quant in the messages; every failure is a plain
- * `Error` (the distribution's, not the request's — ADR 0107 decision 2).
+ * The preset of a manifest's quant `name`: the knobs its `session` declares (module doc "A preset's
+ * knobs are its manifest's"). `where` names the quant in the messages; a declaration the family
+ * cannot run is a plain `Error` (the distribution's, not the request's — ADR 0107 decision 2).
  */
-export const mossPresetOf = (name: string, session: SessionSpec, where: string): MossPreset => {
-  if (!isPresetName(name)) {
-    throw new Error(
-      `${where}: this implementation has no preset '${name}' (it reads ${MOSS_PRESET_NAMES.join(" / ")})`,
-    );
-  }
-  const preset = PRESETS[name];
-  const declared = resolveSessionOptions(MOSS_SESSION_POLICY, session, {}, where);
-  if (!sameKnobs(declared, preset.dit)) {
-    throw new Error(
-      `${where}: the manifest declares the knobs ${JSON.stringify(declared)}, but the preset` +
-        ` '${name}' is ${JSON.stringify(preset.dit)} (moss/preset.ts)`,
-    );
-  }
-  return preset;
-};
+export const mossPresetOf = (name: string, session: SessionSpec, where: string): MossPreset => ({
+  name,
+  dit: resolveSessionOptions(MOSS_SESSION_POLICY, session, {}, where),
+});
 
 /**
  * `preset`, or a named failure when a state leaves it out (module doc "The default is the

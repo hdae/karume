@@ -11,8 +11,7 @@
  *
  * - **The preset** is the manifest's: `quant` when given, else the model's `defaultQuant`
  *   (`f32+dit8-a8-attn8-online` in `karume-moss-image` — ADR 0128 decision 1); its knobs are the
- *   family table's (`./preset.ts` — `mossPresetOf` checks that the quant's `session` declares
- *   exactly them).
+ *   ones the quant's `session` declares (`./preset.ts` — `mossPresetOf`).
  * - **The request defaults** are the manifest's `pipelineConfig` (upstream's — `./config.ts`):
  *   width, height, steps, guidance, shift, and the negative prompt, which fills `negativePrompt`
  *   only while guidance ≠ 1 (at guidance 1 a negative prompt has no effect and is refused when

@@ -50,9 +50,10 @@ A refusal fails loudly with the stage, the bytes and the size:
 
 The preset is part of the state. Its default is the manifest's `defaultQuant`,
 `f32+dit8-a8-attn8-online` (ADR 0128 decision 1 — the maintainer's visual review passed; ADR 0138
-decision 13), which the pipeline resolves; the internal entry takes it explicitly. The manifest
-names a preset and `preset.ts` owns its knobs (`mossPresetOf` refuses a quant whose `session`
-declares other knobs, or a name the table does not know):
+decision 13), which the pipeline resolves; the internal entry takes it explicitly. A quant runs the
+knobs its `session` declares (`mossPresetOf`), as in every family. `preset.ts` holds the knobs the
+checks of the two published presets were run on, which the internal entries and the checks take, and
+a test holds the mirror's declarations to them (`tests/moss_preset_test.ts`):
 
 | Preset                     | DiT (`dit`, `dit_skip22`)                                                                   | `dit_text`  | VAE |
 | -------------------------- | ------------------------------------------------------------------------------------------- | ----------- | --- |
@@ -76,7 +77,7 @@ has them, for the online kernel's subgroup form — never required).
 | `sampler.ts`       | 4     | upstream's σ schedule (the requested grid, the snapping to the training grid, de-duplication) and the Euler step |
 | `random.ts`        | 4     | the seeded initial noise (splitmix64 + Box–Muller — not torch's `randn`) |
 | `generate.ts`      | 4     | `planMossGenerate` (the one acceptance check of a request, both text forms) and `generateMoss` (the stage order) |
-| `preset.ts`        | 5     | the two presets, `mossPreset` / `MOSS_PRESET_NAMES`, `mossPresetOf` (a manifest's quant → its preset), `mossAcquireGpuOptions` |
+| `preset.ts`        | 5     | the two checked presets, `mossPreset` / `MOSS_PRESET_NAMES`, `mossPresetOf` (a manifest's quant → its preset, with the knobs it declares), `mossAcquireGpuOptions` |
 | `text-stage.ts`    | —     | the prompt form: the text encoder's admission (`mossTextEncoderContract`), the prompt ids (chat template + tokenizer), the text-encoder stage `encodeMossPrompts` and its headroom need |
 | `config.ts`        | —     | the manifest contract: the pipeline name `moss-image/1`, the `pipelineConfig` schema (upstream's defaults), the tokenizer asset's name |
 | `pipeline.ts`      | —     | the public `Pipeline` (`fromPretrained`, `generate`, `dispose`): the manifest's preset and defaults, the admission before the weights are fetched |

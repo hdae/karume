@@ -1,23 +1,42 @@
 /**
- * The MOSS-Image presets (`../src/moss/preset.ts` — ADR 0138 decision 13, stage 5): the table,
- * the lookup and the acquisition options. CPU only. The presets' effect on the Sessions and the
+ * The MOSS-Image presets (`../src/moss/preset.ts` — ADR 0138 decision 13, stage 5; ADR 0147
+ * decision 7): the table of the knobs the checks were run on, the lookup and the acquisition
+ * options, CPU only; and, on the distribution mirror's manifest, that every preset the distribution
+ * publishes declares the knobs its checks were run on. The presets' effect on the Sessions and the
  * estimates is checked where they are used (`moss_dit_host_test.ts` for the estimates,
  * `packages/e2e/tests/e2e_moss_ab_test.ts` for the census of the Sessions).
+ *
+ * A quant runs the knobs its `session` declares (`mossPresetOf`), so the mirror case is what holds
+ * a published preset to its checks: a revision that changes a preset's `session` turns it red until
+ * the checks are redone and the table follows. Fault injected while writing it (2026-11-28): the
+ * practical preset's `attentionScoreStorage` in the table set to `"f16"` — the case went red.
  */
 
 import { describe, expect, it } from "vite-plus/test";
 import { assertRejects, assertThrows } from "@std/assert";
+import { parseManifest } from "@karume/hub";
 import { sessionOptionsViolation } from "@karume/runtime";
+import { readTextFile } from "@karume/test-support/fs";
 import {
   MOSS_PRACTICAL_PRESET,
   MOSS_PRESET_NAMES,
   MOSS_REFERENCE_PRESET,
   mossAcquireGpuOptions,
   mossPreset,
+  mossPresetOf,
   requireMossPreset,
 } from "../src/moss/preset.ts";
 import { mossDitStageNeeds } from "../src/moss/dit-stage.ts";
 import { generateMoss } from "../src/moss/generate.ts";
+import { MOSS_GET_MIRROR, MOSS_MIRROR, mossMirrorPresent } from "./helpers/moss-dit.ts";
+
+const MIRROR_PRESENT = mossMirrorPresent();
+if (!MIRROR_PRESENT) {
+  console.warn(
+    `[karume] ${MOSS_MIRROR.pathname} has no karume.json, so the check of the published presets` +
+      ` against the knobs their checks ran on SKIPs (get it with: ${MOSS_GET_MIRROR})`,
+  );
+}
 
 describe("MOSS-Image presets", () => {
   it("holds the reference preset (no knob) and the practical preset (a8 linear and attention, online)", () => {
@@ -64,4 +83,24 @@ describe("MOSS-Image presets", () => {
       subgroups: "available",
     });
   });
+});
+
+describe("MOSS-Image presets of the distribution", () => {
+  it.skipIf(!MIRROR_PRESENT)(
+    "every published preset declares the knobs its checks were run on, under the same name",
+    async () => {
+      const manifest = parseManifest(await readTextFile(new URL("karume.json", MOSS_MIRROR)));
+      let checked = 0;
+      for (const [model, entry] of Object.entries(manifest.models)) {
+        expect(Object.keys(entry.quants).sort(), model).toEqual([...MOSS_PRESET_NAMES].sort());
+        for (const [name, quant] of Object.entries(entry.quants)) {
+          const where = `karume-moss-image ${model} '${name}'`;
+          expect(mossPresetOf(name, quant.session, where), where).toEqual(mossPreset(name));
+          checked += 1;
+        }
+      }
+      // A manifest without a preset would pass the loop vacuously.
+      expect(checked).toBeGreaterThan(0);
+    },
+  );
 });

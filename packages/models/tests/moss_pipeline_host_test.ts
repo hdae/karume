@@ -7,9 +7,9 @@
  * Pinned:
  *
  * 1. **The preset**: without `quant` the model's `defaultQuant`, with it that preset; its knobs are
- *    the family table's, and a `session` that declares other knobs under the name, a knob the
- *    family does not accept, a preset the table does not know, or a quant / model not in the
- *    manifest fail loudly, naming what there is.
+ *    the ones its `session` declares, whatever its name (ADR 0147 decision 7 — `moss_preset_test.ts`
+ *    holds the mirror's published presets to the knobs their checks ran on), and a knob the family
+ *    does not accept or a quant / model not in the manifest fail loudly, naming what there is.
  * 2. **The defaults** of `pipelineConfig` fill exactly the fields a request leaves out; the
  *    negative prompt only while guidance ≠ 1; the seed 0 only when neither a seed nor latents is
  *    given (both pass through, so the acceptance check refuses them).
@@ -18,8 +18,7 @@
  * 4. **The contract**: another pipeline name or major, and a manifest without the tokenizer asset.
  *
  * Faults injected while writing these (each turned at least one case red, 2026-11-01): the default
- * quant ignored (`options.quant ?? "f32+dit8"`), the knob comparison removed from `mossPresetOf`,
- * the default negative applied at guidance 1, the seed default applied over given latents, the major
+ * quant ignored (`options.quant ?? "f32+dit8"`), the default negative applied at guidance 1, the seed default applied over given latents, the major
  * check dropped, the `negativePrompt` type check dropped, the tokenizer-asset check dropped.
  */
 
@@ -103,7 +102,7 @@ describe("MOSS-Image pipeline: the preset from the manifest", () => {
   it("runs the model's defaultQuant when no quant is given — the practical preset", () => {
     const selection = mossSelectionOf(manifest(), {});
     expect(selection.quantName).toBe(MOSS_PRACTICAL_PRESET);
-    expect(selection.preset).toBe(mossPreset(MOSS_PRACTICAL_PRESET));
+    expect(selection.preset).toEqual(mossPreset(MOSS_PRACTICAL_PRESET));
     // No GPU feature is required (ADR 0128 C1) — the online kernel's subgroups are optional.
     expect(selection.gpuFeatures).toBeUndefined();
   });
@@ -111,7 +110,7 @@ describe("MOSS-Image pipeline: the preset from the manifest", () => {
   it("runs the named preset when quant is given", () => {
     const selection = mossSelectionOf(manifest(), { quant: MOSS_REFERENCE_PRESET });
     expect(selection.quantName).toBe(MOSS_REFERENCE_PRESET);
-    expect(selection.preset).toBe(mossPreset(MOSS_REFERENCE_PRESET));
+    expect(selection.preset).toEqual(mossPreset(MOSS_REFERENCE_PRESET));
   });
 
   it("follows another defaultQuant (the default is the manifest's, not the code's)", () => {
@@ -135,31 +134,27 @@ describe("MOSS-Image pipeline: the preset from the manifest", () => {
     );
   });
 
-  it("refuses a preset name the family table does not know", () => {
+  it("runs a preset name the family table does not know with the knobs its session declares", () => {
     const quants = {
       [MOSS_REFERENCE_PRESET]: { weights: LABELS, session: {} },
       "f32+dit8-a8": { weights: LABELS, session: { linearCompute: "a8" } },
     };
-    assertThrows(
-      () => mossSelectionOf(manifest({ quants, defaultQuant: "f32+dit8-a8" }), {}),
-      Error,
-      "this implementation has no preset 'f32+dit8-a8'",
-    );
+    expect(mossSelectionOf(manifest({ quants, defaultQuant: "f32+dit8-a8" }), {}).preset).toEqual({
+      name: "f32+dit8-a8",
+      dit: { linearCompute: "a8" },
+    });
   });
 
-  it("refuses a checked name that declares other knobs", () => {
+  it("runs a checked name with the knobs its session declares, not the table's", () => {
+    const session = { ...PRACTICAL_SESSION, attentionScoreStorage: "f16" };
     const quants = {
       [MOSS_REFERENCE_PRESET]: { weights: LABELS, session: {} },
-      [MOSS_PRACTICAL_PRESET]: {
-        weights: LABELS,
-        session: { ...PRACTICAL_SESSION, attentionScoreStorage: "f16" },
-      },
+      [MOSS_PRACTICAL_PRESET]: { weights: LABELS, session },
     };
-    assertThrows(
-      () => mossSelectionOf(manifest({ quants }), {}),
-      Error,
-      `the manifest declares the knobs`,
-    );
+    expect(mossSelectionOf(manifest({ quants }), {}).preset).toEqual({
+      name: MOSS_PRACTICAL_PRESET,
+      dit: session,
+    });
   });
 
   it("refuses a knob the family does not accept, as an asset inconsistency", () => {
