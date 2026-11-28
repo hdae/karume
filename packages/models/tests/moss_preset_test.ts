@@ -10,6 +10,14 @@
  * a published preset to its checks: a revision that changes a preset's `session` turns it red until
  * the checks are redone and the table follows. Fault injected while writing it (2026-11-28): the
  * practical preset's `attentionScoreStorage` in the table set to `"f16"` — the case went red.
+ *
+ * What it reads: the local distribution mirror (`models/karume-moss-image`), never the network.
+ * MOSS-Image is a local distribution with no Hugging Face revision (ADR 0138 addendum of
+ * 2026-11-01), so the mirror is the distribution the checks were run on and this protects it — a
+ * `session` changed under a checked name in that mirror fails here. It does not protect a
+ * manifest that is not in the mirror: another copy of the distribution, or a revision published
+ * later, is held to its checks only once that revision is the mirror this test reads (the release
+ * runbook's pinning, ADR 0073). On a machine without the mirror the case SKIPs.
  */
 
 import { describe, expect, it } from "vite-plus/test";

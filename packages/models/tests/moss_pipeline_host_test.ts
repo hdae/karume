@@ -18,8 +18,9 @@
  * 4. **The contract**: another pipeline name or major, and a manifest without the tokenizer asset.
  *
  * Faults injected while writing these (each turned at least one case red, 2026-11-01): the default
- * quant ignored (`options.quant ?? "f32+dit8"`), the default negative applied at guidance 1, the seed default applied over given latents, the major
- * check dropped, the `negativePrompt` type check dropped, the tokenizer-asset check dropped.
+ * quant ignored (`options.quant ?? "f32+dit8"`), the default negative applied at guidance 1, the
+ * seed default applied over given latents, the major check dropped, the `negativePrompt` type check
+ * dropped, the tokenizer-asset check dropped.
  */
 
 import { describe, expect, it } from "vite-plus/test";
