@@ -23,6 +23,7 @@ import { linearKnobsOf, resolveLinearStrategy } from "../src/runtime/linear-stra
 import { countUses, ExecutionError, planGraph } from "../src/runtime/plan.ts";
 import { sessionFusionContext } from "../src/runtime/session-fusion-context.ts";
 import { planWeightResidency } from "../src/runtime/weight-residency.ts";
+import { DEFAULT_GEOMETRY_PROFILE } from "../src/kernels/geometry-profile.ts";
 import { BUILTIN_GEOMETRY_PROFILES } from "../src/kernels/geometry-profiles/index.ts";
 import { LINEAR_I8A8_MAX_K } from "../src/kernels/linear-i8a8.ts";
 import { openGraph, weight } from "./helpers/estimate-graphs.ts";
@@ -178,30 +179,25 @@ describe("the estimate counts the i8a8 linear's two node temporaries", () => {
 });
 
 describe("the estimate counts the split-K linear's partial sums", () => {
-  // x [4, 512] → linear with w [16, 512] stored as f32 under the private key LINEAR_SPLIT_K: 512 is
-  // 32 K tiles, so 2 slices. The partial pass reads x (an input) and w (resident) and writes the
-  // partial sums [2, 4, 16] = 512 B; the combine reads them and b and writes y [4, 16] = 256 B. y is
-  // alive throughout and conflicts with the partial sums (the combine reads them, writes y), so they
-  // take two regions: 256 + 512.
+  // x [4, 512] → linear with w [16, 512] stored as f32 under the private key LINEAR_SPLIT_K. The
+  // estimate selects with rule E on the default profile, which carries no grid-fill rule, so rule E
+  // splits nothing: the reference GEMM writes y [4, 16] = 256 B alone (a Session on an adapter whose
+  // profile carries the rule takes 2 slices and allocates the partial sums [2, 4, 16] = 512 B too).
   const linear = splitKLinearCase();
-  it("counts the partial sums beside the output only under the key", () => {
+  it("counts no partial sums under the key on the default profile, as without it", () => {
     const model = openGraph(linear.graph, linear.tensors);
-    assertEquals(
-      model.estimate({ ...LIMITS, ...linear.options }).scenarios[0].workspaceBytes,
-      256 + 2 * 4 * 16 * 4,
-    );
+    assertEquals(model.estimate({ ...LIMITS, ...linear.options }).scenarios[0].workspaceBytes, 256);
     // Without the key the linear is the reference GEMM: y alone.
     assertEquals(model.estimate({ ...LIMITS }).scenarios[0].workspaceBytes, 256);
   });
 
-  it("resolves the strategy with the default profile's GEMV choices: on a shape an adapter's table gives a parallel GEMV row, it counts partial sums that adapter's Session does not allocate (the documented overcount)", () => {
+  it("resolves the strategy with the default profile's GEMV choices and rule E on the default profile: the reference GEMM, where nvidia-ampere's table gives a parallel GEMV row", () => {
     // x [4, 2048] → w [1536, 2048] bf16 at `reorder` (parallel GEMV reduction) under the key. The
     // default profile's choices have no parallel row for this shape, so the selection reaches the
-    // split-K entry: 2048 is 128 K tiles, so 8 slices, partial sums [8, 4, 1536] = 196,608 B beside
-    // y [4, 1536] = 24,576 B (two regions, as above). nvidia-ampere's table adds a parallel row for it
+    // split-K entry, where rule E on the default profile (no grid-fill rule) splits nothing: y
+    // [4, 1536] = 24,576 B alone. nvidia-ampere's table adds a parallel row for it
     // (tests/linear_gemv_profile_test.ts), so a Session on that adapter takes the parallel GEMV, one
-    // dispatch into y: its slot table is y alone — docs/limitations.md, the `workspaceBytes`
-    // section, states this overcount.
+    // dispatch into y: its slot table is y alone too.
     const [m, n, k] = [4, 1536, 2048];
     const graph: DeclarationJson = {
       format: "karume-ir",
@@ -225,10 +221,7 @@ describe("the estimate counts the split-K linear's partial sums", () => {
       weight("b", f32Bytes(new Array(n).fill(0.5))),
     ]);
     const options = { [LINEAR_SPLIT_K]: true, numerics: { level: "reorder" } } as const;
-    assertEquals(
-      model.estimate({ ...LIMITS, ...options }).scenarios[0].workspaceBytes,
-      m * n * 4 + 8 * m * n * 4,
-    );
+    assertEquals(model.estimate({ ...LIMITS, ...options }).scenarios[0].workspaceBytes, m * n * 4);
     // The two selections the estimate and that Session make: the Session's linear seat at the same
     // options, with the default profile's GEMV choices and with nvidia-ampere's.
     const facts = estimateFusionFacts(
@@ -244,14 +237,20 @@ describe("the estimate counts the split-K linear's partial sums", () => {
         plan: planGraph(model.graph, {}, undefined).nodes[0],
         weightStorage: "bf16",
         groupSize: undefined,
-        knobs: { ...linearKnobsOf(facts.knobs), linearSplitK: true },
+        knobs: {
+          ...linearKnobsOf(facts.knobs),
+          linearSplitK: {
+            geometryProfile: DEFAULT_GEOMETRY_PROFILE,
+            maxStorageBufferBindingSize: LIMITS.maxStorageBufferBindingSize,
+          },
+        },
         linearGemv,
         packed: undefined,
         prologue: undefined,
       });
       return "choice" in resolution ? resolution.choice.id : resolution.refusal;
     };
-    assertEquals(strategy(facts.linearGemv), "gemm-splitk");
+    assertEquals(strategy(facts.linearGemv), "gemm-f32");
     assertEquals(strategy(ampere), "gemv-parallel");
   });
 });

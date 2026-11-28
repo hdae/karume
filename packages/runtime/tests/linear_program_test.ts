@@ -171,7 +171,26 @@ const CASES: readonly Case[] = [
     id: "gemm-splitk",
     shape: { m: 16, n: 64, k: 1536 },
     storage: "f32",
-    knobs: { linearSplitK: true },
+    // Rule E reads a profile with the grid-fill rule (16 × 64 takes its 16×16 tile); the program is
+    // built on PROFILE, as every case's.
+    knobs: {
+      linearSplitK: {
+        geometryProfile: {
+          ...PROFILE,
+          id: "grid-test",
+          gemmGrid: {
+            ladder: [
+              { regM: 8, regN: 8, wgX: 16, wgY: 16 },
+              { regM: 1, regN: 4, wgX: 4, wgY: 16 },
+            ],
+            keepLargest: { minWorkgroups: 256, minK: 256 },
+            minWorkgroups: 48,
+            maxPadding: 1.5,
+          },
+        },
+        maxStorageBufferBindingSize: 128 * 1024 * 1024,
+      },
+    },
     keys: () => [
       linearSplitKGemmKey("f32", true, 4, 16, undefined, gemmRowsGeometry(PROFILE, 16)),
       linearSplitKCombineKey(),

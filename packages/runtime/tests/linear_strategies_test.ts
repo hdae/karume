@@ -7,13 +7,18 @@
 
 import { assertEquals, assertThrows } from "@std/assert";
 import { describe, it } from "vite-plus/test";
-import { DEFAULT_GEOMETRY_PROFILE } from "../src/kernels/geometry-profile.ts";
+import type { GemmGeometry } from "../src/kernels/gemm-geometry.ts";
+import { DEFAULT_GEOMETRY_PROFILE, type GeometryProfile } from "../src/kernels/geometry-profile.ts";
 import type { WeightStorage } from "../src/kernels/weight-storage.ts";
 import {
+  LINEAR_SPLITK_RULE_MAX_K,
+  LINEAR_SPLITK_RULE_MAX_THREADS,
   LINEAR_STRATEGIES,
   type LinearFacts,
   type LinearKnobs,
   linearKnobsOf,
+  type LinearSplitKDevice,
+  linearSplitKRuleSlices,
   resolveLinearStrategy,
   selectLinearStrategy,
 } from "../src/runtime/linear-strategies.ts";
@@ -170,10 +175,92 @@ describe("with an option that asks for another kernel", () => {
   });
 });
 
-describe("with the private option that allows the split-K GEMM", () => {
-  const splitK = { knobs: { linearSplitK: true } } as const;
+/** A grid-fill ladder (largest first): 128×128, 64×64 / 256, 64×32 / 128, 32×32 / 128, 16×16 / 64. */
+const LADDER: readonly GemmGeometry[] = [
+  { regM: 8, regN: 8, wgX: 16, wgY: 16 },
+  { regM: 4, regN: 4, wgX: 16, wgY: 16 },
+  { regM: 4, regN: 4, wgX: 8, wgY: 16 },
+  { regM: 2, regN: 4, wgX: 8, wgY: 16 },
+  { regM: 1, regN: 4, wgX: 4, wgY: 16 },
+];
 
-  it("cuts the reduction of an f32-stored weight into the most slices that leave 256 terms each", () => {
+/** The default profile with a grid-fill rule (an injected test table). */
+const GRID_PROFILE: GeometryProfile = {
+  ...DEFAULT_GEOMETRY_PROFILE,
+  id: "grid-test",
+  gemmGrid: {
+    ladder: LADDER,
+    keepLargest: { minWorkgroups: 256, minK: 256 },
+    minWorkgroups: 48,
+    maxPadding: 1.5,
+  },
+};
+
+/** A device with that profile and the WebGPU core default binding limit. */
+const GRID_DEVICE: LinearSplitKDevice = {
+  geometryProfile: GRID_PROFILE,
+  maxStorageBufferBindingSize: 128 * 1024 * 1024,
+};
+
+describe("rule E of the split-K selection", () => {
+  it("splits a shape whose grid-fill tile is not the largest, at the kernel's count for K", () => {
+    // 16 × 64 takes the 16×16 tile (4 workgroups of 64 threads).
+    assertEquals(linearSplitKRuleSlices(GRID_DEVICE, 16, 64, 1536), 4);
+    assertEquals(linearSplitKRuleSlices(GRID_DEVICE, 16, 64, 1000), 2);
+    assertEquals(linearSplitKRuleSlices(GRID_DEVICE, 16, 64, 497), 2);
+  });
+
+  it("caps the count at 4 where the kernel allows more", () => {
+    // The kernel's own count is 16 for both.
+    assertEquals(linearSplitKRuleSlices(GRID_DEVICE, 16, 64, 4304), 4);
+    assertEquals(linearSplitKRuleSlices(GRID_DEVICE, 16, 64, 8960), 4);
+  });
+
+  it("keeps a shape that keeps the ladder's largest tile on the reference GEMM", () => {
+    // 2048 × 2048 keeps 128×128: 256 workgroups, 65536 threads (under the thread bound).
+    assertEquals(linearSplitKRuleSlices(GRID_DEVICE, 2048, 2048, 1536), undefined);
+  });
+
+  it("splits up to the thread bound of the reference grid and not past it", () => {
+    // 768 rows take the 64×64 tile: 12 × 24 workgroups × 256 threads = 73728, then 12 × 32 × 256.
+    assertEquals(LINEAR_SPLITK_RULE_MAX_THREADS, 73728);
+    assertEquals(linearSplitKRuleSlices(GRID_DEVICE, 768, 1536, 1536), 4);
+    assertEquals(linearSplitKRuleSlices(GRID_DEVICE, 768, 2048, 1536), undefined);
+  });
+
+  it("splits up to K = 10240 and not past it, nor a reduction too short to cut", () => {
+    assertEquals(LINEAR_SPLITK_RULE_MAX_K, 10240);
+    assertEquals(linearSplitKRuleSlices(GRID_DEVICE, 16, 64, 10240), 4);
+    assertEquals(linearSplitKRuleSlices(GRID_DEVICE, 16, 64, 10256), undefined);
+    assertEquals(linearSplitKRuleSlices(GRID_DEVICE, 16, 64, 496), undefined);
+  });
+
+  it("keeps the reference GEMM where the partial sums pass the binding limit", () => {
+    // 4 slices × 16 × 64 × 4 B = 16384 B.
+    const limited = (bytes: number): LinearSplitKDevice => ({
+      ...GRID_DEVICE,
+      maxStorageBufferBindingSize: bytes,
+    });
+    assertEquals(linearSplitKRuleSlices(limited(16384), 16, 64, 1536), 4);
+    assertEquals(linearSplitKRuleSlices(limited(16383), 16, 64, 1536), undefined);
+  });
+
+  it("never splits on a profile without the grid-fill rule", () => {
+    const device = { ...GRID_DEVICE, geometryProfile: DEFAULT_GEOMETRY_PROFILE };
+    for (const [m, n, k] of [
+      [16, 64, 1536],
+      [128, 64, 1536],
+      [768, 1536, 1536],
+    ] as const) {
+      assertEquals(linearSplitKRuleSlices(device, m, n, k), undefined, `${m} × ${n} × ${k}`);
+    }
+  });
+});
+
+describe("with the private option that allows the split-K GEMM", () => {
+  const splitK = { knobs: { linearSplitK: GRID_DEVICE } } as const;
+
+  it("cuts the reduction of an f32-stored weight into the slices rule E gives", () => {
     const choice = selectLinearStrategy(facts({ m: 16, n: 64, k: 1536 }, "f32", splitK));
     assertEquals(choice, { id: "gemm-splitk", slices: 4, v4: true, groupSize: undefined });
     assertEquals(LINEAR_STRATEGIES["gemm-splitk"].level, "reorder");
@@ -205,19 +292,19 @@ describe("with the private option that allows the split-K GEMM", () => {
 
   it("leaves a short reduction and f16 compute on their kernels", () => {
     assertEquals(idOf({ m: 16, n: 64, k: 448 }, "f32", splitK), "gemm-f32");
-    const f16 = { knobs: { linearSplitK: true, linearCompute: "f16" } } as const;
+    const f16 = { knobs: { linearSplitK: GRID_DEVICE, linearCompute: "f16" } } as const;
     assertEquals(idOf({ m: 16, n: 64, k: 1536 }, "f32", f16), "gemm-f16");
     assertEquals(idOf({ m: 128, n: 64, k: 1536 }, "f16", f16), "gemm-f16");
   });
 
   it("leaves the linears the i8a8 path and the packed pairing take on their kernels", () => {
-    const a8 = { knobs: { linearSplitK: true, linearCompute: "a8" } } as const;
+    const a8 = { knobs: { linearSplitK: GRID_DEVICE, linearCompute: "a8" } } as const;
     assertEquals(idOf({ m: 128, n: 64, k: 1536 }, "i8", a8), "i8a8");
     assertEquals(idOf({ m: 128, n: 64, k: 1536 }, "i4", { ...a8, groupSize: 32 }), "i8a8");
     // Under a8 a float-stored weight computes in f32, so the option applies to it.
     assertEquals(idOf({ m: 128, n: 64, k: 1536 }, "bf16", a8), "gemm-splitk");
     const parallel = {
-      linearSplitK: true,
+      linearSplitK: GRID_DEVICE,
       linearGemvReduce: "parallel",
       integerGemv: true,
     } as const;
@@ -226,10 +313,7 @@ describe("with the private option that allows the split-K GEMM", () => {
       "integer-gemv",
     );
     assertThrows(
-      () =>
-        selectLinearStrategy(
-          facts(INTEGER_I2, "i2", { knobs: { linearSplitK: true }, packed: { role: "read" } }),
-        ),
+      () => selectLinearStrategy(facts(INTEGER_I2, "i2", { ...splitK, packed: { role: "read" } })),
       ExecutionError,
       "lands on neither the parallel GEMV nor the integer GEMV",
     );
@@ -241,23 +325,24 @@ describe("with the private option that allows the split-K GEMM", () => {
     assertEquals(idOf({ m: 64, n: 64, k: 1536 }, "i4", { ...splitK, groupSize: 32 }), "gemv-rows");
   });
 
-  it("cuts a tile count no slice count divides and a K off the K tile, and never below 16 K tiles a slice", () => {
-    const slicesOf = (k: number): number | undefined => {
-      const choice = selectLinearStrategy(facts({ m: 16, n: 64, k }, "f32", splitK));
+  it("takes the count rule E gives and keeps the reference GEMM where rule E does not split", () => {
+    const slicesOf = (m: number, n: number, k: number): number | undefined => {
+      const choice = selectLinearStrategy(facts({ m, n, k }, "f32", splitK));
       return choice.id === "gemm-splitk" ? choice.slices : undefined;
     };
-    // 269 tiles: 16 slices of 16 and 17 tiles.
-    assertEquals(slicesOf(4304), 16);
-    // 63 tiles, the last of 8 terms: 2 slices (4 would leave 15 tiles a slice).
-    assertEquals(slicesOf(1000), 2);
-    // 32 tiles, the last of one term: 2 slices of 16 tiles.
-    assertEquals(slicesOf(497), 2);
-    // 31 tiles: K is smaller than 2 slices × 16 tiles, so the reference GEMM keeps it.
-    assertEquals(slicesOf(496), undefined);
+    assertEquals(slicesOf(16, 64, 4304), 4);
+    assertEquals(slicesOf(16, 64, 1000), 2);
+    assertEquals(slicesOf(16, 64, 496), undefined);
+    assertEquals(slicesOf(2048, 2048, 1536), undefined);
+    assertEquals(slicesOf(768, 2048, 1536), undefined);
   });
 
-  it("is not taken without the option", () => {
+  it("is not taken without the option, nor on a profile without the grid-fill rule", () => {
     assertEquals(idOf({ m: 16, n: 64, k: 1536 }, "f32"), "gemm-f32");
+    const ungridded = {
+      knobs: { linearSplitK: { ...GRID_DEVICE, geometryProfile: DEFAULT_GEOMETRY_PROFILE } },
+    } as const;
+    assertEquals(idOf({ m: 16, n: 64, k: 1536 }, "f32", ungridded), "gemm-f32");
   });
 });
 

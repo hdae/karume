@@ -163,7 +163,13 @@ export const buildLinear = async (
     plan: step,
     weightStorage,
     groupSize,
-    knobs: face.state,
+    knobs: {
+      ...face.state,
+      linearSplitK: face.state.linearSplitK && {
+        geometryProfile: face.state.geometryProfile,
+        maxStorageBufferBindingSize: face.state.gpu.limits.maxStorageBufferBindingSize,
+      },
+    },
     linearGemv: face.state.geometryProfile.linearGemv,
     packed,
     prologue,

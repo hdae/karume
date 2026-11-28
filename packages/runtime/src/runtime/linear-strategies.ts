@@ -26,6 +26,12 @@
  */
 
 import { type GemmCompute, gemmUsesVec4 } from "../kernels/gemm.ts";
+import { gemmThreads, gemmTileM, gemmTileN } from "../kernels/gemm-geometry.ts";
+import {
+  type GeometryProfile,
+  gemmGridWorkgroups,
+  gemmShapeGeometry,
+} from "../kernels/geometry-profile.ts";
 import {
   defaultLinearGemvRowsVariant,
   defaultLinearGemvVariant,
@@ -45,7 +51,11 @@ import {
 } from "../kernels/linear-gemv.ts";
 import type { IntegerGemvVariant } from "../kernels/linear-gemv-integer.ts";
 import type { PlanesGemvVariant } from "../kernels/linear-gemv-planes.ts";
-import { type LinearSplitKSlices, linearSplitKSlices } from "../kernels/linear-splitk.ts";
+import {
+  linearSplitKPartialsBytes,
+  type LinearSplitKSlices,
+  linearSplitKSlices,
+} from "../kernels/linear-splitk.ts";
 import { quantizeRowsPrologueEligible } from "../kernels/quantize-rows.ts";
 import type { WeightStorage } from "../kernels/weight-storage.ts";
 import { numel } from "../ops.ts";
@@ -129,11 +139,61 @@ export type LinearKnobs = {
   readonly linearGemvPlanes: boolean;
   readonly linearGemvRowsThreadTarget: number | undefined;
   /**
-   * Whether the split-K GEMM may take the linears it is eligible for (the internal option
-   * `LINEAR_SPLIT_K` of session-types.ts — no level selects it; SPEC:
-   * docs/spec/numerics.md#strategies-admitted-only-by-a-private-key).
+   * Whether the split-K GEMM may take the linears rule E picks ({@link linearSplitKRuleSlices}), and
+   * the device facts the rule reads (the internal option `LINEAR_SPLIT_K` of session-types.ts — no
+   * level selects it; SPEC: docs/spec/numerics.md#strategies-admitted-only-by-a-private-key).
+   * `false`: off.
    */
-  readonly linearSplitK: boolean;
+  readonly linearSplitK: false | LinearSplitKDevice;
+};
+
+/** What rule E of the split-K selection reads of the device: its geometry profile and binding limit. */
+export type LinearSplitKDevice = {
+  readonly geometryProfile: GeometryProfile;
+  readonly maxStorageBufferBindingSize: number;
+};
+
+/** Rule E: the longest reduction it splits (longer ones were not measured as gains). */
+export const LINEAR_SPLITK_RULE_MAX_K = 10240;
+/** Rule E: the most threads the reference grid on the call site's tile may have. */
+export const LINEAR_SPLITK_RULE_MAX_THREADS = 73728;
+/** Rule E: the most slices it cuts the reduction into. */
+export const LINEAR_SPLITK_RULE_MAX_SLICES: LinearSplitKSlices = 4;
+
+/**
+ * Rule E of the split-K selection (perf-ledger K-115, measured at the kernel level on an RTX 3080 Ti
+ * on top of the grid-fill rule): the slice count of a linear `[m,k] × [n,k]ᵀ`, or `undefined` when it
+ * keeps the reference GEMM. It splits only when the profile carries the grid-fill rule
+ * (`gemmGrid`), the tile the call site takes (`gemmShapeGeometry`) is not the ladder's largest, the
+ * reference grid on that tile has at most {@link LINEAR_SPLITK_RULE_MAX_THREADS} threads and
+ * `k ≤ {@link LINEAR_SPLITK_RULE_MAX_K}`; the count is the kernel's largest for `k`
+ * (`linearSplitKSlices`) capped at {@link LINEAR_SPLITK_RULE_MAX_SLICES}. Partial sums past the
+ * device's storage binding limit keep the reference GEMM too.
+ */
+export const linearSplitKRuleSlices = (
+  device: LinearSplitKDevice,
+  m: number,
+  n: number,
+  k: number,
+): LinearSplitKSlices | undefined => {
+  const profile = device.geometryProfile;
+  const rule = profile.gemmGrid;
+  if (rule === undefined || m === 0 || n === 0 || k > LINEAR_SPLITK_RULE_MAX_K) return undefined;
+  const allowed = linearSplitKSlices(k);
+  if (allowed === undefined) return undefined;
+  const shape = { m, n, k, batch: 1 };
+  const tile = gemmShapeGeometry(profile, shape);
+  const [largest] = rule.ladder;
+  if (gemmTileM(tile) === gemmTileM(largest) && gemmTileN(tile) === gemmTileN(largest)) {
+    return undefined;
+  }
+  if (gemmGridWorkgroups(tile, shape) * gemmThreads(tile) > LINEAR_SPLITK_RULE_MAX_THREADS) {
+    return undefined;
+  }
+  const slices = allowed > LINEAR_SPLITK_RULE_MAX_SLICES ? LINEAR_SPLITK_RULE_MAX_SLICES : allowed;
+  return linearSplitKPartialsBytes(m, n, slices) > device.maxStorageBufferBindingSize
+    ? undefined
+    : slices;
 };
 
 /** Everything the selection of one linear depends on. */
@@ -173,7 +233,7 @@ export const linearKnobsOf = (options: {
   readonly integerGemv?: boolean | undefined;
   readonly linearGemvPlanes?: boolean | undefined;
   readonly linearGemvRowsThreadTarget?: number | undefined;
-  readonly linearSplitK?: boolean | undefined;
+  readonly linearSplitK?: LinearKnobs["linearSplitK"] | undefined;
 }): LinearKnobs => ({
   linearCompute: options.linearCompute ?? "f32",
   linearGemvReduce: options.linearGemvReduce ?? "sequential",
@@ -480,12 +540,12 @@ export const LINEAR_SELECTION: readonly SelectionEntry[] = [
   },
   // The split-K GEMM (src/kernels/linear-splitk.ts): the same products added slice by slice. Only
   // where the internal option allows it, under f32 compute (any storage the GEMM skeleton reads),
-  // for a reduction long enough to cut. It comes after the packed and i8a8 entries and the GEMV
-  // family, so the linears they take keep their kernels; f16 compute keeps its own GEMM.
+  // for a linear rule E picks. It comes after the packed and i8a8 entries and the GEMV family, so the
+  // linears they take keep their kernels; f16 compute keeps its own GEMM.
   {
-    choose: ({ knobs, compute, k, v4, groupSize }) => {
-      if (!knobs.linearSplitK || compute !== "f32") return undefined;
-      const slices = linearSplitKSlices(k);
+    choose: ({ knobs, compute, m, n, k, v4, groupSize }) => {
+      if (knobs.linearSplitK === false || compute !== "f32") return undefined;
+      const slices = linearSplitKRuleSlices(knobs.linearSplitK, m, n, k);
       return slices === undefined ? undefined : { id: "gemm-splitk", slices, v4, groupSize };
     },
   },

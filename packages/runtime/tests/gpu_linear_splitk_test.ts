@@ -38,6 +38,7 @@ import { linearKey } from "../src/kernels/linear.ts";
 import { linearSplitKCombineKey, linearSplitKSlices } from "../src/kernels/linear-splitk.ts";
 import { GEMM_TOLERANCE } from "../src/reference/op-tolerance.ts";
 import { createSessionFromContainer, LINEAR_SPLIT_K } from "../src/runtime/executor.ts";
+import { LINEAR_SPLITK_RULE_MAX_SLICES } from "../src/runtime/linear-strategies.ts";
 import type { EncodingInput, TensorInput } from "./helpers/container-write.ts";
 import { GPU_AVAILABLE } from "./helpers/gpu.ts";
 import { assertCheckPart } from "./helpers/kernel-check-assert.ts";
@@ -233,7 +234,8 @@ describe.skipIf(!GPU_AVAILABLE)("the split-K linear through a Session (real GPU)
         const reference = referenceF64(shape, x, weight.values, bias);
         const plain = await runLinear(gpu, shape, x, weight, bias, false);
         const split = await runLinear(gpu, shape, x, weight, bias, true);
-        const slices = linearSplitKSlices(shape.k);
+        // The selection's rule E caps the kernel's count.
+        const slices = Math.min(LINEAR_SPLITK_RULE_MAX_SLICES, linearSplitKSlices(shape.k) ?? 0);
         const where = `[${shape.m},${shape.k}] × [${shape.n},${shape.k}]`;
         assert(usesSplitK(split.keys, slices), `${where}: ${split.keys.join(" ")}`);
         const ofSplit = worst(split.y, reference, reference);

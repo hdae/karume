@@ -64,7 +64,7 @@ import {
 import { DEFAULT_GEOMETRY_PROFILE } from "../kernels/geometry-profile.ts";
 import { groupNormLayout, groupNormTempBytes } from "../kernels/group-norm.ts";
 import { type LinearProgram, linearChoiceHoldsTemps, linearProgramFor } from "./linear-program.ts";
-import { linearKnobsOf, resolveLinearStrategy } from "./linear-strategies.ts";
+import { type LinearKnobs, linearKnobsOf, resolveLinearStrategy } from "./linear-strategies.ts";
 import { assertRuntimeSupport } from "../ops/support.ts";
 import {
   type AttentionTokenMajor,
@@ -1217,8 +1217,12 @@ type TransientKnobs = {
    * the values Session construction fills in, read from this one place).
    */
   readonly fusion: EstimateFusionFacts;
-  /** Whether a linear may take the split-K GEMM (`EstimateOptions[LINEAR_SPLIT_K]`). */
-  readonly linearSplitK: boolean;
+  /**
+   * Whether a linear may take the split-K GEMM (`EstimateOptions[LINEAR_SPLIT_K]`), with the device
+   * facts its rule reads: the default profile the estimate builds programs for (it carries no
+   * grid-fill rule, so the rule splits nothing) and the binding limit of the options.
+   */
+  readonly linearSplitK: LinearKnobs["linearSplitK"];
 };
 
 /** The attention seats of the fusion facts' knobs (the defaults Session construction fills in). */
@@ -2161,7 +2165,15 @@ export const estimateGraphMemory = (
           attentionRowBlockMaxBytes,
           attentionDevice,
           fusion,
-          linearSplitK: options[LINEAR_SPLIT_K] === true,
+          linearSplitK:
+            options[LINEAR_SPLIT_K] === true
+              ? {
+                  geometryProfile: DEFAULT_GEOMETRY_PROFILE,
+                  maxStorageBufferBindingSize:
+                    options.maxStorageBufferBindingSize ??
+                    CORE_TRANSIENT_LIMITS.maxStorageBufferBindingSize,
+                }
+              : false,
         },
         roles,
       ),
