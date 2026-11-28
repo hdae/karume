@@ -233,6 +233,9 @@ measurements in `docs/research/`.
 - `@karume/models`: Gemma 4 hands every resolved quant setting (each key of the manifest vocabulary) to its target and
   drafter Sessions and their estimates; `linearCompute` from a quant reaches them now. MOSS-Image refuses again, before
   the weights are fetched, a quant whose `session` its DiT pair cannot run.
+- `@karume/models`: Gemma 4 refuses an explicit `fullStateStorage: "f16"` its graphs cannot hold (a full slot of odd
+  static depth) at admission, before any weight part is fetched, with a `ModelInputError`; it failed at Session
+  construction, after the upload.
 
 ## [0.24.0] - 2026-11-25
 

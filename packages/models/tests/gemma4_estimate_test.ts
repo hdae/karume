@@ -23,6 +23,7 @@ import {
   Pipeline,
   type PipelineOptions,
 } from "../src/gemma/pipeline.ts";
+import { ModelInputError } from "../src/errors.ts";
 import { parseIrDeclarationValue } from "./helpers/container-fixture.ts";
 import {
   fileRef,
@@ -155,8 +156,10 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
    * of the ids → `static_quantize` → a linear on an int4 weight of a shape with a packed row and an
    * integer GEMV variant (`[1536, 2048]`, group 2048) — admission judges `packedStaticQuantize` and
    * `integerGemv` on the graph, and accepts them only where they have a place.
+   *
+   * @param slotDepth The last dimension of the two full slots (32 by default).
    */
-  const targetComponent = (pairing = false): ModelInput => ({
+  const targetComponent = (pairing = false, slotDepth = 32): ModelInput => ({
     graphs: {
       model: parseIrDeclarationValue({
         format: "karume-ir",
@@ -204,8 +207,8 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
           hidden: { dtype: "f32", shape: [1, "R", HIDDEN] },
         },
         states: {
-          kslot: { dtype: "f32", shape: [1, 8, "C", 32] },
-          vslot: { dtype: "f32", shape: [1, 8, "C", 32] },
+          kslot: { dtype: "f32", shape: [1, 8, "C", slotDepth] },
+          vslot: { dtype: "f32", shape: [1, 8, "C", slotDepth] },
         },
         nodes: [
           { op: "reshape", ins: ["rope_sliding_attention_cos"], outs: ["q"], attrs: {} },
@@ -541,6 +544,24 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
         Error,
         "the target graph has no initializer backing the drafter's shared initializer 'unbacked_table'",
       );
+    });
+
+    /**
+     * An explicit `fullStateStorage` is judged on the graphs at admission, with the runtime's
+     * judgement: f16 storage cannot hold a full slot of odd static depth. Fault: drop the judgement
+     * — the load goes on (Session construction is stubbed here; a real one refuses only after the
+     * weights are uploaded).
+     */
+    it("refuses an explicit f16 full-state storage on a slot of odd depth, as an input error", async () => {
+      const error = await assertRejects(
+        () => load({ fullStateStorage: "f16" }, {}, targetComponent(false, 31)),
+        ModelInputError,
+        "gemma.Pipeline.fromPretrained: fullStateStorage \"f16\" cannot run on 'model': state 'kslot':",
+      );
+      assert(error.message.includes("(D = 31)"), error.message);
+      // The control: the same graph loads at f32, and an even depth loads at f16.
+      await load({ fullStateStorage: "f32" }, {}, targetComponent(false, 31));
+      await load({ fullStateStorage: "f16" });
     });
   });
 

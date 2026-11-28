@@ -155,7 +155,8 @@ receives them, before any weight part is fetched (`resolveSessionOptions` in
 - **What is judged.** Each named approximation set to a value other than its reference value:
   `linearCompute`, `convCompute`, `attentionCompute`, `attentionScoreStorage`, `packedStaticQuantize`,
   `integerGemv` (and `fullStateStorage`, which the runtime function judges; it is not in the manifest
-  vocabulary). `numerics` is not judged: a level admits strategies and demands none. A reference
+  vocabulary — Gemma 4 judges its explicit `fullStateStorage` on the same receiving Sessions by the
+  same rules, and refuses it as a `ModelInputError`). `numerics` is not judged: a level admits strategies and demands none. A reference
   value (`"f32"`, `false`) selects nothing and is accepted.
 - **Per Session, per (key, value).** From static facts only — op kinds, weight storage (from
   `planWeightResidency`), n / k / group, and the dimensions the declaration fixes — a value has

@@ -94,7 +94,9 @@ import { readAssetBuffer } from "../hub/asset-readers.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
 import {
+  assertExplicitOptionsApplicable,
   composeSessionOptions,
+  type ReceivingSession,
   receivingSessions,
   resolveSessionOptions,
   type SessionOverrides,
@@ -514,7 +516,8 @@ export type PipelineOptions = {
    * It changes the numbers: earlier runs are read rounded to f16 (the first run is unchanged). On a
    * pipeline with a drafter, a turn MUST say `speculative: "always"` or `false` (the self-tuning gate
    * is refused, see {@link speculativeSetup}), so `speculative.gate` is refused here too.
-   * An invalid value is refused before anything is fetched.
+   * An invalid value is refused before anything is fetched, and a value the graphs cannot take (a
+   * full slot of odd static depth under `"f16"`) before any weight part is fetched.
    *
    * DECIDED: docs/decisions/0143-f16-full-state-storage.md
    */
@@ -1227,6 +1230,26 @@ export const assertGemma4FullStateStorage = (where: string, options: PipelineOpt
 };
 
 /**
+ * The judgement of an explicit {@link PipelineOptions.fullStateStorage} on the graphs of the
+ * Sessions that receive it (`receivers` — the runtime's judgement under the union rule of the
+ * manifest's keys: a full slot whose static depth f16 storage cannot hold is refused, and so is a
+ * value no slot takes). Called at admission once part 0 is open, after
+ * {@link assertGemma4FullStateStorage} checked the value, so it fails before any weight part is
+ * fetched instead of at Session construction. Only the caller sets the option: a refusal is a
+ * `ModelInputError`.
+ */
+const assertGemma4FullStateStorageApplicable = (
+  where: string,
+  receivers: readonly ReceivingSession[],
+  options: PipelineOptions,
+): void => {
+  const storage = options.fullStateStorage;
+  if (storage !== undefined) {
+    assertExplicitOptionsApplicable(receivers, { fullStateStorage: storage }, where);
+  }
+};
+
+/**
  * Settles the decode run-ahead depth ({@link PipelineOptions.decodeAhead} — the option checks of
  * {@link assertGemma4DecodeAheadOptions}, then the model's: called once admission has settled
  * whether the model has PLE, before any weight part is fetched).
@@ -1702,12 +1725,14 @@ export class GemmaPipeline {
         // Settings the target's (and under speculation the drafter's) graph cannot take are never
         // ignored in order to run anyway. They are rejected here, on part 0, before fetching the
         // weight parts.
+        const receivers = receivingSessions(GEMMA_SESSION_ROUTING, open, componentKeys);
         const quantSession = resolveSessionOptions(
-          receivingSessions(GEMMA_SESSION_ROUTING, open, componentKeys),
+          receivers,
           quant.session,
           options,
           `${where}: quant '${quantName}'`,
         );
+        assertGemma4FullStateStorageApplicable(where, receivers, options);
         const quantWhere = `${entry}: quant '${quantName}'`;
         const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, quantSession);
         const visionAdmission = vision
@@ -1843,12 +1868,9 @@ export class GemmaPipeline {
     ]);
     // The explicit knobs judged on the model's part 0, before any Session (the same function as the
     // fetch surface, with no declaration).
-    const quantSession = resolveSessionOptions(
-      receivingSessions(GEMMA_SESSION_ROUTING, open, [MODEL]),
-      {},
-      options,
-      where,
-    );
+    const receivers = receivingSessions(GEMMA_SESSION_ROUTING, open, [MODEL]);
+    const quantSession = resolveSessionOptions(receivers, {}, options, where);
+    assertGemma4FullStateStorageApplicable(where, receivers, options);
     // NOTE: this surface has no `requiredLimits` check — {@link Assets} has no manifest (only
     // bytes and `config`), so the declaration itself cannot be reached. The check against actual sizes
     // is done by `assertWeightsWithinLimits` at Session construction (ADR 0089 decision 1).
