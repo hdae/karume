@@ -78,7 +78,7 @@ import {
 import type { WeightStorage } from "../src/kernels/weight-storage.ts";
 import { linearKey } from "../src/kernels/linear.ts";
 import type { GemmGeometry } from "../src/kernels/gemm-geometry.ts";
-import { gemmRowsGeometry, gemmShapeGeometry } from "../src/kernels/geometry-profile.ts";
+import { gemmShapeGeometry } from "../src/kernels/geometry-profile.ts";
 import { compareTensors, formatAllclose } from "../src/reference/allclose.ts";
 import { GEMM_TOLERANCE } from "../src/reference/op-tolerance.ts";
 import { applyReferenceOp, type RefTensor, refTensor } from "../src/reference/ops.ts";
@@ -1177,7 +1177,14 @@ const checkFloatGemvBits = async (
         linearGemvKey(storage, undefined, defaultLinearGemvVariant(profile.linearGemv)),
       ]);
       assertEquals(expected.keys, [
-        linearKey(storage, true, "f32", 2, undefined, gemmRowsGeometry(profile, 2)),
+        linearKey(
+          storage,
+          true,
+          "f32",
+          2,
+          undefined,
+          gemmShapeGeometry(profile, { m: 2, n, k, batch: 1 }),
+        ),
       ]);
       assertEquals(actual.output.shape, [1, n]);
       assertEquals(bits(actual.output), bits(expected.output).subarray(0, n), `n=${n} k=${k}`);
@@ -1262,7 +1269,7 @@ const checkFloatDoor = async (cases: readonly FloatDoorCase[]): Promise<void> =>
               "f32",
               c.m,
               undefined,
-              gemmRowsGeometry(profile, c.m),
+              gemmShapeGeometry(profile, { m: c.m, n: c.n, k: c.k, batch: 1 }),
             ),
       ]);
       const report = compareTensors(actual.output, data.reference(), GEMM_TOLERANCE);
@@ -1314,7 +1321,14 @@ const checkF16ComputeKeepsGemm = async (storage: FloatStorage): Promise<void> =>
       linearCompute: "f16",
     });
     assertEquals(actual.keys, [
-      linearKey(storage, true, "f16", 1, undefined, gemmRowsGeometry(profile, 1)),
+      linearKey(
+        storage,
+        true,
+        "f16",
+        1,
+        undefined,
+        gemmShapeGeometry(profile, { m: 1, n: 36, k: 40, batch: 1 }),
+      ),
     ]);
   } finally {
     gpu.destroy();
