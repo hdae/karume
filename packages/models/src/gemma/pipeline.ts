@@ -78,6 +78,7 @@ import {
   type HubRepoRef,
   loadManifest,
   resolveSelection,
+  type SessionSpec,
 } from "@karume/hub";
 
 import { createOperationChain } from "../concurrency/serial.ts";
@@ -96,6 +97,7 @@ import {
 import { readAssetBuffer } from "../hub/asset-readers.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
+import { type SessionOverrides, sessionSpecOptions } from "../session/options.ts";
 import { settleReleasedMemory } from "../session/settle-released-memory.ts";
 import {
   assertGpuFeaturesGranted,
@@ -1376,18 +1378,26 @@ export const gemma4EstimateGenerations = (
 
 /**
  * The options of the language-model Sessions (the target and the drafter) that the runtime's fusion
- * pass reads: the resolved numeric requirement and int8 forms of the GEMV, the row-block budget and
- * the experimental rules.
+ * pass reads: the resolved quant settings (every key of the manifest vocabulary — the numeric
+ * requirement, the compute forms, the int8 forms of the GEMV), the row-block budget and the
+ * experimental rules.
  */
 type GemmaFusionOptions = Pick<
   SessionOptions,
-  "numerics" | "packedStaticQuantize" | "integerGemv" | "attentionRowBlockMaxBytes" | "fusionRules"
+  keyof SessionSpec | "attentionRowBlockMaxBytes" | "fusionRules"
 >;
+
+/**
+ * The options `#build` reads: the pipeline options with the resolved quant settings (explicit >
+ * quant declaration — `resolveGemmaSessionOptions`) in place of the explicit ones.
+ */
+type GemmaBuildOptions = PipelineOptions & SessionOverrides;
 
 /**
  * The fusion-relevant options of the target and drafter Sessions, from the resolved pipeline options
  * (explicit > quant declaration; an unspecified one is not passed at all, so the runtime default
- * applies on both sides).
+ * applies on both sides). The quant settings are taken key by key of the manifest vocabulary
+ * (`sessionSpecOptions`), so a setting admission accepted always reaches both Sessions.
  *
  * MUST: the one derivation of these options. `#build` spreads it into the options both Sessions are
  * built with and keeps it in the state, and {@link Pipeline.estimateSessionMemory} passes the kept
@@ -1397,13 +1407,12 @@ type GemmaFusionOptions = Pick<
  * weights and state (its run is listed as unaccounted), so there these options move no reported
  * number and decide only whether that estimate refuses. The image embedder's Session gets none of
  * them, and its estimate none either.
+ *
+ * NOTE: `export` is for the host test that holds every key of the vocabulary to reaching the
+ * Sessions (not on `mod.ts` / the subpath surface — ADR 0008).
  */
-const gemmaFusionOptions = (options: PipelineOptions): GemmaFusionOptions => ({
-  ...(options.numerics === undefined ? {} : { numerics: options.numerics }),
-  ...(options.packedStaticQuantize === undefined
-    ? {}
-    : { packedStaticQuantize: options.packedStaticQuantize }),
-  ...(options.integerGemv === undefined ? {} : { integerGemv: options.integerGemv }),
+export const gemmaFusionOptions = (options: GemmaBuildOptions): GemmaFusionOptions => ({
+  ...sessionSpecOptions(options),
   ...(options.attentionRowBlockMaxBytes === undefined
     ? {}
     : { attentionRowBlockMaxBytes: options.attentionRowBlockMaxBytes }),
@@ -1861,7 +1870,7 @@ export class GemmaPipeline {
     requested: { readonly gpuFeatures: GpuFeaturesSpec | undefined; readonly where: string },
     open: ComponentOpener,
     assets: Gemma4SidecarAssets,
-    options: PipelineOptions,
+    options: GemmaBuildOptions,
   ): Promise<Gemma4State> {
     const entry = gemmaEntryName(admission.family);
     const plePlan = gemma4PlePlan(entry, options, assets.pleIndex);

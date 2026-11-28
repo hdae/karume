@@ -87,6 +87,16 @@ const writeOptions = (source: SessionOverrides): SessionOptions => {
 /** Builds `SessionOptions` holding only the declared fields (an unset key gets no field at all). */
 export const toSessionOptions = (spec: SessionSpec): SessionOptions => writeOptions(spec);
 
+/**
+ * The fields of the manifest vocabulary that `source` sets, as `SessionOptions` (each read once; an
+ * unset key gets no field). A family that hands its resolved settings to a Session through an
+ * options object of its own picks them with this, so a key the vocabulary gains reaches the
+ * Session without the family listing it ({@link WRITERS}) — a key accepted at admission and dropped
+ * on the way would be a setting that silently does nothing.
+ */
+export const sessionSpecOptions = (source: SessionOverrides): SessionOptions =>
+  writeOptions(source);
+
 /** Accepted set of strings (`Record<union, true>` — when the union gains a value, the omission turns red in type checking). */
 const isOneOf = (accepted: Readonly<Record<string, true>>, value: unknown): boolean =>
   typeof value === "string" && Object.hasOwn(accepted, value);

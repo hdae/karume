@@ -6,8 +6,10 @@ import {
   assertSessionOverrides,
   type FamilySessionPolicy,
   resolveSessionOptions,
+  type SessionOverrides,
 } from "../session/options.ts";
 
+/** The settings Gemma takes explicitly. */
 type GemmaSessionOptions = Pick<
   SessionOptions,
   "numerics" | "packedStaticQuantize" | "integerGemv"
@@ -67,7 +69,7 @@ export const resolveGemmaSessionOptions = (
   quant: SessionSpec,
   overrides: GemmaSessionOptions,
   where: string,
-): GemmaSessionOptions => resolveSessionOptions(GEMMA_SESSION_POLICY, quant, overrides, where);
+): SessionOverrides => resolveSessionOptions(GEMMA_SESSION_POLICY, quant, overrides, where);
 
 /** The dispatch cap per submit of Gemma's default submission policy ({@link gemmaSubmitPolicy}). */
 export const GEMMA_MAX_CHUNK_SIZE = 128;

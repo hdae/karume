@@ -2,7 +2,8 @@ import { assert, assertEquals, assertThrows } from "@std/assert";
 import { describe, it } from "vite-plus/test";
 import type { SessionSpec } from "@karume/hub";
 import { ModelInputError } from "../src/errors.ts";
-import { DEFAULT_SUBMIT_POLICY } from "@karume/runtime";
+import { DEFAULT_SUBMIT_POLICY, type SessionOptions } from "@karume/runtime";
+import { gemmaFusionOptions } from "../src/gemma/pipeline.ts";
 import {
   assertGemmaSessionOverrides,
   GEMMA_MAX_CHUNK_SIZE,
@@ -298,5 +299,34 @@ describe("gemmaSubmitPolicy (perf-ledger H-40)", () => {
   it("passes the caller's own policy through unchanged", () => {
     const own = { timeBudgetMs: 50, initialChunkSize: 8, minChunkSize: 2, maxChunkSize: 512 };
     assertEquals(gemmaSubmitPolicy(own), own);
+  });
+});
+
+describe("gemmaFusionOptions (the options of the target and drafter Sessions)", () => {
+  /**
+   * Every key of the manifest vocabulary, at a value other than its default. The type covers
+   * `Required<SessionSpec>`, so a key the vocabulary gains fails type checking here until it is
+   * listed.
+   */
+  const EVERY_KEY: { readonly [K in keyof Required<SessionSpec>]: SessionOptions[K] } = {
+    numerics: { level: "reorder" },
+    linearCompute: "a8",
+    convCompute: "a8",
+    attentionCompute: "f16",
+    attentionScoreStorage: "f16",
+    packedStaticQuantize: true,
+    integerGemv: true,
+  };
+
+  /**
+   * A setting admission accepts (from the quant declaration or explicitly) is handed on through the
+   * build options; dropped here, it would be accepted and do nothing. Fault: list the three fields
+   * the family took before (`numerics`, `packedStaticQuantize`, `integerGemv`) instead of
+   * `sessionSpecOptions` — `linearCompute` and the others are missing.
+   */
+  it("carries every key of the vocabulary the resolved settings set, and no field for an unset one", () => {
+    assertEquals(gemmaFusionOptions(EVERY_KEY), EVERY_KEY);
+    assertEquals(gemmaFusionOptions({ linearCompute: "a8" }), { linearCompute: "a8" });
+    assertEquals(gemmaFusionOptions({}), {});
   });
 });
