@@ -1217,18 +1217,15 @@ const assertGemma4DecodeAheadOptions = (where: string, options: PipelineOptions)
  * No quant declares the setting, so a wrong value is the caller's alone and is refused before the
  * manifest is read (`resolveSessionOptions` refuses it too, but only at admission, after the
  * descriptors are fetched); whether the graphs take a valid value is judged there with the other
- * settings.
- *
- * The gate's knobs are refused here because every gate turn is refused under f16
- * ({@link speculativeSetup}), so they could never be read (the option is not a value to be silently
- * ignored). Which policy a turn uses is the turn's option, so the turn itself is refused only when it
- * starts.
+ * settings. Gemma's own rule on the settings beside `speculative` ({@link gemma4SettingsRefusal})
+ * is thrown here too.
  *
  * NOTE: `export` is for the test that calls the check directly (not exposed on `mod.ts` / the
  * subpath surface — ADR 0008).
  */
 export const assertGemma4FullStateStorage = (where: string, options: PipelineOptions): void => {
-  const storage = options.session?.fullStateStorage;
+  const session = options.session ?? {};
+  const storage = session.fullStateStorage;
   if (storage === undefined) return;
   const accepted: readonly string[] = SESSION_OPTION_VALUES.fullStateStorage;
   if (typeof storage !== "string" || !accepted.includes(storage)) {
@@ -1238,13 +1235,30 @@ export const assertGemma4FullStateStorage = (where: string, options: PipelineOpt
       } is not supported (accepted: ${accepted.map((value) => `'${value}'`).join(" / ")})`,
     );
   }
-  if (storage === "f16" && options.speculative?.gate !== undefined) {
-    throw new ModelInputError(
-      `${where}: speculative.gate has no effect with fullStateStorage: "f16"` +
-        ` (the self-tuning gate is refused there; turns run with speculative: "always" or false)`,
-    );
-  }
+  const refusal = gemma4SettingsRefusal(session, options.speculative);
+  if (refusal !== undefined) throw new ModelInputError(`${where}: ${refusal}`);
 };
+
+/**
+ * Gemma's own rule on a caller's settings beside {@link PipelineOptions.speculative}: the gate's
+ * knobs (`speculative.gate`) are refused with `fullStateStorage: "f16"`, because every gate turn is
+ * refused under f16 storage ({@link speculativeSetup}), so they could never be read (the option is
+ * not a value to be silently ignored). Which policy a turn uses is the turn's option, so the turn
+ * itself is refused only when it starts. Returns the refusal without its subject, or `undefined`.
+ *
+ * MUST: the one statement of the rule. A load throws it before reading a single byte of the assets
+ * ({@link assertGemma4FullStateStorage}); the per-preset query reports it as the refusal of the
+ * value it refuses (`familyRefusal` of the settings judgement — {@link admitGemma4Pretrained}), so
+ * the query and the load cannot disagree.
+ */
+export const gemma4SettingsRefusal = (
+  settings: SessionSettings,
+  speculative: PipelineOptions["speculative"],
+): string | undefined =>
+  settings.fullStateStorage === "f16" && speculative?.gate !== undefined
+    ? 'speculative.gate has no effect with fullStateStorage: "f16"' +
+      ' (the self-tuning gate is refused there; turns run with speculative: "always" or false)'
+    : undefined;
 
 /**
  * Settles the decode run-ahead depth ({@link PipelineOptions.decodeAhead} — the option checks of
@@ -1718,7 +1732,13 @@ const admitGemma4Pretrained = async (
     quantSession,
     admission,
     requested: { gpuFeatures, where: quantWhere },
-    judged: { receivers, declared: quant.session },
+    judged: {
+      receivers,
+      declared: quant.session,
+      // The rule a load throws before the manifest is read, on the same `speculative`.
+      familyRefusal: (explicit: SessionSettings) =>
+        gemma4SettingsRefusal(explicit, options.speculative),
+    },
   };
 };
 
@@ -3092,7 +3112,8 @@ export class Pipeline extends GemmaPipeline {
    * (no weight part is fetched; no adapter is read). Each value's verdict is that of the preset's
    * declaration with that one setting set to it, as `fromPretrained(ref, { quant, session: { [key]:
    * value } })` would judge it ({@link PipelineOptions.session}) — on a float target,
-   * `linearCompute: "a8"` is accepted only with `speculative` (the int8 drafter takes it).
+   * `linearCompute: "a8"` is accepted only with `speculative` (the int8 drafter takes it); with
+   * `speculative.gate`, `fullStateStorage: "f16"` is refused with the text the load throws.
    *
    * SPEC: docs/spec/numerics.md#the-per-preset-query
    */

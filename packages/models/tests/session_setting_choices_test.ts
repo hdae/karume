@@ -229,6 +229,33 @@ describe("sessionSettingChoicesOf", () => {
       ["convCompute"],
     );
   });
+
+  /**
+   * A family's own rule on a caller's settings refuses first, with its text, as the load throws it
+   * before the judgement; the value keeps the places of its composition. Fault: ignore the rule —
+   * the value is accepted.
+   */
+  it("refuses first what the family's own rule refuses, keeping the value's places", () => {
+    const ruled = sessionSettingChoicesOf(
+      { model: "m", quant: "q" },
+      {
+        receivers: RECEIVERS,
+        declared: DECLARED,
+        familyRefusal: (explicit) =>
+          explicit.linearCompute === "a8" ? "the family refuses it" : undefined,
+      },
+    );
+    const refused = verdictOf(ruled, "linearCompute", "a8");
+    assertEquals([refused.accepted, refused.refusal], [false, "the family refuses it"]);
+    assertEquals(refused.places, verdictOf(choices, "linearCompute", "a8").places);
+    // A value it does not refuse keeps the judgement's verdict, refusal included.
+    for (const [key, value] of [
+      ["convCompute", "a8"],
+      ["linearCompute", "f16"],
+    ] as const) {
+      assertEquals(verdictOf(ruled, key, value), verdictOf(choices, key, value));
+    }
+  });
 });
 
 describe("the candidates and the runtime's rules", () => {

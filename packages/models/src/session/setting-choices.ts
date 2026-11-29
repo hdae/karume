@@ -36,6 +36,13 @@ export type SettingsJudgement = {
   readonly receivers: readonly ReceivingSession[];
   /** The preset's declaration (its manifest `session`). */
   readonly declared: SessionSpec;
+  /**
+   * The family's own rule on a caller's settings beside its other options (Gemma 4's
+   * `speculative.gate` with `fullStateStorage: "f16"`): its refusal without the subject, or
+   * `undefined`. A load throws it before anything is fetched, ahead of the judgement, so a value it
+   * refuses is refused with its text. Absent: the family has none.
+   */
+  readonly familyRefusal?: (explicit: SessionSettings) => string | undefined;
 };
 
 /** One Session of the load that receives settings. */
@@ -248,11 +255,15 @@ const verdictOf = (
     verdict.judged ??
     (verdict.effective === undefined ? undefined : judge(judgement.receivers, verdict.effective));
   const settings: SessionOptions = explicit;
+  // The family's rule comes first, as on a load; the value's places and features stay those of
+  // its composition.
+  const familyRefusal = judgement.familyRefusal?.(explicit);
+  const refusal = familyRefusal ?? (verdict.accepted ? undefined : verdict.refusal.message);
   return {
     value: candidate.value,
     reference,
-    accepted: verdict.accepted,
-    ...(verdict.accepted ? {} : { refusal: verdict.refusal.message }),
+    accepted: refusal === undefined,
+    ...(refusal === undefined ? {} : { refusal }),
     places: reference || judged === undefined ? [] : placesOf(judged, key),
     judgedWith: candidate.with,
     requiresFeatures: requiredGpuFeatures(settings),

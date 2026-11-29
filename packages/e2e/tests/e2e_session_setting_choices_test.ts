@@ -15,14 +15,14 @@
 
 import { open } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertRejects } from "@std/assert";
 import { afterEach, beforeEach, describe, it } from "vite-plus/test";
 import { type DistributionSource, localDirectory } from "@karume/hub";
 import { readFile } from "@karume/test-support/fs";
 import * as anima from "../../models/anima.ts";
 import * as gemma from "../../models/gemma.ts";
 import * as gemma4QatMobile from "../../models/gemma4-qat-mobile.ts";
-import type { SessionSettingChoices } from "../../models/mod.ts";
+import { ModelInputError, type SessionSettingChoices } from "../../models/mod.ts";
 import * as moss from "../../models/moss.ts";
 import * as wan from "../../models/wan.ts";
 import { parseModelDescriptor } from "../../runtime/src/format/container/descriptor.ts";
@@ -259,4 +259,51 @@ describe("sessionSettingChoices reads no weight part and no GPU", () => {
       );
     });
   }
+});
+
+/**
+ * Gemma's own rule on the settings beside `speculative` (`speculative.gate` with
+ * `fullStateStorage: "f16"`) is one rule for the query and the load: the query refuses the value
+ * with the text the load throws, and the load throws it before it reads anything. Fault: leave the
+ * rule out of the judgement admission hands the query — the query accepts `"f16"` while the load
+ * refuses it.
+ */
+describe("the query and a load agree on Gemma's gate rule", () => {
+  const mirror = "karume-gemma4-qat";
+  const preset = { model: "e2b", quant: "i4" } as const;
+  it.skipIf(MANIFESTS.get(mirror) === undefined)(
+    `${mirror} ${preset.model} '${preset.quant}'`,
+    async () => {
+      const { source, reads } = recordingMirror(new URL(`${mirror}/`, MODELS_ROOT));
+      const f16 = async (speculative: { readonly gate?: { readonly burstMin: number } }) => {
+        const choices = await gemma.Pipeline.sessionSettingChoices(source, {
+          ...preset,
+          speculative,
+        });
+        const verdict = choices.settings
+          .find(({ key }) => key === "fullStateStorage")
+          ?.values.find(({ value }) => value === "f16");
+        assert(verdict !== undefined);
+        return verdict;
+      };
+      const gated = await f16({ gate: { burstMin: 8 } });
+      reads.clear();
+      const where = "gemma.Pipeline.fromPretrained";
+      const error = await assertRejects(
+        () =>
+          gemma.Pipeline.fromPretrained(source, {
+            ...preset,
+            speculative: { gate: { burstMin: 8 } },
+            session: { fullStateStorage: "f16" },
+          }),
+        ModelInputError,
+      );
+      assertEquals(reads.size, 0, "the load read before refusing");
+      assert(error.message.startsWith(`${where}: `), error.message);
+      assertEquals(gated.accepted, false);
+      assertEquals(gated.refusal, error.message.slice(`${where}: `.length));
+      // Without the gate the rule does not refuse it.
+      assert((await f16({})).refusal !== gated.refusal);
+    },
+  );
 });

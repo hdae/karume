@@ -227,7 +227,10 @@ each setting one preset accepts: `sessionSettingChoices(ref, options)` (`gemma.P
 - **What a value's verdict is.** The verdict of the preset's declaration with that one setting set to that value — what a
   load given that one explicit setting would do on the same Sessions (`judgeSessionSettings` in
   `packages/models/src/session/options.ts`, the judgement `resolveSessionOptions` throws from): accepted, or refused with
-  the text admission gives, without its subject. A value that needs other settings beside it is judged with them and names
+  the text admission gives, without its subject. A family's own rule on a caller's settings, which its load throws before
+  anything is fetched, refuses first with its text: Gemma 4's `speculative.gate` with `fullStateStorage: "f16"`
+  (`gemma4SettingsRefusal` in `packages/models/src/gemma/pipeline.ts`, the one function both call), so a query whose
+  `speculative` carries `gate` refuses `"f16"`. A value that needs other settings beside it is judged with them and names
   them (`judgedWith`): `attentionScoreStorage: "none"` with `attentionCompute: "a8"`; `packedStaticQuantize: true` with
   linear at `reorder` and `linearCompute: "f32"`; `integerGemv: true` with those and `packedStaticQuantize: true`. A family
   that takes no explicit setting answers what its presets run and what its graphs could take.
