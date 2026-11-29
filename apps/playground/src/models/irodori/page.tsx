@@ -303,7 +303,8 @@ export const IrodoriPage = () => {
   // Which linear compute values the chosen preset takes, asked of the library with the source,
   // model and preset the build loads (no GPU, no weights). An answer holds only for the selection
   // it was asked for: until the one for the current selection arrives the control counts as
-  // pending, and a failed query is shown, never read as "every value accepted".
+  // pending (as not asked while no selection is known), and a failed query is shown, never read as
+  // "every value accepted".
   const statuses = index.kind === "ready" ? index.index : undefined;
   const loadedManifest = manifest.kind === "ready" ? manifest.manifest : undefined;
   const model = manifestView?.model;
@@ -334,15 +335,14 @@ export const IrodoriPage = () => {
     );
     return () => controller.abort();
   }, [loadedManifest, statuses, source, mount, model, quant, quantKnown]);
-  const linearAnswer = useMemo<LinearAnswer>(
-    () =>
-      linearQuery.kind === "none" ||
-      model === undefined ||
-      !sameTarget(linearQuery.target, { source, mount, model, quant })
-        ? { kind: "pending" }
-        : linearQuery,
-    [linearQuery, source, mount, model, quant],
-  );
+  const linearAnswer = useMemo<LinearAnswer>(() => {
+    if (linearQuery.kind === "none" || model === undefined) return { kind: "unasked" };
+    // An answer for another selection: the effect is about to ask for the current one.
+    if (!sameTarget(linearQuery.target, { source, mount, model, quant })) {
+      return { kind: "pending" };
+    }
+    return linearQuery;
+  }, [linearQuery, source, mount, model, quant]);
   const linear = linearControl(linearAnswer, form.linearCompute);
   // A choice the new preset refuses returns to the preset's declaration in the form itself, so the
   // control shows it (the load never substitutes a value on its own).
@@ -754,9 +754,7 @@ export const IrodoriPage = () => {
                     ? ""
                     : ` This preset: DiT weights '${facts.ditWeights ?? "?"}', declared ${facts.declaredLinearCompute ?? "nothing (f32)"}; the DiT is asked for ${linearResolved}.`
                 }${
-                  linearQuery.kind !== "none" && linearAnswer.kind === "pending"
-                    ? " Asking the preset which values it takes…"
-                    : ""
+                  linearAnswer.kind === "pending" ? " Asking the preset which values it takes…" : ""
                 }`}
               >
                 <ChoiceSelect

@@ -41,7 +41,7 @@ export type LinearChoice = "preset" | "f32" | "a8";
 export const LINEAR_CHOICES: readonly Choice<LinearChoice>[] = [
   { value: "preset", label: "The preset's declaration" },
   { value: "f32", label: "f32 — dequantized weights, f32 math" },
-  { value: "a8", label: "a8 — per-token int8 activations, integer dot product (int weights only)" },
+  { value: "a8", label: "a8 — per-token int8 activations, integer dot product" },
 ];
 
 /** Voice design (a caption) or voice cloning (a reference audio) — exclusive, as upstream. */
@@ -229,9 +229,11 @@ export const resolveLinearCompute = (
 
 /**
  * Where the per-preset query (`Pipeline.sessionSettingChoices`) stands for the preset the page
- * loads: not answered yet (or not asked — no preset known), answered, or failed.
+ * loads: not asked (no selection known yet — the manifest is not read, or the preset is not one of
+ * its presets), asked and not answered yet, answered, or failed.
  */
 export type LinearAnswer =
+  | { readonly kind: "unasked" }
   | { readonly kind: "pending" }
   | { readonly kind: "ready"; readonly choices: SessionSettingChoices }
   | { readonly kind: "error" };
@@ -240,17 +242,23 @@ export type LinearAnswer =
 export type LinearControl = {
   /** {@link LINEAR_CHOICES}, each explicit value disabled unless the answer accepts it. */
   readonly choices: readonly Choice<LinearChoice>[];
-  /** Why each refused value is disabled (the query's text), in the control's order. */
+  /**
+   * Why each value not offered is disabled (the query's refusal, or the device feature it needs), in
+   * the control's order.
+   */
   readonly refusals: readonly string[];
   /** The choice the control shows: the page's, or `preset` when the answer refuses it. */
   readonly choice: LinearChoice;
-  /** Why the shown choice cannot be loaded now (its verdict is pending or failed). */
+  /** Why the shown choice cannot be loaded now (its verdict is not asked, pending or failed). */
   readonly problem?: string;
 };
 
 type ExplicitLinear = Exclude<LinearChoice, "preset">;
 
-/** The query's refusal of `value`, or `undefined` when the answer accepts it. */
+/**
+ * The query's refusal of `value`, or why the page cannot offer it, or `undefined` when the answer
+ * accepts it and it needs no device feature.
+ */
 const linearRefusal = (
   choices: SessionSettingChoices,
   value: ExplicitLinear,
@@ -261,15 +269,32 @@ const linearRefusal = (
   }
   const verdict = setting.values.find((entry) => entry.value === value);
   if (verdict === undefined) return `The query gave no verdict for linearCompute "${value}"`;
-  if (verdict.accepted) return undefined;
-  return verdict.refusal ?? `linearCompute "${value}" is refused`;
+  if (!verdict.accepted) return verdict.refusal ?? `linearCompute "${value}" is refused`;
+  if (verdict.requiresFeatures.length === 0) return undefined;
+  return `linearCompute "${value}" needs a device with ${verdict.requiresFeatures.join(", ")}, which this page does not request`;
+};
+
+/** Why an explicit choice cannot be loaded while the answer is not ready. */
+const unansweredProblem = (
+  answer: Exclude<LinearAnswer, { kind: "ready" }>,
+  choice: ExplicitLinear,
+): string => {
+  if (answer.kind === "unasked") {
+    return `Whether the preset takes linear compute ${choice} cannot be checked until the preset is known`;
+  }
+  if (answer.kind === "pending") {
+    return `Asking the preset whether it takes linear compute ${choice}…`;
+  }
+  return `Whether the preset takes linear compute ${choice} is unknown (the query failed); choose the preset's declaration to run`;
 };
 
 /**
  * The control's state: "The preset's declaration" is always selectable; an explicit value is
- * selectable only once the answer accepts it, so while the answer is pending or after the query
- * failed every explicit value is disabled (never assumed to be accepted). A choice the answer
- * refuses returns to `preset` (a switch to a preset that refuses it).
+ * selectable only once the answer accepts it, so before the query is asked, while the answer is
+ * pending or after the query failed every explicit value is disabled (never assumed to be
+ * accepted). A value the answer accepts but whose `requiresFeatures` is not empty is not offered
+ * either: the page acquires its device without any optional feature, so a load given it would
+ * fail. A choice that is not offered returns to `preset` (a switch to a preset that refuses it).
  */
 export const linearControl = (answer: LinearAnswer, choice: LinearChoice): LinearControl => {
   if (answer.kind !== "ready") {
@@ -279,14 +304,7 @@ export const linearControl = (answer: LinearAnswer, choice: LinearChoice): Linea
       ),
       refusals: [],
       choice,
-      ...(choice === "preset"
-        ? {}
-        : {
-            problem:
-              answer.kind === "pending"
-                ? `Asking the preset whether it takes linear compute ${choice}…`
-                : `Whether the preset takes linear compute ${choice} is unknown (the query failed); choose the preset's declaration to run`,
-          }),
+      ...(choice === "preset" ? {} : { problem: unansweredProblem(answer, choice) }),
     };
   }
   const refused = new Map<LinearChoice, string>();

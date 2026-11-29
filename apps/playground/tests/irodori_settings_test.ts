@@ -448,6 +448,64 @@ describe("linearControl", () => {
     });
   });
 
+  describe("before the query is asked (no selection known)", () => {
+    it("disables every explicit value and keeps the declaration selectable", () => {
+      expect(disabledValues(linearControl({ kind: "unasked" }, "preset"))).toEqual(["f32", "a8"]);
+    });
+
+    it("keeps an explicit choice but says it cannot be checked yet, not that it is being asked", () => {
+      const control = linearControl({ kind: "unasked" }, "f32");
+      expect(control.choice).toBe("f32");
+      expect(control.problem).toContain("until the preset is known");
+      expect(control.problem).not.toContain("Asking");
+    });
+
+    it("lets the preset's declaration run", () => {
+      expect(linearControl({ kind: "unasked" }, "preset").problem).toBeUndefined();
+    });
+  });
+
+  describe("with an accepted value that needs a device feature", () => {
+    const needsF16 = answerOf("i8-a8", {
+      ...INT8_LINEAR,
+      values: INT8_LINEAR.values.map((verdict) =>
+        verdict.value === "a8" ? { ...verdict, requiresFeatures: ["shader-f16"] } : verdict,
+      ),
+    });
+    const ready = { kind: "ready", choices: needsF16 } as const;
+
+    it("disables it and names the feature the page's device does not have", () => {
+      const control = linearControl(ready, "preset");
+      expect(disabledValues(control)).toEqual(["a8"]);
+      expect(control.refusals).toHaveLength(1);
+      expect(control.refusals[0]).toContain("shader-f16");
+    });
+
+    it("returns it, when chosen, to the preset's declaration", () => {
+      expect(linearControl(ready, "a8").choice).toBe("preset");
+    });
+
+    it("keeps the library's refusal of a refused value over the feature it would need", () => {
+      const refusedToo = answerOf("f16", {
+        key: "linearCompute",
+        values: [
+          { value: "f32", accepted: true, places: [], judgedWith: {}, requiresFeatures: [] },
+          {
+            value: "a8",
+            accepted: false,
+            refusal: A8_REFUSAL,
+            places: NO_PLACES,
+            judgedWith: {},
+            requiresFeatures: ["shader-f16"],
+          },
+        ],
+      });
+      expect(linearControl({ kind: "ready", choices: refusedToo }, "preset").refusals).toEqual([
+        A8_REFUSAL,
+      ]);
+    });
+  });
+
   describe("after the query failed", () => {
     it("does not fall back to every value accepted", () => {
       const control = linearControl({ kind: "error" }, "f32");
