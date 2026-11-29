@@ -17,10 +17,19 @@
  */
 
 import type { SessionSpec } from "@karume/hub";
-import { type ApplicabilityKey, SESSION_OPTION_VALUES, type SessionOptions } from "@karume/runtime";
+import {
+  type ApplicabilityKey,
+  memoizedOptionApplicability,
+  planWeightResidency,
+  SESSION_OPTION_VALUES,
+  type SessionOptions,
+} from "@karume/runtime";
+
+import type { GraphOwner } from "../hub/components.ts";
 
 import { type GpuFeatureName, requiredGpuFeatures } from "./gpu-features.ts";
 import {
+  type GraphJudge,
   judgeSessionSettings,
   type ReceivingSession,
   type SessionJudgements,
@@ -222,19 +231,37 @@ type Judge = (
 ) => readonly SessionJudgements[];
 
 /**
- * {@link sessionJudgements} remembered by the settings judged, for one query: every candidate
- * judges the preset's declaration on its own again, and the packed pairing a declaration of packed
- * activations plans is the costly part (it plans the graph at each sampled binding on each
- * profile). The judgement is a pure function of the receivers (fixed for the query) and the
- * settings, so a remembered one is the one admission computes.
+ * {@link sessionJudgements} for one query, keeping what its many judgements of the same graphs
+ * share: every candidate judges the preset's declaration on its own again, and the packed pairing a
+ * preset that declares packed activations plans is the costly part (the graph planned at each
+ * sampled binding, the fusion pass's first scan on each profile).
+ *
+ * - A judgement is remembered by the settings judged: it is a pure function of the receivers (fixed
+ *   for the query) and the settings, so a remembered one is the one admission computes.
+ * - The graphs are judged by the runtime's `memoizedOptionApplicability`: the plans of the packed
+ *   pairing are planned once per graph (they read the graph alone), and the pairing once per graph
+ *   and set of fusion knobs (what it reads) — the candidates of one query take one or two such sets.
+ *   Its judgements are those of `sessionOptionApplicability`, which a load calls.
+ * - Each graph's residency plan is planned once (it reads the graph alone), so the memo sees the
+ *   same plan on every call.
  */
 const rememberedJudgements = (): Judge => {
+  const applicability = memoizedOptionApplicability();
+  const residencies = new Map<GraphOwner["graph"], ReturnType<typeof planWeightResidency>>();
+  const judgeGraph: GraphJudge = (graph, options, lender) => {
+    let residency = residencies.get(graph);
+    if (residency === undefined) {
+      residency = planWeightResidency(graph);
+      residencies.set(graph, residency);
+    }
+    return applicability(graph, residency, options, lender);
+  };
   const judged = new Map<string, readonly SessionJudgements[]>();
   return (receivers, options) => {
     const key = JSON.stringify(options);
     const known = judged.get(key);
     if (known !== undefined) return known;
-    const fresh = sessionJudgements(receivers, options);
+    const fresh = sessionJudgements(receivers, options, judgeGraph);
     judged.set(key, fresh);
     return fresh;
   };

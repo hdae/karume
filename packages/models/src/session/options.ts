@@ -417,27 +417,37 @@ export type SessionJudgements = {
   readonly judgements: readonly OptionApplicability[];
 };
 
+/** How one graph is judged under a set of settings, with its lender's graph when it borrows. */
+export type GraphJudge = (
+  graph: GraphOwner["graph"],
+  options: SessionOptions,
+  lender: GraphOwner["graph"] | undefined,
+) => readonly OptionApplicability[];
+
+/** The runtime's judgement of one graph, on the graph's residency plan. */
+const judgeGraph: GraphJudge = (graph, options, lender) =>
+  sessionOptionApplicability(graph, planWeightResidency(graph), options, lender);
+
 /**
  * `options` judged on each receiving Session. An empty set is judged on none (the runtime defaults
  * are the reference values): each Session gets an empty list.
  *
  * MUST: `options` has passed {@link optionsViolation} (the runtime reads checked values).
+ *
+ * @param judge How one graph is judged (the runtime's judgement on the graph's residency plan; the
+ *   per-preset query passes one that keeps what its many judgements of the same graphs share).
  */
 export const sessionJudgements = (
   receivers: readonly ReceivingSession[],
   options: SessionOptions,
+  judge: GraphJudge = judgeGraph,
 ): readonly SessionJudgements[] =>
   receivers.map((receiver) => ({
     receiver,
     judgements:
       Object.keys(options).length === 0
         ? []
-        : sessionOptionApplicability(
-            receiver.graph,
-            planWeightResidency(receiver.graph),
-            options,
-            receiver.lender?.graph,
-          ),
+        : judge(receiver.graph, options, receiver.lender?.graph),
   }));
 
 /**

@@ -168,6 +168,11 @@ measurements in `docs/research/`.
   accepts (`linearCompute`, `convCompute`, `attentionCompute`, `attentionScoreStorage`, `fullStateStorage`), the
   reference value first — a frozen view of the sets `sessionOptionsViolation` checks, which `@karume/models` reads in
   place of its own copy.
+- `@karume/runtime`: `memoizedOptionApplicability()`, a `sessionOptionApplicability` for a caller that judges many
+  option sets on the same graphs: the same judgements, with the plans of the packed pairing (they read a graph alone)
+  and the pairing under each set of fusion knobs kept across its calls, by the returned function. The per-preset query
+  of `@karume/models` judges with it; `sessionOptionApplicability` plans each pairing binding once per call (it
+  planned it once per geometry profile).
 - `@karume/models`: `sessionSettingChoices(ref, options)` on every class that has `fromPretrained` — which values of
   each Session setting one preset accepts, answered without a GPU from the manifest, part 0 of the components the load
   opens and the assets admission reads (no weight part is fetched, no adapter is requested), with the same load shape

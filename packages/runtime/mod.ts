@@ -281,6 +281,13 @@ export type { WeightResidency } from "./src/runtime/weight-residency.ts";
  * weight part is fetched. A component that borrows weights is judged with its lender's graph.
  */
 export { sessionOptionApplicability } from "./src/runtime/option-applicability.ts";
+/**
+ * {@link sessionOptionApplicability} for a caller that judges many option sets on the same graphs
+ * (the per-preset query of `@karume/models`): the returned function gives the same judgements and
+ * keeps, across its calls, the plans of the packed pairing (they read a graph alone) and the
+ * pairing under each set of fusion knobs. What it keeps is held by the function, not the module.
+ */
+export { memoizedOptionApplicability } from "./src/runtime/option-applicability.ts";
 export type { ApplicabilityKey, OptionApplicability } from "./src/runtime/option-applicability.ts";
 /**
  * Session construction has only two entry points, `createContainerSession` of

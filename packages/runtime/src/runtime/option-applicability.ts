@@ -80,6 +80,7 @@ import {
 import {
   plannedResidentWeights,
   sessionFusionContext,
+  type SessionFusionKnobs,
   sessionFusionKnobs,
   sharedOrPooledWeights,
 } from "./session-fusion-context.ts";
@@ -438,6 +439,109 @@ const PAIRING_LIMITS = {
   maxComputeWorkgroupsPerDimension: Number.MAX_SAFE_INTEGER,
 } as const;
 
+/** The packed pairing of one graph under one set of fusion knobs ({@link packedPairing}). */
+type Pairing = {
+  readonly pairs: number;
+  readonly integerLinears: number;
+  readonly refusal?: string;
+};
+
+/** The plan of a graph at one pairing binding, or the planner's refusal there. */
+type PlannedBinding =
+  | { readonly nodes: ReturnType<typeof planGraph>["nodes"] }
+  | { readonly refusal: string };
+
+/**
+ * What judgements of the same graphs share: per graph, its plans at the pairing bindings (they read
+ * the graph alone — {@link pairingBindings}); and per graph, residency plan, lender and fusion knobs,
+ * the packed pairing (all it reads). Keyed by identity, held by the caller — never module state.
+ */
+type ApplicabilityMemo = {
+  readonly plans: WeakMap<IrGraph, Map<number, PlannedBinding>>;
+  readonly pairings: WeakMap<
+    IrGraph,
+    Map<ReadonlyMap<string, WeightResidency>, Map<IrGraph | undefined, Map<string, Pairing>>>
+  >;
+};
+
+const newMemo = (): ApplicabilityMemo => ({ plans: new WeakMap(), pairings: new WeakMap() });
+
+/** `map`'s value at `key`, made by `make` and kept when it has none. */
+const kept = <K, V>(
+  map: { get(key: K): V | undefined; set(key: K, value: V): unknown },
+  key: K,
+  make: () => V,
+): V => {
+  const known = map.get(key);
+  if (known !== undefined) return known;
+  const made = make();
+  map.set(key, made);
+  return made;
+};
+
+/**
+ * Each fusion knob as text, for the key the pairing is remembered by.
+ *
+ * MUST: covers every knob of `SessionFusionKnobs` — a knob the fusion context gains fails type
+ * checking here, so a pairing is never reused under knobs it was not computed with.
+ */
+const KNOB_TEXTS: {
+  readonly [K in keyof Required<SessionFusionKnobs>]: (knobs: SessionFusionKnobs) => string;
+} = {
+  packedStaticQuantize: ({ packedStaticQuantize }) => String(packedStaticQuantize),
+  integerGemv: ({ integerGemv }) => String(integerGemv),
+  linearGemvPlanes: ({ linearGemvPlanes }) => String(linearGemvPlanes),
+  linearGemvReduce: ({ linearGemvReduce }) => linearGemvReduce,
+  linearCompute: ({ linearCompute }) => linearCompute,
+  attentionCompute: ({ attentionCompute }) => attentionCompute,
+  attentionScoreStorage: ({ attentionScoreStorage }) => attentionScoreStorage,
+  rmsNormReduce: ({ rmsNormReduce }) => rmsNormReduce,
+  rowBlockSplit: ({ rowBlockSplit }) => String(rowBlockSplit),
+  disabledFusionRules: ({ disabledFusionRules }) =>
+    disabledFusionRules === undefined || disabledFusionRules === "all"
+      ? String(disabledFusionRules)
+      : JSON.stringify([...disabledFusionRules].sort()),
+  attentionRowBlockMaxBytes: ({ attentionRowBlockMaxBytes }) => String(attentionRowBlockMaxBytes),
+};
+
+const knobsKey = (knobs: SessionFusionKnobs): string =>
+  Object.entries(KNOB_TEXTS)
+    .map(([name, text]) => `${name}=${text(knobs)}`)
+    .join(";");
+
+/**
+ * The plan of `graph` at the `index`-th pairing binding `bindings`, planned once per memo (the
+ * plan reads the graph and the binding alone). A binding the planner refuses gives the refusal;
+ * any other failure is a defect and propagates.
+ */
+const plannedAt = (
+  memo: ApplicabilityMemo,
+  graph: IrGraph,
+  index: number,
+  bindings: Readonly<Record<string, number>>,
+): PlannedBinding =>
+  kept(
+    kept(memo.plans, graph, () => new Map<number, PlannedBinding>()),
+    index,
+    (): PlannedBinding => {
+      try {
+        const stateShapes = new Map(
+          Object.entries(graph.states).map(([name, slot]) => [
+            name,
+            resolveShape(slot.shape, bindings),
+          ]),
+        );
+        return { nodes: planGraph(graph, bindings, stateShapes).nodes };
+      } catch (error) {
+        // The planner refuses a binding with these two; anything else is a defect and propagates.
+        if (!(error instanceof ExecutionError || error instanceof OpContractError)) throw error;
+        return {
+          refusal: `the packed pairing cannot be judged: the graph cannot be planned at ${JSON.stringify(bindings)} (${error.message})`,
+        };
+      }
+    },
+  );
+
 /**
  * The packed pairing (ADR 0105): the `static_quantize` values the fusion pass hands over as packed
  * int8 words at some binding on some profile, and among their readers the linears that read them
@@ -454,11 +558,17 @@ const PAIRING_LIMITS = {
  * A binding the planner refuses makes the pairing a refusal naming that binding (loud, as the run
  * at it would be): the options it judges are refused rather than accepted on a pairing that was
  * never read.
+ *
+ * What it reads — the graph, the residency plan, the lender and the fusion knobs (the options read
+ * through `sessionFusionKnobs`) — is what `memo` keeps the pairing by, and each plan at a binding
+ * is planned once per memo (the profiles' passes share it; a plan reads no profile).
  */
 const packedPairing = (
   facts: GraphFacts,
+  lender: IrGraph | undefined,
   options: SessionOptions,
-): { readonly pairs: number; readonly integerLinears: number; readonly refusal?: string } => {
+  memo: ApplicabilityMemo,
+): Pairing => {
   const { graph } = facts;
   if (!graph.nodes.some((node) => node.op === STATIC_QUANTIZE_OP)) {
     return { pairs: 0, integerLinears: 0 };
@@ -469,53 +579,89 @@ const packedPairing = (
     attentionCompute: "f32",
     attentionScoreStorage: "f32",
   } as const;
-  const useCounts = countUses(graph);
-  const outputNames = new Set(graph.outputs);
-  const residentWeights = plannedResidentWeights(facts.classes);
-  const borrowed = sharedOrPooledWeights(facts.residency, undefined);
-  const pairs = new Set<string>();
-  const integerLinears = new Set<IrNode>();
-  for (const linearGemv of gemvChoicesOfEveryProfile()) {
-    const context = sessionFusionContext({
-      rules,
-      knobs,
-      useCounts,
-      outputNames,
-      limits: PAIRING_LIMITS,
-      linearGemv,
-      residentWeights,
-      sharedOrPooledWeights: borrowed,
-    });
-    for (const bindings of pairingBindings(graph)) {
-      let nodes: ReturnType<typeof planGraph>["nodes"];
-      try {
-        const stateShapes = new Map(
-          Object.entries(graph.states).map(([name, slot]) => [
-            name,
-            resolveShape(slot.shape, bindings),
-          ]),
-        );
-        nodes = planGraph(graph, bindings, stateShapes).nodes;
-      } catch (error) {
-        // The planner refuses a binding with these two; anything else is a defect and propagates.
-        if (!(error instanceof ExecutionError || error instanceof OpContractError)) throw error;
-        return {
-          pairs: 0,
-          integerLinears: 0,
-          refusal: `the packed pairing cannot be judged: the graph cannot be planned at ${JSON.stringify(bindings)} (${error.message})`,
-        };
-      }
-      const packed = packedActivationPairs(nodes, context);
-      for (const name of packed.keys()) pairs.add(name);
-      for (const plan of nodes) {
-        const input = plan.node.ins[0];
-        if (packed.has(input) && packedActivationReader(plan, input, context) === "integer-gemv") {
-          integerLinears.add(plan.node);
+  const byLender = kept(
+    kept(memo.pairings, graph, () => new Map()),
+    facts.residency,
+    () => new Map<IrGraph | undefined, Map<string, Pairing>>(),
+  );
+  return kept(
+    kept(byLender, lender, () => new Map<string, Pairing>()),
+    knobsKey(knobs),
+    (): Pairing => {
+      const useCounts = countUses(graph);
+      const outputNames = new Set(graph.outputs);
+      const residentWeights = plannedResidentWeights(facts.classes);
+      const borrowed = sharedOrPooledWeights(facts.residency, undefined);
+      const pairs = new Set<string>();
+      const integerLinears = new Set<IrNode>();
+      for (const linearGemv of gemvChoicesOfEveryProfile()) {
+        const context = sessionFusionContext({
+          rules,
+          knobs,
+          useCounts,
+          outputNames,
+          limits: PAIRING_LIMITS,
+          linearGemv,
+          residentWeights,
+          sharedOrPooledWeights: borrowed,
+        });
+        for (const [index, bindings] of pairingBindings(graph).entries()) {
+          const planned = plannedAt(memo, graph, index, bindings);
+          if ("refusal" in planned)
+            return { pairs: 0, integerLinears: 0, refusal: planned.refusal };
+          const { nodes } = planned;
+          const packed = packedActivationPairs(nodes, context);
+          for (const name of packed.keys()) pairs.add(name);
+          for (const plan of nodes) {
+            const input = plan.node.ins[0];
+            if (
+              packed.has(input) &&
+              packedActivationReader(plan, input, context) === "integer-gemv"
+            ) {
+              integerLinears.add(plan.node);
+            }
+          }
         }
       }
+      return { pairs: pairs.size, integerLinears: integerLinears.size };
+    },
+  );
+};
+
+/** {@link sessionOptionApplicability} over `memo`. */
+const optionApplicability = (
+  graph: IrGraph,
+  residency: ReadonlyMap<string, WeightResidency>,
+  options: SessionOptions,
+  lender: IrGraph | undefined,
+  memo: ApplicabilityMemo,
+): readonly OptionApplicability[] => {
+  const knobs = executionKnobDefaults(options);
+  const facts = graphFacts(graph, residency, lender);
+  const judgements: OptionApplicability[] = [];
+  if (knobs.linearCompute !== "f32") {
+    judgements.push(linearComputeApplicability(facts, knobs.linearCompute));
+  }
+  if (knobs.convCompute !== "f32") {
+    judgements.push(judged("convCompute", knobs.convCompute, facts.conv3dW8a8, undefined));
+  }
+  if (knobs.attentionCompute !== "f32") {
+    judgements.push(attentionComputeApplicability(facts, knobs.attentionCompute));
+  }
+  if (knobs.attentionScoreStorage !== "f32") {
+    judgements.push(scoreStorageApplicability(facts, knobs.attentionScoreStorage));
+  }
+  if (knobs.fullStateStorage !== "f32") judgements.push(fullStateStorageApplicability(facts));
+  if (options.packedStaticQuantize === true || options.integerGemv === true) {
+    const { pairs, integerLinears, refusal } = packedPairing(facts, lender, options, memo);
+    if (options.packedStaticQuantize === true) {
+      judgements.push(judged("packedStaticQuantize", true, pairs, refusal));
+    }
+    if (options.integerGemv === true) {
+      judgements.push(judged("integerGemv", true, integerLinears, refusal));
     }
   }
-  return { pairs: pairs.size, integerLinears: integerLinears.size };
+  return judgements;
 };
 
 /**
@@ -536,31 +682,22 @@ export const sessionOptionApplicability = (
   residency: ReadonlyMap<string, WeightResidency>,
   options: SessionOptions,
   lender?: IrGraph,
-): readonly OptionApplicability[] => {
-  const knobs = executionKnobDefaults(options);
-  const facts = graphFacts(graph, residency, lender);
-  const judgements: OptionApplicability[] = [];
-  if (knobs.linearCompute !== "f32") {
-    judgements.push(linearComputeApplicability(facts, knobs.linearCompute));
-  }
-  if (knobs.convCompute !== "f32") {
-    judgements.push(judged("convCompute", knobs.convCompute, facts.conv3dW8a8, undefined));
-  }
-  if (knobs.attentionCompute !== "f32") {
-    judgements.push(attentionComputeApplicability(facts, knobs.attentionCompute));
-  }
-  if (knobs.attentionScoreStorage !== "f32") {
-    judgements.push(scoreStorageApplicability(facts, knobs.attentionScoreStorage));
-  }
-  if (knobs.fullStateStorage !== "f32") judgements.push(fullStateStorageApplicability(facts));
-  if (options.packedStaticQuantize === true || options.integerGemv === true) {
-    const { pairs, integerLinears, refusal } = packedPairing(facts, options);
-    if (options.packedStaticQuantize === true) {
-      judgements.push(judged("packedStaticQuantize", true, pairs, refusal));
-    }
-    if (options.integerGemv === true) {
-      judgements.push(judged("integerGemv", true, integerLinears, refusal));
-    }
-  }
-  return judgements;
+): readonly OptionApplicability[] =>
+  optionApplicability(graph, residency, options, lender, newMemo());
+
+/**
+ * A {@link sessionOptionApplicability} that keeps, across its calls, what the judgement of a graph
+ * computes from the graph alone — the plans of the packed pairing at its bindings — and the packed
+ * pairing under each set of fusion knobs (per graph, residency plan and lender, by identity): for a
+ * caller that judges many option sets on the same graphs. Its judgements are those
+ * `sessionOptionApplicability` gives for the same arguments; what it keeps is held by the returned
+ * function, not by the module.
+ *
+ * NOTE: a graph's residency plan is kept by identity — a caller that passes a new plan of the same
+ * graph on each call gets the same judgements without the reuse of the pairing.
+ */
+export const memoizedOptionApplicability = (): typeof sessionOptionApplicability => {
+  const memo = newMemo();
+  return (graph, residency, options, lender) =>
+    optionApplicability(graph, residency, options, lender, memo);
 };

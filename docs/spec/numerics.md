@@ -254,4 +254,9 @@ each setting the graphs of one preset take: `sessionSettingChoices(ref, options)
   when the device has them (running another form of the same numbers without them), are not reported: the query reads
   no device (backlog).
 - **Cost.** A verdict plans what the runtime's judgement plans; a preset that declares packed activations plans the
-  packed pairing for every value it judges (a judgement repeated within one query is computed once).
+  packed pairing. Within one query a judgement repeated is computed once, and the graphs are judged by
+  `memoizedOptionApplicability` (`@karume/runtime`, the judgements `sessionOptionApplicability` gives): each graph is
+  planned once at each of the pairing's bindings (a plan reads the graph alone), and the pairing is computed once per
+  graph, residency plan, lender and set of fusion knobs (what it reads) — the candidates of one query take one or two
+  such sets. A load judges with `sessionOptionApplicability`, which plans each binding once per call (the profiles'
+  passes share the plan; a plan reads no profile).

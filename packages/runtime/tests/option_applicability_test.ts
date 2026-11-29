@@ -16,6 +16,7 @@ import type { IrGraph } from "../src/format/ir.ts";
 import { FUSION_RULES, type FusionWeightLayout, planFusions } from "../src/runtime/fusion.ts";
 import {
   type ApplicabilityKey,
+  memoizedOptionApplicability,
   type OptionApplicability,
   sessionOptionApplicability,
 } from "../src/runtime/option-applicability.ts";
@@ -766,6 +767,92 @@ describe("packedStaticQuantize and integerGemv", () => {
         `publicQuantized: ${publicQuantized}`,
       );
     }
+  });
+});
+
+describe("memoizedOptionApplicability", () => {
+  /** `src → static_quantize → x → linear(x, w0)`, `w0` an int4 `[n, 2048]` at group `group`. */
+  const packed = (n: number, group: number): IrGraph => {
+    const declaration = linearsDeclaration([1, 2048], [{ n, k: 2048 }]);
+    declaration.requires.ops = ["linear", "static_quantize"];
+    declaration.inputs[0].name = "src";
+    declaration.values.x = { dtype: "f32", shape: [1, 2048] };
+    declaration.nodes.unshift({
+      op: "static_quantize",
+      ins: ["src"],
+      outs: ["x"],
+      attrs: { scale: Math.fround(0.00071) },
+    });
+    return mergeGraph(declaration, { w0: { codec: "int4-sym-g", groupSize: group } });
+  };
+  /** The activation `[1, H]` takes the first reader's k, and the second reader cannot be planned on it. */
+  const unplannable = (): IrGraph =>
+    mergeGraph({
+      format: "karume-ir",
+      version: 2,
+      requires: { ops: ["linear", "static_quantize"] },
+      symbols: ["H"],
+      inputs: [{ name: "src", dtype: "f32", shape: [1, "H"] }],
+      outputs: ["y0", "y1"],
+      initializers: { w0: {}, b0: {}, w1: {}, b1: {} },
+      values: {
+        x: { dtype: "f32", shape: [1, "H"] },
+        w0: { dtype: "f32", shape: [16, 2048] },
+        b0: { dtype: "f32", shape: [16] },
+        y0: { dtype: "f32", shape: [1, 16] },
+        w1: { dtype: "f32", shape: [16, 1024] },
+        b1: { dtype: "f32", shape: [16] },
+        y1: { dtype: "f32", shape: [1, 16] },
+      },
+      nodes: [
+        { op: "static_quantize", ins: ["src"], outs: ["x"], attrs: { scale: Math.fround(0.01) } },
+        { op: "linear", ins: ["x", "w0", "b0"], outs: ["y0"], attrs: {} },
+        { op: "linear", ins: ["x", "w1", "b1"], outs: ["y1"], attrs: {} },
+      ],
+    });
+  const PACKED: SessionOptions = { numerics: { level: "reorder" }, packedStaticQuantize: true };
+  /** Option sets a query judges one after another: the packed pairing under two sets of knobs. */
+  const SETS: readonly SessionOptions[] = [
+    PACKED,
+    { ...PACKED, integerGemv: true },
+    { ...PACKED, attentionCompute: "a8" },
+    { ...PACKED, integerGemv: false },
+    { numerics: { level: "reorder", ops: { linear: "reorder" } }, packedStaticQuantize: true },
+    { linearCompute: "a8" },
+    { ...PACKED, integerGemv: true },
+    PACKED,
+  ];
+
+  /**
+   * One memo across many option sets on the same graphs gives each set the judgement a fresh call
+   * gives, a refusal at a binding included. Fault: keep the pairing by graph alone, not by the
+   * fusion knobs — the integer GEMV set reads the packed set's pairing and counts no integer GEMV
+   * place.
+   */
+  it("gives every option set the judgement a fresh call gives", () => {
+    const judge = memoizedOptionApplicability();
+    let packedPlaces = 0;
+    for (const graph of [packed(1536, 2048), packed(2560, 2048), unplannable()]) {
+      const residency = planWeightResidency(graph);
+      for (const options of SETS) {
+        const kept = judge(graph, residency, options);
+        assertEquals(kept, sessionOptionApplicability(graph, planWeightResidency(graph), options));
+        packedPlaces += kept.reduce((sum, { places }) => sum + places, 0);
+      }
+    }
+    // Not vacuous: places and refusals are among the judgements compared.
+    assert(packedPlaces > 0);
+    const refused = judge(unplannable(), planWeightResidency(unplannable()), PACKED);
+    assert(
+      refused[0].refusal?.startsWith("the packed pairing cannot be judged:"),
+      refused[0].refusal,
+    );
+    assertEquals(
+      judge(packed(1536, 2048), planWeightResidency(packed(1536, 2048)), SETS[1]).map(
+        ({ places }) => places,
+      ),
+      [1, 1],
+    );
   });
 });
 
