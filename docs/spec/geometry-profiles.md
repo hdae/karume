@@ -86,9 +86,9 @@ time.
   or not its family was swept with them.
 - `nvidia-blackwell` carries them: a form in its four `gemmRows` rules above 64 rows, and a form with the decode in
   both `conv2d` fields. `apple-m5` carries a form in its five `gemmRows` rules from 17 to 512 rows and a form with the
-  decode in both `conv2d` fields; `apple-metal-3-shared` a form in its rule of 33 to 64 rows and a form with the
-  decode in both `conv2d` fields. `nvidia-ampere` and `apple-metal-3` carry none; a table takes one when its family is
-  derived from a sweep that measured it.
+  decode in both `conv2d` fields; `apple-metal-3-shared` none in `gemmRows`, a form with the decode in `conv2d.rows64`
+  and the decode alone in `conv2d.rows32`. `nvidia-ampere` and `apple-metal-3` carry none; a table takes one when its
+  family is derived from a sweep that measured it.
 - `quick+` and the evaluation set `k88` take every registered table's geometries, so registering a table can grow
   them: 152 of the 1,656 rows of `quick+` come from `apple-m5` and `apple-metal-3-shared` (1,504 without them). A
   `k88` linear / matmul case takes the geometry each table gives its shape (`gemmShapeGeometry`, the call sites' one
