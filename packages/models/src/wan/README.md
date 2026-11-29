@@ -55,7 +55,8 @@ The distribution is `karume-wan2.2` (ADR 0121 stage 8), published on Hugging Fac
 through `@karume/hub` (a local mirror is passed as a `denoDirectory` source handle), and
 `fromAssets` takes the manifest and the bytes. Both go through the same admission, and so does
 `wan.Ti2vPipeline.sessionSettingChoices` (no GPU, no weight part), which answers which values of each
-Session setting a preset accepts on the DiT and the VAE decoders. The
+Session setting the preset's graphs take on the DiT and the VAE decoders (the class has no option
+to pass a setting through, so no load of it is given one). The
 distribution's text assets are the ones built from the Wan2.1 T2V 1.3B checkpoint (the umT5
 embeddings and tokenizer, ADR 0121 decision 9). The
 `text_encoder` component is a cross-repository reference to the umT5 distribution

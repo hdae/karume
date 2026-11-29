@@ -29,9 +29,11 @@ const painter = await Pipeline.fromSingleFile(file, SOURCES["anima"], { model: "
 
 Which compute and storage settings a preset takes is answered without a GPU and without
 fetching its weights: `sessionSettingChoices` beside `fromPretrained` reads the manifest and the
-graph declarations, and gives, for each Session setting, every value with the verdict a load would
-reach (accepted, or the refusal it would throw), its places in the graphs and the device features
-it needs. Gemma 4, Anima and Irodori take explicit settings as one `session` option
+graph declarations, and gives, for each Session setting, every value with the verdict of the
+preset's graphs on it (accepted, or the refusal admission gives), its places in the graphs and the
+device features its settings need. Gemma 4, Anima and Irodori take explicit settings as one
+`session` option, so for them the verdict is what a load given that value would do; the other
+eight classes have no option to pass a setting through, so no load of theirs is given one
 ([spec](https://github.com/hdae/karume/blob/main/docs/spec/numerics.md#the-per-preset-query)):
 
 ```ts

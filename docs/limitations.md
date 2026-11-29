@@ -2609,7 +2609,7 @@ required total — it does not compare with the free side).
   The measured range of the band is reduction lengths live 1–16,384 (the check in `gpu_state_attention_parallel_test.ts` — the worst value appears on the side
   of small live) + 65,536 (measured by hand): at live 4,096 / 16,384 / 65,536, ③' vs f64 = 8.6e-9 / 1.5e-8 /
   1.8e-8 (1/100 of the band, measured in the 2026-09-03 review).
-  `gemma.PipelineOptions.numerics: { ops: { attention: "exact" } }` (or quant `i4`) returns to the reference path.
+  `session: { numerics: { ops: { attention: "exact" } } }` in `gemma.PipelineOptions` (or quant `i4`) returns to the reference path.
   The default of the low-level surface (consumers who call `createSessionFromContainer` / `createContainerSession` themselves) stays the runtime's `"sequential"`.
 - The upper limit of `chunkLength` is the trace limit of the baked symbol `M`, which the distribution declares as `pipelineConfig.maxChunkLength`
   (768 for E2B). A larger value fails at the declaration check (measured 2026-09-03: before the declaration existed,
