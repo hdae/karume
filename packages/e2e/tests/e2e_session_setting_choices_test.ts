@@ -149,8 +149,8 @@ type Case = {
 
 const CASES: readonly Case[] = [
   {
-    // The largest packed pairing: every verdict plans it (the mobile line declares packed
-    // activations), and admission reads the PLE index.
+    // The largest packed pairing (the mobile line declares packed activations; the query plans it
+    // once per set of fusion knobs), and admission reads the PLE index.
     mirror: "karume-gemma4-qat-mobile",
     model: "e4b",
     quant: "i4-fast",

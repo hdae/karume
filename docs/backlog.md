@@ -492,8 +492,8 @@ maintainer's ruling of 2026-11-06).
        `fromPretrained` has `sessionSettingChoices` (no GPU; the manifest, part 0 and what admission reads, on the
        first half of the load with the family's own load shape and admission —
        [spec/numerics.md](spec/numerics.md#the-per-preset-query)); the runtime's vocabulary is exported
-       (`SESSION_OPTION_VALUES`); the mirror gate holds the query to admission on every distributed preset and takes the
-       default load's Sessions from it. The card generators write the one line on how to query (the cards go out with
+       (`SESSION_OPTION_VALUES`); the mirror gate holds the query to admission on every distributed preset and its Sessions to
+       the gate's own table of the components a default load opens. The card generators write the one line on how to query (the cards go out with
        the uploads of "The model cards and notices across repositories"). Left: `@karume/hub` keeps its own value lists
        (`LINEAR_COMPUTE` and the others in `packages/hub/src/manifest.ts` — hub does not depend on the runtime); the
        device report of decision 7 ("which values would switch on this device") joins the query with item 6.
