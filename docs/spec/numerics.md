@@ -246,9 +246,11 @@ each setting the graphs of one preset take: `sessionSettingChoices(ref, options)
   them receives (`SessionSettingChoice`: the key and its values), every value of the runtime's vocabulary
   (`SESSION_OPTION_VALUES`; `false` and `true` for the two booleans), the reference value — what an omitted setting reads
   as — first, each (`SessionSettingVerdict`) with `accepted`, `refusal`, the places on each Session whose route takes the
-  setting (`places`: the role and the `count` of ops; none for the reference value), `judgedWith`, and the device features a load given the value requires (`requiresFeatures`): those its
-  composed settings — the declaration with the value and `judgedWith` — need (`"shader-f16"` for an f16 compute, a
-  declared one included), none for a value refused before a composition exists (a broken combination).
+  setting (`places`: the role and the `count` of ops; none for the reference value), `judgedWith`, and the device
+  features the value's composed settings require (`requiresFeatures`) — the declaration's settings with the value and
+  `judgedWith` (`"shader-f16"` for an f16 compute, one the declared settings leave in place included; the preset's
+  declared `gpuFeatures` are not part of it, a load requests them besides), none for a value refused before a
+  composition exists (a broken combination).
 - **Not reported.** `numerics` has no verdict: a level admits strategies and demands none, so every level is accepted on
   every graph. Whether a device would run a value on another path, and which device features a value's kernels use
   when the device has them (running another form of the same numbers without them), are not reported: the query reads

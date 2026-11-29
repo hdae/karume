@@ -93,10 +93,11 @@ export type SessionSettingVerdict = {
    */
   readonly judgedWith: SessionSettings;
   /**
-   * The device features a load given the value requires: those its composed settings — the
-   * preset's declaration with the value and {@link SessionSettingVerdict.judgedWith} — need
-   * (`"shader-f16"` for an f16 compute, a declared one included). Empty for a value refused before
-   * a composition exists (a broken combination).
+   * The device features the value's composed settings require — the preset's declared settings
+   * with the value and {@link SessionSettingVerdict.judgedWith} (`"shader-f16"` for an f16 compute,
+   * one the declared settings leave in place included). The preset's declared `gpuFeatures` are not
+   * part of the answer (a load requests them besides). Empty for a value refused before a
+   * composition exists (a broken combination).
    */
   readonly requiresFeatures: readonly GpuFeatureName[];
 };
