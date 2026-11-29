@@ -150,13 +150,19 @@ count instead of the row count alone (`gemmGrid` — ADR [0157](../decisions/015
 `deriveGemmGrid` of `@karume/runtime/tune` derives the field for a table from that device's grid records (the
 generator's `--grid-records`, [below](#the-command)).
 
-- **What is code and what is the table's**: the ladder (`GEMM_GRID_LADDER` — 128 × 128, 64 × 64 / 256, 64 × 32 / 128,
-  32 × 32 / 128, 16 × 16 / 64), the K floor (256) and the padding bound (1.5) are the code's, written into the field;
-  the two workgroup counts are derived. The pairs tried are `keepLargest.minWorkgroups` ∈ {128, 192, 256, 288, 320,
-  384, 480} × `minWorkgroups` ∈ {32, 48, 64, 96, 128}.
+- **What is code and what is the table's**: the ladder's tiles (`GEMM_GRID_LADDER` — 128 × 128, 64 × 64 / 256,
+  64 × 32 / 128, 32 × 32 / 128, 16 × 16 / 64), the K floor (256) and the padding bound (1.5) are the code's; each
+  step's skeleton form and the two workgroup counts are derived, and all of it is written into the field. The pairs
+  tried are `keepLargest.minWorkgroups` ∈ {128, 192, 256, 288, 320, 384, 480} × `minWorkgroups` ∈ {32, 48, 64, 96,
+  128}.
+- **A tile's name** in a case is the tile as the case's kernel runs it: with its skeleton form where the kernel takes
+  the form (the vec4 kernel of f32 compute, by the predicate the pipeline keys use), as the plain tile elsewhere —
+  codegen drops the form there, and the grid set times the plain tile alone.
 - **Today's tile** of a case is the table's choice for its shape (`gemmShapeGeometry` of the table the field is
-  derived for: its `gemmRows` rule, or its own field). It must have a time in the records; a tile off the ladder (a
-  table whose rule carries a skeleton form) has none, and every pair is refused.
+  derived for: its `gemmRows` rule, or its own field), so named. It must have a time in the records. The grid set
+  times every registered table's own `gemmRows` tile ([workbench.md](workbench.md#the-geometry-sweeps-grid-set)), so
+  its records have one for every registered table; a record of the five tiles alone (the set until 2026-11-29) has
+  none for a tile with a form or off the ladder (`apple-metal-3`'s 128 × 32 / 128), and every pair is refused.
 - **A record's class**: the GEMV rule's (`gemvSteadiness`) over the cases' default rows — steady when at least 20
   cases have a default row of two positive rounds or more and at most 20 % of those spread beyond ×1.05; a steady
   record timed in ns is evidence on its own, any other only beside a second record that times the same two tiles.
@@ -164,17 +170,26 @@ generator's `--grid-records`, [below](#the-command)).
   (each the least of its aligned rounds ÷ reps) and both rows' gaps (second-smallest round ÷ smallest). X is not
   slower than today in it when `gain × margin × gap(X) × gap(T) ≥ 1`, the margin ×1.065 (the GEMV rule's,
   `GEMV_MARGIN`) unless given.
-- **A pair qualifies** when, on every case of the grid set, its tile wrote the default's words and did not fail in any
-  record that timed it, has readings that are evidence against today's tile, and is not slower than today in any of
-  them (a case where the pair takes today's tile has a gain of 1); and when the census-weighted GEMM time under it —
-  each case weighted by its `censusCount` × today's time, its time divided by the geometric mean of its readings'
-  gains — is at most `1 ÷ minSpeedup` of today's (`minSpeedup` ×1.05 by default, the generator's `--min-speedup`).
-  The ×1.05 of the tile derivation stays as this threshold on the total; no case needs a gain of its own.
-- **The outcome**: the qualifying pair with the lowest weighted time (ties to the smaller pair), written with the code's
-  ladder, K floor and padding bound; none qualifying, the table carries no field. The verdict lines give the outcome
-  with each record's class, one line per pair (qualifies or the first reason it does not, with its weighted time), and
-  the cases of the chosen pair — or, none qualifying, of the measured pair with the lowest weighted time — each with
-  its tile, today's tile, its gain and every reading's gain and gaps.
+- **A step's skeleton form**, chosen per step before the pairs and apart from them: a form is taken at a step only if,
+  on every case whose kernel takes it, the step's tile with the form wrote the default's words and did not fail in any
+  record that timed it, has readings that are evidence against the plain tile (the reading above, the plain tile in
+  place of today's) and is not slower than it in any of them; among those forms, the one whose geometric mean over
+  the cases of each case's gain over the plain tile (the geometric mean of its readings) is the largest, above 1.
+  Otherwise the step stays plain. A record without the forms' rows leaves every step plain.
+- **A pair qualifies** when, on every case of the grid set, its tile — the step's tile of that ladder, with the step's
+  form — wrote the default's words and did not fail in any record that timed it, has readings that are evidence
+  against today's tile, and is not slower than today in any of them (a case where the pair takes today's tile has a
+  gain of 1); and when the census-weighted GEMM time under it — each case weighted by its `censusCount` × today's
+  time, its time divided by the geometric mean of its readings' gains — is at most `1 ÷ minSpeedup` of today's
+  (`minSpeedup` ×1.05 by default, the generator's `--min-speedup`). The ×1.05 of the tile derivation stays as this
+  threshold on the total; no case needs a gain of its own.
+- **The outcome**: the qualifying pair with the lowest weighted time (ties to the smaller pair), written with the
+  derived ladder (the code's tiles with the steps' forms), the K floor and the padding bound; none qualifying, the
+  table carries no field. The verdict lines give the outcome with each record's class, the ladder, one line per step
+  (the form it takes or that it stays plain, and each form's gain or the first reason it is refused), one line per pair
+  (qualifies or the first reason it does not, with its weighted time), and the cases of the chosen pair — or, none
+  qualifying, of the measured pair with the lowest weighted time — each with its tile, today's tile, its gain and
+  every reading's gain and gaps.
 - **Refused** (thrown): no record, one record given twice, records of two adapters, a record that is not of the grid
   set, not timed by GPU timestamps, quantised, of another case set, default kernels or measured candidates' kernels
   than the current runtime's, a row of another case or shape, a case without exactly one default row; a shared table

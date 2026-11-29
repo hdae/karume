@@ -6,9 +6,13 @@
  * beside `--shared` and `--gemv-plan`. Each case runs on a temporary repository whose registered
  * table is built here from synthetic records of one adapter (the grid records from
  * packages/runtime/tests/helpers/grid-records.ts). The formatter is the real one. No GPU.
+ *
+ * The two RTX 3080 Ti grid records `nvidia-ampere`'s field was derived from (2026-11-28, the five
+ * tiles alone, outside git under `outputs/`) derive that field again, its ladder plain, against the
+ * table without the field; on a machine without them the case is skipped with one console line.
  */
 
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
@@ -22,7 +26,9 @@ import {
   familyDefaultRows,
   report,
 } from "../../../packages/runtime/tests/helpers/sweep-records.ts";
+import { REPOSITORY_ROOT } from "../format.ts";
 import { type CommandEnvironment, main, PROFILES_DIRECTORY } from "../generate.ts";
+import { loadRecord } from "../records.ts";
 import { ADAPTER, bytesOf, workbenchRecord } from "./helpers/records.ts";
 
 const GRID_A = "outputs/workbench/node-test-gpu/geometry-sweep_grid-a.json";
@@ -165,4 +171,35 @@ describe("the command line with --grid-records", () => {
     assertEquals(plan, 2);
     assertStringIncludes(stderr.join("\n"), "--grid-records");
   });
+});
+
+describe("replaying the RTX 3080 Ti grid records of 2026-11-28", () => {
+  const paths = [
+    "outputs/workbench/node-nvidia-geforce-rtx-3080-ti/geometry-sweep_2026-11-28T05-13-00.json",
+    "outputs/workbench/node-nvidia-geforce-rtx-3080-ti/geometry-sweep_2026-11-28T05-21-20.json",
+  ];
+  const missing = paths.filter((path) => !existsSync(join(REPOSITORY_ROOT, path)));
+  if (missing.length > 0) {
+    console.log(`skipped: the replay of nvidia-ampere's grid records needs ${missing.join(", ")}`);
+  }
+  it.skipIf(missing.length > 0)(
+    "derives nvidia-ampere's field again — (256, 48) on the plain ladder — against the table without it",
+    () => {
+      const records = paths.map((path) =>
+        loadRecord(readFileSync(join(REPOSITORY_ROOT, path)), path, "grid-records"),
+      );
+      const { gemmGrid, ...bucketsOnly } = NVIDIA_AMPERE;
+      assert(gemmGrid !== undefined);
+      const derivation = deriveGemmGrid(
+        records.map(({ report, path, sha256 }) => ({ report, path, sha256 })),
+        { table: bucketsOnly },
+      );
+      assertEquals(derivation.gemmGrid, gemmGrid);
+      assertEquals(derivation.gemmGrid?.keepLargest.minWorkgroups, 256);
+      assertEquals(derivation.gemmGrid?.minWorkgroups, 48);
+      // The records time no form: every step stays plain
+      assert(derivation.ladder.every((step) => step.form === undefined));
+      assert(derivation.gemmGrid?.ladder.every((tile) => tile.form === undefined));
+    },
+  );
 });

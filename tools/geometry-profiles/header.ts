@@ -335,9 +335,12 @@ export const profileHeader = (input: HeaderInput): string => {
       ? []
       : [
           "",
-          "Grid-fill rule: the ladder (largest first)",
+          "Grid-fill rule: the ladder's tiles (largest first)",
           `${grid.rule.ladder.join(", ")},`,
-          `the K floor ${grid.rule.minK} and the padding bound ${grid.rule.maxPadding} are the code's; the two integers are`,
+          `the K floor ${grid.rule.minK} and the padding bound ${grid.rule.maxPadding} are the code's. A step takes the skeleton form`,
+          "that, on every case whose kernel takes it, wrote the default's words and is not slower than the",
+          "plain tile in any reading (the bar below), with the largest geometric-mean gain over it above",
+          "×1; else it stays plain. Over that ladder, the two integers are",
           "the pair, of a fixed grid, that qualifies with the lowest census-weighted GEMM time over the",
           "grid set's cases. A pair qualifies when, on every case, the tile it picks wrote the default's",
           "words in every record that timed it, is timed against the table's tile for the case (by a",

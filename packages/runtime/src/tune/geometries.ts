@@ -372,7 +372,7 @@ export const i8a8LinearCandidates = (): I8a8Candidate[] =>
   );
 
 /** The skeleton forms of the f32 GEMM (perf-ledger K-88), in the order a case measures them. */
-const K88_FORMS = ["tb-un", "tas-tb-un"] as const;
+export const K88_FORMS = ["tb-un", "tas-tb-un"] as const;
 
 /**
  * The geometries a case measures for the K-88 fields: the tile of each base geometry (`bases` —

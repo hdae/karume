@@ -1,16 +1,25 @@
 /**
  * Hand-built records of the geometry sweep's `grid` set for the derivation of the grid-fill rule
  * (src/tune/gemm-grid-derive.ts) and the generator's tests: a `karume-geometry-sweep/4` record with
- * one row per (grid case, ladder tile), the default row the default profile's tile, every row's
- * rounds the given time per dispatch × reps × the record's round factors (aligned across the rows,
- * as the interleaved rounds are), and the current runtime's matching keys of the grid table. No GPU.
+ * one row per (grid case, arm), the default row the default profile's tile, every row's rounds the
+ * given time per dispatch × reps × the record's round factors (aligned across the rows, as the
+ * interleaved rounds are), and the current runtime's matching keys of the grid table. The arms are
+ * the ladder's five tiles alone, as the records of 2026-11-28 hold them, or the set's candidates of
+ * today (the ladder with the skeleton forms where a case's kernel takes them, then the tiles of the
+ * tables given). No GPU.
  *
  * `RECON_GRID_TIMES` holds, for every grid case, the recon of 2026-11-28's time of each ladder tile
  * (µs): today's tile on `nvidia-ampere` (the recon's reference) × the tile's median ratio over the
  * interleaved rounds (outputs/misc/gemm-geometry-recon-2026-11-28/final.tsv).
  */
 
-import { DEFAULT_GEOMETRY_PROFILE, gemmShapeGeometry } from "../../src/kernels/geometry-profile.ts";
+import type { GemmGeometry } from "../../src/kernels/gemm-geometry.ts";
+import {
+  DEFAULT_GEOMETRY_PROFILE,
+  gemmShapeGeometry,
+  type GeometryProfile,
+} from "../../src/kernels/geometry-profile.ts";
+import { BUILTIN_GEOMETRY_PROFILES } from "../../src/kernels/geometry-profiles/index.ts";
 import {
   type BmmCase,
   caseShape,
@@ -24,7 +33,12 @@ import {
   sweepCandidateKernelsId,
 } from "../../src/tune/fingerprint.ts";
 import { GEMM_GRID_LADDER } from "../../src/tune/gemm-grid.ts";
-import { gemmCandidate } from "../../src/tune/geometries.ts";
+import {
+  type GemmCandidate,
+  gemmCandidate,
+  gemmTileGeometry,
+  gridCandidates,
+} from "../../src/tune/geometries.ts";
 import { REPORT_FORMAT, type SweepRow } from "../../src/tune/report.ts";
 
 export const GRID_GEMM_CASES: readonly (LinearCase | BmmCase)[] = GRID_CASES.filter(
@@ -82,20 +96,47 @@ export const GRID_ADAPTER = {
 export const STEADY_ROUNDS: readonly number[] = [1, 1.002, 1.004, 1.006, 1.001, 1.003, 1.005];
 export const UNSTEADY_ROUNDS: readonly number[] = [1, 1.2, 1.1, 1.05, 1.15, 1.02, 1.08];
 
+/** A skeleton form of the f32 GEMM. */
+export type GridForm = NonNullable<GemmGeometry["form"]>;
+
 export type GridRecordOptions = {
-  /** A tile's time per dispatch (µs) on a case; absent: the recon's. */
+  /** A ladder tile's time per dispatch (µs) on a case, without a form; absent: the recon's. */
   readonly timeOf?: (caseId: string, step: number) => number;
+  /**
+   * The arms a case times: `"ladder"` (the default) the ladder's five tiles alone, as the records
+   * of 2026-11-28; `"grid"` the set's candidates of today (`gridCandidates` over `profiles`).
+   */
+  readonly arms?: "ladder" | "grid";
+  /** The tables whose own tiles a `"grid"` record times (default: the registered tables). */
+  readonly profiles?: readonly GeometryProfile[];
+  /** A ladder tile's time with a form ÷ its time without (default 1). */
+  readonly formFactor?: (caseId: string, step: number, form: GridForm) => number;
+  /** The time (µs) of a table's tile off the ladder (default: the case's slowest ladder tile's). */
+  readonly offLadderTimeOf?: (caseId: string, name: string) => number;
   /** The rounds' factors (default {@link STEADY_ROUNDS}). */
   readonly rounds?: readonly number[];
-  /** Whether a tile wrote the default's words (default: every one did). */
-  readonly identical?: (caseId: string, step: number) => boolean;
-  /** A tile whose row is a failure. */
-  readonly failed?: (caseId: string, step: number) => boolean;
+  /**
+   * Whether a ladder tile, with the form given or without one, wrote the default's words (default:
+   * every one did; a tile off the ladder always does).
+   */
+  readonly identical?: (caseId: string, step: number, form?: GridForm) => boolean;
+  /** A ladder tile, with the form given or without one, whose row is a failure. */
+  readonly failed?: (caseId: string, step: number, form?: GridForm) => boolean;
   readonly date?: string;
   readonly adapter?: Readonly<Record<string, string>>;
 };
 
 const REPS = 1000;
+
+/** The ladder step of a candidate's tile (absent: a tile off the ladder) and its form. */
+const armOf = (candidate: GemmCandidate): { readonly step?: number; readonly form?: GridForm } => {
+  const tile = gemmCandidate(gemmTileGeometry(candidate.geometry)).name;
+  const step = GEMM_GRID_LADDER.findIndex((geometry) => gemmCandidate(geometry).name === tile);
+  return {
+    ...(step < 0 ? {} : { step }),
+    ...(candidate.geometry.form === undefined ? {} : { form: candidate.geometry.form }),
+  };
+};
 
 /** A grid record (the runtime's record, as the workbench's envelope holds it in `data`). */
 export const gridRecord = (options: GridRecordOptions = {}): Record<string, unknown> => {
@@ -111,16 +152,26 @@ export const gridRecord = (options: GridRecordOptions = {}): Record<string, unkn
     const defaultName = gemmCandidate(
       gemmShapeGeometry(DEFAULT_GEOMETRY_PROFILE, gemmCaseShape(sweepCase)),
     ).name;
-    const ladder = GEMM_GRID_LADDER.map((geometry, step) => ({
-      step,
-      candidate: gemmCandidate(geometry),
-    }));
+    const candidates =
+      options.arms === "grid"
+        ? gridCandidates(sweepCase, options.profiles ?? BUILTIN_GEOMETRY_PROFILES)
+        : GEMM_GRID_LADDER.map(gemmCandidate);
+    const arms = candidates.map((candidate) => ({ candidate, ...armOf(candidate) }));
     const ordered = [
-      ...ladder.filter(({ candidate }) => candidate.name === defaultName),
-      ...ladder.filter(({ candidate }) => candidate.name !== defaultName),
+      ...arms.filter(({ candidate }) => candidate.name === defaultName),
+      ...arms.filter(({ candidate }) => candidate.name !== defaultName),
     ];
-    const defaultTime = timeOf(sweepCase.id, ordered[0].step) * 1000;
-    return ordered.map(({ step, candidate }, index): SweepRow => {
+    const slowest = Math.max(...GEMM_GRID_LADDER.map((_tile, step) => timeOf(sweepCase.id, step)));
+    const armTime = (arm: (typeof arms)[number]): number =>
+      arm.step === undefined
+        ? (options.offLadderTimeOf?.(sweepCase.id, arm.candidate.name) ?? slowest)
+        : timeOf(sweepCase.id, arm.step) *
+          (arm.form === undefined
+            ? 1
+            : (options.formFactor?.(sweepCase.id, arm.step, arm.form) ?? 1));
+    const defaultTime = armTime(ordered[0]) * 1000;
+    return ordered.map((arm, index): SweepRow => {
+      const { step, form, candidate } = arm;
       const head = {
         caseId: sweepCase.id,
         op: sweepCase.op,
@@ -130,8 +181,12 @@ export const gridRecord = (options: GridRecordOptions = {}): Record<string, unkn
         geometryParams: candidate.geometry,
         isDefault: index === 0,
       };
-      if (options.failed?.(sweepCase.id, step) === true) return { ...head, error: "test failure" };
-      const perDispatch = timeOf(sweepCase.id, step) * 1000;
+      const identical =
+        step === undefined ? true : (options.identical?.(sweepCase.id, step, form) ?? true);
+      if (step !== undefined && options.failed?.(sweepCase.id, step, form) === true) {
+        return { ...head, error: "test failure" };
+      }
+      const perDispatch = armTime(arm) * 1000;
       const rounds = factors.map((factor) => perDispatch * REPS * factor);
       const least = Math.min(...rounds) / REPS;
       return {
@@ -140,10 +195,8 @@ export const gridRecord = (options: GridRecordOptions = {}): Record<string, unkn
         rounds,
         perDispatch: least,
         speedupVsDefault: defaultTime / least,
-        outputSha256: options.identical?.(sweepCase.id, step) === false ? "other" : "same",
-        ...(index === 0
-          ? {}
-          : { identicalToDefault: options.identical?.(sweepCase.id, step) ?? true }),
+        outputSha256: identical ? "same" : "other",
+        ...(index === 0 ? {} : { identicalToDefault: identical }),
       };
     });
   });

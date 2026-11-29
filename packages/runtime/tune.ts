@@ -514,11 +514,14 @@ export type { NanPolicy, WordIdentity, WordMismatch } from "./src/tune/word-iden
  * The grid-fill rule of the GEMM (ADR 0157 — `GeometryProfile.gemmGrid`): the ladder of five tiles
  * the geometry sweep's `grid` set times ({@link GEMM_GRID_LADDER}), the K floor and the padding bound a
  * derivation writes beside a device's two integers, and the grid of integer pairs it tries.
- * {@link deriveGemmGrid} derives the field for a table from that device's grid records: a pair
- * qualifies when on every case of the set its tile is identical to the default, measured against the
- * table's tile (a steady record alone, any other beside a second one) and not slower than it in any
- * reading beyond the bar `1 ÷ (margin × the two rows' gaps)` (margin ×1.065 by default), and when the
- * census-weighted GEMM time under it is at most `1 ÷ minSpeedup` of the table's (×1.05 by default);
+ * {@link deriveGemmGrid} derives the field for a table from that device's grid records: each step
+ * of the ladder takes the skeleton form that, on every case whose kernel takes it, is identical to
+ * the default and not slower than the plain tile in any reading, with the largest geometric-mean
+ * gain above ×1 (else it stays plain); over that ladder, a pair qualifies when on every case of the
+ * set its tile is identical to the default, measured against the table's tile (a steady record
+ * alone, any other beside a second one) and not slower than it in any reading beyond the bar
+ * `1 ÷ (margin × the two rows' gaps)` (margin ×1.065 by default), and when the census-weighted GEMM
+ * time under it is at most `1 ÷ minSpeedup` of the table's (×1.05 by default);
  * the qualifying pair of the lowest weighted time is taken, none qualifying leaves the field absent.
  * Records of another set, format, adapter or runtime, quantised or wall-clock ones, and a shared
  * table are refused.
@@ -533,8 +536,10 @@ export type {
   DeriveGemmGridOptions,
   GemmGridCaseOutcome,
   GemmGridDerivation,
+  GemmGridFormVerdict,
   GemmGridInput,
   GemmGridPairVerdict,
   GemmGridReading,
   GemmGridRecord,
+  GemmGridStepVerdict,
 } from "./src/tune/gemm-grid-derive.ts";

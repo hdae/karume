@@ -7,7 +7,12 @@
 //    so every pair that picks it there), a tile slower than today beyond the bar refuses the pairs
 //    that pick it, a weighted gain below the threshold refuses every pair; one record that is not
 //    steady is no evidence, two are.
-// 3. Records that do not stand for the current runtime or for the table's device are refused.
+// 3. A ladder step takes a skeleton form only where the records time it on every case whose kernel
+//    takes it, it wrote the default's words, is slower than the plain tile in no reading and has
+//    the largest geometric-mean gain above ×1; records of the five tiles alone leave every step
+//    plain. A table's tile is read as the case's kernel runs it (with its form, or plain on the
+//    scalar bmm), and a tile off the ladder from its own row.
+// 4. Records that do not stand for the current runtime or for the table's device are refused.
 //
 // Fault injection (recorded 2026-11-28): with the identity check of a case's tile removed from
 // `caseOutcome`, the first case of part 2 adopts a field where it must carry none.
@@ -153,6 +158,166 @@ describe("the rule's parts", () => {
     );
     // M 256 is the default's 65–512 bucket (64 × 32); nvidia-ampere's is 64 × 64
     assertEquals(entry?.today, "reg64x32r4x4w8");
+  });
+});
+
+describe("a ladder with the skeleton forms, and tables with forms or a tile off the ladder", () => {
+  /** The cases whose kernel is the scalar one (K or N no multiple of 4): no form takes effect. */
+  const SCALAR = new Set(["grid-bmm-b6-m1370-n64-k1370", "grid-bmm-b6-m1370-n1370-k64"]);
+  SCALAR.add("grid-bmm-b16-m729-n72-k729");
+  const ladderWith = (forms: Readonly<Record<number, "tb-un" | "tas-tb-un">>) =>
+    GEMM_GRID_LADDER.map((tile, step) =>
+      forms[step] === undefined ? tile : { ...tile, form: forms[step] },
+    );
+  const grid = (options: GridRecordOptions = {}, name = "a"): GemmGridInput =>
+    input({ arms: "grid", profiles: [TABLE], ...options }, name);
+
+  it("leaves every step plain on records without the forms' rows (the five tiles alone), saying why", () => {
+    const derivation = deriveGemmGrid([input()], { table: TABLE });
+    assert(derivation.ladder.every((step) => step.form === undefined));
+    assertEquals(derivation.gemmGrid?.ladder, GEMM_GRID_LADDER);
+    assertStringIncludes(
+      derivation.verdicts.join("\n"),
+      "  - step 1 reg64x64r4x4w16 stays plain — tb-un: reg64x64r4x4w16:tb-un is not timed against reg64x64r4x4w16 in grid-linear-m1370-n384-k1536-wf32",
+    );
+  });
+
+  it("gives a step the qualifying form of the largest geometric-mean gain above ×1, writes it into the ladder, and weighs the pairs over it", () => {
+    // 64 × 64 runs ×0.95 of its time with tb-un and ×0.98 with tas-tb-un; 32 × 32 ×0.97 with
+    // tas-tb-un; every other form takes its tile's time (a gain of ×1, not above it)
+    const formFactor = (_caseId: string, step: number, form: string): number =>
+      step === 1 ? (form === "tb-un" ? 0.95 : 0.98) : step === 3 && form === "tas-tb-un" ? 0.97 : 1;
+    const derivation = deriveGemmGrid([grid({ formFactor })], { table: TABLE });
+    assertEquals(
+      derivation.ladder.map((step) => step.form),
+      [undefined, "tb-un", undefined, "tas-tb-un", undefined],
+    );
+    assertEquals(derivation.gemmGrid?.ladder, ladderWith({ 1: "tb-un", 3: "tas-tb-un" }));
+    const verdicts = derivation.verdicts.join("\n");
+    assertStringIncludes(
+      verdicts,
+      "  - step 1 reg64x64r4x4w16 takes tb-un — tb-un ×1.053; tas-tb-un ×1.020 (qualifies, a smaller gain)",
+    );
+    assertStringIncludes(
+      verdicts,
+      "  - step 0 reg128x128r8x8w16 stays plain — tb-un ×1.000: the geometric mean of its gains over the plain tile on 30 cases is not above ×1",
+    );
+    // A case the pair sends to 64 × 64 runs its tb-un row, and its gain counts the form's
+    const entry = derivation.shown?.cases.find(
+      ({ step, today }) => step === 1 && today === "reg128x128r8x8w16",
+    );
+    assert(entry !== undefined);
+    assertEquals(entry.tile, "reg64x64r4x4w16:tb-un");
+    const plain = deriveGemmGrid([grid()], { table: TABLE });
+    assert(
+      (derivation.shown?.weightedTime ?? 1) < (plain.shown?.weightedTime ?? 1),
+      "the forms lower the weighted time",
+    );
+  });
+
+  it("refuses a form slower than the plain tile in one reading of one case, though faster on the geometric mean", () => {
+    const caseId = "grid-linear-m768-n2048-k1536-wi4g32";
+    const faster = (): number => 0.9;
+    const slowerOnce = (id: string): number => (id === caseId ? 1.1 : 0.9);
+    const derivation = deriveGemmGrid(
+      [
+        grid(
+          { formFactor: (_id, step, form) => (step === 1 && form === "tb-un" ? faster() : 1) },
+          "a",
+        ),
+        grid(
+          {
+            formFactor: (id, step, form) => (step === 1 && form === "tb-un" ? slowerOnce(id) : 1),
+            date: "2026-11-28T01:00:00.000Z",
+          },
+          "b",
+        ),
+      ],
+      { table: TABLE },
+    );
+    const [, step1] = derivation.ladder;
+    assertEquals(step1.form, undefined);
+    assertStringIncludes(
+      step1.forms[0].refused ?? "",
+      `${caseId}: reg64x64r4x4w16:tb-un is slower than the plain tile reg64x64r4x4w16 in grid-b.json`,
+    );
+    assertEquals(derivation.gemmGrid?.ladder, GEMM_GRID_LADDER);
+  });
+
+  it("refuses a form whose output differs from the default's on one case (fault: the identity check of a form removed)", () => {
+    const caseId = "grid-bmm-b864-m144-n32-k144";
+    const derivation = deriveGemmGrid(
+      [
+        grid({
+          formFactor: (_id, step, form) => (step === 2 && form === "tas-tb-un" ? 0.9 : 1),
+          identical: (id, step, form) => !(id === caseId && step === 2 && form === "tas-tb-un"),
+        }),
+      ],
+      { table: TABLE },
+    );
+    assertEquals(derivation.ladder[2].form, undefined);
+    assertStringIncludes(
+      derivation.ladder[2].forms[1].refused ?? "",
+      `reg64x32r4x4w8:tas-tb-un is not identical to the default in grid-a.json (${caseId})`,
+    );
+  });
+
+  it("reads a forms table's tile with its form where the kernel takes it and as the plain tile on the scalar bmm (fault: today's tile named as the table writes it)", () => {
+    const withForms: GeometryProfile = {
+      ...TABLE,
+      gemmRows: TABLE.gemmRows.map((rule) => ({
+        ...rule,
+        geometry: { ...rule.geometry, form: "tb-un" as const },
+      })),
+    };
+    const derivation = deriveGemmGrid([grid({ profiles: [withForms] })], { table: withForms });
+    const cases = derivation.shown?.cases ?? [];
+    assertEquals(cases.length, Object.keys(RECON_GRID_TIMES).length);
+    for (const entry of cases) {
+      assertEquals(entry.today.endsWith(":tb-un"), !SCALAR.has(entry.caseId), entry.caseId);
+      assertEquals(entry.refused, undefined, entry.caseId);
+    }
+    // The forms take their tiles' times here, so the integers are the plain ladder's
+    assertEquals(derivation.gemmGrid?.keepLargest.minWorkgroups, 256);
+    assertEquals(derivation.gemmGrid?.minWorkgroups, 48);
+  });
+
+  it("reads a table's tile off the ladder from its own row, and refuses every pair on a record without that row", () => {
+    // apple-metal-3's tile above 512 rows: 128 × 32 / 128, as large as 64 × 64
+    const offLadder: GeometryProfile = {
+      ...TABLE,
+      gemmRows: TABLE.gemmRows.map((rule) =>
+        rule.maxRows === Number.POSITIVE_INFINITY
+          ? { ...rule, geometry: { regM: 8, regN: 4, wgX: 8, wgY: 16 } }
+          : rule,
+      ),
+    };
+    const derivation = deriveGemmGrid(
+      [
+        grid({
+          profiles: [offLadder],
+          offLadderTimeOf: (caseId) => (RECON_GRID_TIMES[caseId] ?? [])[1] * 1.2,
+        }),
+      ],
+      { table: offLadder },
+    );
+    const above = (derivation.shown?.cases ?? []).filter(({ caseId }) => {
+      const m = Number(/-m(\d+)-/.exec(caseId)?.[1]);
+      return m > 512;
+    });
+    assertEquals(above.length, 21);
+    for (const entry of above) {
+      assertEquals(entry.today, "reg128x32r8x4w8", entry.caseId);
+      assertEquals(entry.refused, undefined, entry.caseId);
+    }
+    assert(derivation.gemmGrid !== undefined, "a pair qualifies against the off-ladder tile");
+    const fiveTiles = deriveGemmGrid([input()], { table: offLadder });
+    assertEquals(fiveTiles.gemmGrid, undefined);
+    assert(
+      fiveTiles.pairs.every((pair) =>
+        (pair.reason ?? "").startsWith("today's tile reg128x32r8x4w8 has no time in"),
+      ),
+    );
   });
 });
 

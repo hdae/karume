@@ -789,6 +789,10 @@
         "kind": "typeAlias"
       },
       {
+        "name": "GemmGridFormVerdict",
+        "kind": "typeAlias"
+      },
+      {
         "name": "GemmGridInput",
         "kind": "typeAlias"
       },
@@ -802,6 +806,10 @@
       },
       {
         "name": "GemmGridRecord",
+        "kind": "typeAlias"
+      },
+      {
+        "name": "GemmGridStepVerdict",
         "kind": "typeAlias"
       },
       {

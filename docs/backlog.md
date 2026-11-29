@@ -349,9 +349,15 @@ maintainer's ruling of 2026-11-06).
        end-to-end Session A/B against the same table without the field (K-116's kill criterion) kept the rule on
        2026-11-28: Depth Anything v2 ×0.849 and SigLIP2 so400m ×0.853, the other targets under the 5 % line, every
        output identical ([research 2026-11-28](research/2026-11-28-gemm-grid-fill.md) §6). Left:
-       - G6: other devices — their own grid records, which the benchmark page's default run takes since 2026-11-28 (a
-         record with rounded GPU timestamps is no evidence: Chrome needs its WebGPU developer-features flag) —, and
-         ladders with the skeleton forms where their tables carry forms;
+       - G6: other devices. Built (2026-11-29): the grid set times the ladder with the skeleton forms where a case's
+         kernel takes them and every registered table's own tile of a case's M, and the derivation gives each ladder
+         step a form or keeps it plain and names a tile as its kernel runs it, so the grid records of a device whose
+         table carries forms or a tile off the ladder derive its field (the RTX 3080 Ti's five-tile records of
+         2026-11-28 still derive `nvidia-ampere`'s (256, 48), plain). Waiting, each on that device's own grid records
+         of the new set (a record with rounded GPU timestamps is no evidence: Chrome needs its WebGPU developer-features
+         flag; the benchmark page's default run takes the set), then a dry run and the maintainer's go to regenerate:
+         `nvidia-blackwell` (the RTX 5070 Ti), `apple-metal-3` (the M2) and `apple-m5` (the M5); `apple-metal-3-shared`
+         takes no field (a shared table);
        - outside the rule's scope, each its own item if taken up: the i8a8 linear (keyed by M only too, not measured
          at small N), the states-shaped and row-block attention (they read the default bucket table directly), conv1d /
          conv2d / conv3d and the fused attention's fixed fields.

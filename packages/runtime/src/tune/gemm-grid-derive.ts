@@ -18,6 +18,16 @@
  *   `gemvRoundsGap`). X is **not slower than today** in that reading when
  *   `gain × margin × gap(X) × gap(T) ≥ 1`: the GEMV rule's bar of a gain, `margin × gaps`, read as a
  *   bound on a loss. The margin is `GEMV_MARGIN` (×1.065) by default.
+ * - **A tile is named as the case's kernel runs it** (`gemmGeometryAsRun`): with its skeleton form
+ *   where the kernel takes the form (`gemmCaseTakesForm`), as the plain tile elsewhere — codegen
+ *   drops a form there, and the sweep times the plain tile alone.
+ * - **A ladder step's skeleton form**, chosen per step and apart from the integers: a form is taken
+ *   at a step only if, on every case whose kernel takes it, the step's tile with the form wrote the
+ *   default's words and did not fail in any record that timed it, is read against the plain tile by
+ *   evidence (as above) and is not slower than it in any such reading (the same bar); among those
+ *   forms, the one whose geometric mean of the cases' gains over the plain tile is the largest,
+ *   above 1. Otherwise the step stays plain. A record without the forms' rows (the five tiles
+ *   alone, as the set timed them until 2026-11-29) leaves every step plain.
  *
  * What stays the tile derivation's ×1.05 (`DEFAULT_MIN_SPEEDUP` of derive.ts, the `minSpeedup`
  * option): not a bar per case — the rule is one choice over every shape — but the total. A pair of
@@ -30,8 +40,9 @@
  * the smaller pair; none qualifying, the table carries no field.
  *
  * The pairs tried are the grid of the recon of 2026-11-28 ({@link GEMM_GRID_LARGEST_MIN_WORKGROUPS}
- * × {@link GEMM_GRID_MIN_WORKGROUPS}); the ladder, the K floor and the padding bound are the code's
- * (gemm-grid.ts) and are written into the field with the two integers.
+ * × {@link GEMM_GRID_MIN_WORKGROUPS}), over the ladder with the steps' forms; the ladder's tiles,
+ * the K floor and the padding bound are the code's (gemm-grid.ts) and are written into the field
+ * with the steps' forms and the two integers.
  *
  * SPEC: docs/spec/geometry-profiles.md#deriving-the-grid-fill-rule
  */
@@ -52,7 +63,7 @@ import {
   sweepCandidateKernelsId,
 } from "./fingerprint.ts";
 import { GEMM_GRID_LADDER, GEMM_GRID_MAX_PADDING, GEMM_GRID_MIN_K, GRID_SET } from "./gemm-grid.ts";
-import { gemmCandidate } from "./geometries.ts";
+import { gemmCandidate, gemmCaseTakesForm, gemmGeometryAsRun, K88_FORMS } from "./geometries.ts";
 import {
   gemvMarginOf,
   gemvRecordReading,
@@ -147,13 +158,41 @@ export type GemmGridReading = {
   readonly evidence: boolean;
 };
 
+/** A skeleton form of the f32 GEMM (`tb-un` or `tas-tb-un`). */
+type SkeletonForm = (typeof K88_FORMS)[number];
+
+/** What one skeleton form does at one ladder step, over the cases whose kernel takes it. */
+export type GemmGridFormVerdict = {
+  readonly form: SkeletonForm;
+  /**
+   * The geometric mean over those cases of each case's gain over the plain tile (the geometric mean
+   * of its readings; absent when a case refused the form first).
+   */
+  readonly gain?: number;
+  /** Why the form is not taken (absent: it qualifies). */
+  readonly refused?: string;
+};
+
+/** The verdict on one step of the ladder: its tile and the skeleton form it takes. */
+export type GemmGridStepVerdict = {
+  /** The step (0: the largest tile). */
+  readonly step: number;
+  /** The code's tile of the step, without a form. */
+  readonly tile: string;
+  /** The form the step takes (absent: the step stays plain). */
+  readonly form?: SkeletonForm;
+  readonly forms: readonly GemmGridFormVerdict[];
+};
+
 /** What a pair of integers does on one case. */
 export type GemmGridCaseOutcome = {
   readonly caseId: string;
   readonly censusCount: number;
   /** The ladder step the pair takes (0: the largest tile). */
   readonly step: number;
+  /** The step's tile as the case's kernel runs it. */
   readonly tile: string;
+  /** Today's tile as the case's kernel runs it. */
   readonly today: string;
   /** The geometric mean of the evidence readings' gains (1 where the tile is today's). */
   readonly gain?: number;
@@ -183,10 +222,13 @@ export type GemmGridDerivation = {
   /** The chosen pair, or, when none qualifies, the measured pair with the lowest weighted time. */
   readonly shown?: GemmGridPairVerdict;
   readonly pairs: readonly GemmGridPairVerdict[];
+  /** The ladder's steps, each with the form it takes (the field's ladder when one is written). */
+  readonly ladder: readonly GemmGridStepVerdict[];
   readonly records: readonly GemmGridRecord[];
   readonly rule: {
     readonly margin: number;
     readonly minSpeedup: number;
+    /** The code's ladder tiles, largest first, without the forms the steps take. */
     readonly ladder: readonly string[];
     readonly minK: number;
     readonly maxPadding: number;
@@ -391,9 +433,16 @@ const geometricMean = (values: readonly number[]): number =>
 
 const ratio = (value: number): string => `×${value.toFixed(3)}`;
 
-/** The rule a pair of integers gives, over the code's ladder and shape constants. */
-const pairRule = (largestMinWorkgroups: number, minWorkgroups: number): GemmGridRule => ({
-  ladder: GEMM_GRID_LADDER,
+/**
+ * The rule a pair of integers gives, over `ladder` (the steps' forms on the code's tiles) and the
+ * code's shape constants.
+ */
+const pairRule = (
+  ladder: readonly GemmGeometry[],
+  largestMinWorkgroups: number,
+  minWorkgroups: number,
+): GemmGridRule => ({
+  ladder,
   keepLargest: { minWorkgroups: largestMinWorkgroups, minK: GEMM_GRID_MIN_K },
   minWorkgroups,
   maxPadding: GEMM_GRID_MAX_PADDING,
@@ -403,52 +452,45 @@ const pairRule = (largestMinWorkgroups: number, minWorkgroups: number): GemmGrid
 const timedRow = (row: GridRow | undefined): row is GridRow & { readonly perDispatch: number } =>
   row !== undefined && row.error === undefined && row.perDispatch !== undefined;
 
+/** A tile against a reference tile on one case, over the records. */
+type Comparison = {
+  /** The geometric mean of the readings' gains (absent when no reading is evidence). */
+  readonly gain?: number;
+  /** Why the tile is refused against the reference (absent: it holds). */
+  readonly refused?: string;
+  readonly readings: readonly GemmGridReading[];
+};
+
 /**
- * What a tile does on one case against today's tile, over the records: refused when a record found
- * it not identical or failed, unmeasured when it has no reading that is evidence, slower when a
- * reading that is evidence breaks the bar, else its gain.
+ * What a tile does on one case against a reference tile (today's, or the plain tile of a form —
+ * `label` names it), over the records: refused when a record found it not identical or failed,
+ * unmeasured when it has no reading that is evidence, slower when a reading that is evidence breaks
+ * the bar, else its gain.
  */
-const caseOutcome = (
-  sweepCase: LinearCase | BmmCase,
-  step: number,
-  todayGeometry: GemmGeometry,
+const compareTiles = (
+  caseId: string,
+  tile: string,
+  reference: string,
+  label: string,
   sources: readonly GridSource[],
   margin: number,
-): GemmGridCaseOutcome => {
-  const tile = gemmCandidate(GEMM_GRID_LADDER[step]).name;
-  const today = gemmCandidate(todayGeometry).name;
-  const head = { caseId: sweepCase.id, censusCount: sweepCase.censusCount, step, tile, today };
-  const todayRows = sources.flatMap((source) => {
-    const row = source.rows.get(sweepCase.id)?.get(today);
-    return timedRow(row) ? [row] : [];
-  });
-  if (todayRows.length === 0) {
-    return {
-      ...head,
-      refused: `today's tile ${today} has no time in ${sweepCase.id}`,
-      readings: [],
-    };
-  }
-  const todayTime = geometricMean(todayRows.map((row) => row.perDispatch));
-  if (tile === today) return { ...head, gain: 1, todayTime, readings: [] };
+): Comparison => {
   for (const source of sources) {
-    const row = source.rows.get(sweepCase.id)?.get(tile);
+    const row = source.rows.get(caseId)?.get(tile);
     if (row?.error !== undefined) {
-      return { ...head, todayTime, refused: `${tile} failed in ${source.path}`, readings: [] };
+      return { refused: `${tile} failed in ${source.path} (${caseId})`, readings: [] };
     }
     if (row !== undefined && !row.isDefault && row.identicalToDefault !== true) {
       return {
-        ...head,
-        todayTime,
-        refused: `${tile} is not identical to the default in ${source.path}`,
+        refused: `${tile} is not identical to the default in ${source.path} (${caseId})`,
         readings: [],
       };
     }
   }
   const raw = sources.flatMap((source) => {
-    const byGeometry = source.rows.get(sweepCase.id);
+    const byGeometry = source.rows.get(caseId);
     const ours = byGeometry?.get(tile);
-    const theirs = byGeometry?.get(today);
+    const theirs = byGeometry?.get(reference);
     if (!timedRow(ours) || !timedRow(theirs)) return [];
     const gap = gemvRoundsGap(ours.rounds);
     const todayGap = gemvRoundsGap(theirs.rounds);
@@ -473,12 +515,10 @@ const caseOutcome = (
   }));
   if (!enough) {
     return {
-      ...head,
-      todayTime,
       refused:
         raw.length === 0
-          ? `${tile} is not timed against ${today} in ${sweepCase.id}`
-          : `${tile} against ${today} in ${sweepCase.id} is read by one record that is not steady`,
+          ? `${tile} is not timed against ${reference} in ${caseId}`
+          : `${tile} against ${reference} in ${caseId} is read by one record that is not steady`,
       readings,
     };
   }
@@ -486,31 +526,125 @@ const caseOutcome = (
   const gain = geometricMean(readings.map((reading) => reading.gain));
   if (slower !== undefined) {
     return {
-      ...head,
       gain,
-      todayTime,
-      refused: `${sweepCase.id}: ${tile} is slower than today's ${today} in ${slower.record} (${ratio(slower.gain)}, below 1 ÷ (${ratio(margin)} × gaps ${ratio(slower.gap)} × ${ratio(slower.todayGap)}) = ${ratio(1 / (margin * slower.gap * slower.todayGap))})`,
+      refused: `${caseId}: ${tile} is slower than ${label} ${reference} in ${slower.record} (${ratio(slower.gain)}, below 1 ÷ (${ratio(margin)} × gaps ${ratio(slower.gap)} × ${ratio(slower.todayGap)}) = ${ratio(1 / (margin * slower.gap * slower.todayGap))})`,
       readings,
     };
   }
-  return { ...head, gain, todayTime, readings };
+  return { gain, readings };
 };
 
-/** The verdict on one pair over every case of the grid set. */
+/**
+ * What a pair's tile (`tileGeometry`, the step's tile of the derived ladder) does on one case
+ * against today's tile, both named as the case's kernel runs them: today's tile must have a time,
+ * and the pair's tile is today's (a gain of 1) or holds against it ({@link compareTiles}).
+ */
+const caseOutcome = (
+  sweepCase: LinearCase | BmmCase,
+  step: number,
+  tileGeometry: GemmGeometry,
+  todayGeometry: GemmGeometry,
+  sources: readonly GridSource[],
+  margin: number,
+): GemmGridCaseOutcome => {
+  const takesForm = gemmCaseTakesForm(sweepCase);
+  const tile = gemmCandidate(gemmGeometryAsRun(tileGeometry, takesForm)).name;
+  const today = gemmCandidate(gemmGeometryAsRun(todayGeometry, takesForm)).name;
+  const head = { caseId: sweepCase.id, censusCount: sweepCase.censusCount, step, tile, today };
+  const todayRows = sources.flatMap((source) => {
+    const row = source.rows.get(sweepCase.id)?.get(today);
+    return timedRow(row) ? [row] : [];
+  });
+  if (todayRows.length === 0) {
+    return {
+      ...head,
+      refused: `today's tile ${today} has no time in ${sweepCase.id}`,
+      readings: [],
+    };
+  }
+  const todayTime = geometricMean(todayRows.map((row) => row.perDispatch));
+  if (tile === today) return { ...head, gain: 1, todayTime, readings: [] };
+  const { gain, refused, readings } = compareTiles(
+    sweepCase.id,
+    tile,
+    today,
+    "today's",
+    sources,
+    margin,
+  );
+  return {
+    ...head,
+    ...(gain === undefined ? {} : { gain }),
+    todayTime,
+    ...(refused === undefined ? {} : { refused }),
+    readings,
+  };
+};
+
+/**
+ * The form ladder step `step` takes (the rule of the module doc): each form against the step's
+ * plain tile on every case whose kernel takes it, the qualifying form of the largest
+ * geometric-mean gain above 1, or none.
+ */
+const stepVerdict = (
+  step: number,
+  sources: readonly GridSource[],
+  margin: number,
+): GemmGridStepVerdict => {
+  const plain = GEMM_GRID_LADDER[step];
+  const tile = gemmCandidate(plain).name;
+  const cases = gridCases.filter(gemmCaseTakesForm);
+  const forms = K88_FORMS.map((form): GemmGridFormVerdict => {
+    const name = gemmCandidate({ ...plain, form }).name;
+    const gains: number[] = [];
+    for (const sweepCase of cases) {
+      const { gain, refused } = compareTiles(
+        sweepCase.id,
+        name,
+        tile,
+        "the plain tile",
+        sources,
+        margin,
+      );
+      if (refused !== undefined || gain === undefined) {
+        return { form, refused: refused ?? `${name} has no gain in ${sweepCase.id}` };
+      }
+      gains.push(gain);
+    }
+    if (gains.length === 0) return { form, refused: "no case's kernel takes it" };
+    const gain = geometricMean(gains);
+    return gain > 1
+      ? { form, gain }
+      : {
+          form,
+          gain,
+          refused: `the geometric mean of its gains over the plain tile on ${gains.length} cases is not above ×1`,
+        };
+  });
+  const [best] = forms
+    .filter((entry) => entry.refused === undefined)
+    .toSorted((a, b) => (b.gain ?? 1) - (a.gain ?? 1));
+  return { step, tile, ...(best === undefined ? {} : { form: best.form }), forms };
+};
+
+/** The verdict on one pair over every case of the grid set, over the derived ladder. */
 const pairVerdict = (
   largestMinWorkgroups: number,
   minWorkgroups: number,
+  ladder: readonly GemmGeometry[],
   table: GeometryProfile,
   sources: readonly GridSource[],
   margin: number,
   minSpeedup: number,
 ): GemmGridPairVerdict => {
-  const rule = pairRule(largestMinWorkgroups, minWorkgroups);
+  const rule = pairRule(ladder, largestMinWorkgroups, minWorkgroups);
   const cases = gridCases.map((sweepCase) => {
     const shape = gemmCaseShape(sweepCase);
+    const step = gemmGridStep(rule, shape);
     return caseOutcome(
       sweepCase,
-      gemmGridStep(rule, shape),
+      step,
+      rule.ladder[step],
       gemmShapeGeometry(table, shape),
       sources,
       margin,
@@ -598,6 +732,20 @@ const caseLine = (entry: GemmGridCaseOutcome): string =>
           .join("; ")})`
   }${entry.refused === undefined ? "" : ` — ${entry.refused}`}`;
 
+const stepLine = (verdict: GemmGridStepVerdict): string =>
+  `  - step ${verdict.step} ${verdict.tile} ${verdict.form === undefined ? "stays plain" : `takes ${verdict.form}`} — ${verdict.forms
+    .map(
+      (entry) =>
+        `${entry.form}${entry.gain === undefined ? "" : ` ${ratio(entry.gain)}`}${
+          entry.refused === undefined
+            ? entry.form === verdict.form
+              ? ""
+              : " (qualifies, a smaller gain)"
+            : `: ${entry.refused}`
+        }`,
+    )
+    .join("; ")}`;
+
 const pairName = (verdict: GemmGridPairVerdict): string =>
   `(${verdict.largestMinWorkgroups}, ${verdict.minWorkgroups})`;
 
@@ -628,9 +776,14 @@ export const deriveGemmGrid = (
   if (!(Number.isFinite(minSpeedup) && minSpeedup >= 1)) {
     throw new Error(`minSpeedup must be a finite number of at least 1 (${minSpeedup})`);
   }
+  const steps = GEMM_GRID_LADDER.map((_tile, step) => stepVerdict(step, sources, margin));
+  const ladder = GEMM_GRID_LADDER.map((tile, step): GemmGeometry => {
+    const { form } = steps[step];
+    return form === undefined ? tile : { ...tile, form };
+  });
   const pairs = GEMM_GRID_LARGEST_MIN_WORKGROUPS.flatMap((largest) =>
     GEMM_GRID_MIN_WORKGROUPS.map((smaller) =>
-      pairVerdict(largest, smaller, options.table, sources, margin, minSpeedup),
+      pairVerdict(largest, smaller, ladder, options.table, sources, margin, minSpeedup),
     ),
   );
   const byTime = (a: GemmGridPairVerdict, b: GemmGridPairVerdict): number =>
@@ -641,7 +794,9 @@ export const deriveGemmGrid = (
   const shown =
     chosen ?? pairs.filter((pair) => pair.weightedTime !== undefined).toSorted(byTime)[0];
   const gemmGrid =
-    chosen === undefined ? undefined : pairRule(chosen.largestMinWorkgroups, chosen.minWorkgroups);
+    chosen === undefined
+      ? undefined
+      : pairRule(ladder, chosen.largestMinWorkgroups, chosen.minWorkgroups);
   const records = sources.map(({ path, sha256, date, steadiness, reading }) => ({
     path,
     sha256,
@@ -661,6 +816,8 @@ export const deriveGemmGrid = (
     chosen === undefined
       ? `- ${head}: carries no field (no pair qualifies${shown === undefined ? "" : `; the lowest weighted time ${ratio(shown.weightedTime ?? 1)} is ${pairName(shown)}: ${shown.reason ?? ""}`})`
       : `- ${head}: adopted ${pairName(chosen)} — weighted GEMM time ${ratio(chosen.weightedTime ?? 1)} of today's (gain ${ratio(1 / (chosen.weightedTime ?? 1))} ≥ ${ratio(minSpeedup)})`,
+    `  - the ladder: ${ladder.map((tile) => gemmCandidate(tile).name).join(", ")} (a step takes the skeleton form that, on every case whose kernel takes it, wrote the default's words and is not slower than the plain tile in any reading, with the largest geometric-mean gain over it above ×1; else it stays plain)`,
+    ...steps.map(stepLine),
     ...pairs.map(
       (pair) =>
         `  - ${pairName(pair)}: ${pair.qualifies ? "qualifies" : "refused"}${pair.weightedTime === undefined ? "" : `, weighted time ${ratio(pair.weightedTime)}`}${pair.reason === undefined ? "" : ` — ${pair.reason}`}`,
@@ -676,6 +833,7 @@ export const deriveGemmGrid = (
     ...(gemmGrid === undefined ? {} : { gemmGrid }),
     ...(shown === undefined ? {} : { shown }),
     pairs,
+    ladder: steps,
     records,
     rule: {
       margin,

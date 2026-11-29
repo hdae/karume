@@ -156,8 +156,13 @@ measurements in `docs/research/`.
   the pairs it tries (`GEMM_GRID_LARGEST_MIN_WORKGROUPS`, `GEMM_GRID_MIN_WORKGROUPS`): a pair qualifies when its tile
   is identical to the default on every case, not slower than the table's tile beyond `1 ÷ (×1.065 × the two rows'
   gaps)` in any reading (a steady record alone, any other beside a second), and gains at least ×1.05 on the
-  census-weighted total; none qualifying, the table carries no field. The generator takes the records with
-  `--grid-records`.
+  census-weighted total; none qualifying, the table carries no field. Each step of the ladder first takes the
+  skeleton form that, on every case whose kernel takes it, is identical to the default and not slower than the plain
+  tile in any reading, with the largest geometric-mean gain above ×1, or stays plain; the derivation states each
+  step's verdict (`ladder`, types `GemmGridStepVerdict` and `GemmGridFormVerdict`) and writes that ladder into the
+  field. A tile is named as the case's kernel runs it (a form where the kernel takes none names the plain tile), so a
+  table with forms or a tile off the ladder is derived from grid records that time its tiles. The generator takes the
+  records with `--grid-records`.
 - `@karume/runtime`: `sessionOptionApplicability(graph, residency, options, lender?)` (types `ApplicabilityKey`,
   `OptionApplicability`), the admission check of upper layers. For each named numerics option of `SessionOptions` set
   to a value other than its reference value, it returns from a graph's declaration and `planWeightResidency` alone —
