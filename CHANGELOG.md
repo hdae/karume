@@ -107,7 +107,7 @@ measurements in `docs/research/`.
   26B's `i4-fast` now says it is of the decode without the drafter.
 - `@karume/runtime`: a geometry profile may carry the grid-fill rule of the GEMM (`gemmGrid`, type `GemmGridRule`): a
   ladder of tiles walked by the dispatch grid's workgroup count, which in such a table replaces the row-count buckets
-  of linear (and its split-K partial), matmul and bmm; a GEMM with a zero dimension (a zero-element tensor's) takes
+  of linear, matmul and bmm; a GEMM with a zero dimension (a zero-element tensor's) takes
   the row-count bucket of M under the rule too. A table injected with `acquireGpu({ geometryProfile })` may
   carry it, and `parseGeometryProfileJson` of `@karume/runtime/tune` reads it. The default profile carries none, and
   of the built-in tables only `nvidia-ampere` does (below).
@@ -216,20 +216,11 @@ measurements in `docs/research/`.
   drafter does not share — `pre_projection` (i4 g32, n 1024, k 5632) and `post_projection` (n 2816, k 1024) —, 118
   cases in all (was 116). The drafter's other shapes are 12B's drafter's cases, now labelled for both. The `explore`
   set's twelve sentinels stay the same cases.
-- `@karume/runtime`: the split-K linear, which only the private Session key `LINEAR_SPLIT_K` selects, is now the split
-  of the GEMM skeleton — the reference GEMM's kernel over one slice of the K tiles, then the existing combine —
-  instead of one thread per output, and takes every weight storage the GEMM reads under f32 compute (f16, bf16,
-  int8, int4, int2 as well as f32); its slices are whole K tiles, so a tile count the slice count does not divide is
-  cut too. On an RTX 3080 Ti it takes 0.24 to 0.84 of the reference GEMM's kernel time where
-  the reference's grid is under-filled (Gemma 4 prefill's narrow projections), and is up to 1.33 times slower where
-  the grid is full. No level, preset or geometry profile selects it, so no Session's numbers change. The workbench's
-  `kernel-check` entry runs a fifteenth check, `linear-splitk`.
 - `@karume/runtime`: the memory estimate counts a linear's node temporaries from the dispatch program execution
   builds, which it builds only for a linear that has such temporaries — the a8 linear's quantized activations and
-  scales (the same numbers as before) and, under the private key, the split-K linear's partial sums; every other
-  linear is counted as before. An a8 linear on a per-channel int8 weight whose `k` passes the i32 reduction
-  guard now fails the estimate with execution's message, where the estimate returned a number and the Session failed
-  at its first run.
+  scales (the same numbers as before); every other linear is counted as before. An a8 linear on a per-channel int8
+  weight whose `k` passes the i32 reduction guard now fails the estimate with execution's message, where the estimate
+  returned a number and the Session failed at its first run.
 - `@karume/runtime`: the estimate also fails, with execution's class and message, on a linear the selection refuses
   for its weight's storage (`linearCompute` `"a8"` or `"f16"` on int2 weights, `"f16"` on int8 or int4 weights), where
   it returned a number. An int4 linear under `linearCompute: "a8"` with more than 2³² − 1 weight elements, or with a

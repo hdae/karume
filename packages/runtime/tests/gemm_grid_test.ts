@@ -15,8 +15,8 @@
 //    the `gemmRows` rule of M (the call sites' keys follow it).
 // 4. A broken rule fails loudly at the check and at the lookup (fault injection: a ladder out of
 //    order); the JSON of a table with the rule reads back to the same rule.
-// 5. The linear's dispatch program takes the rule's tile in its GEMM key, and the split-K partial
-//    takes the tile of the reference GEMM of the same shape (its one-slice identity rests on it).
+// 5. The linear's dispatch program takes the rule's tile in its GEMM key, at every step of the
+//    ladder.
 
 import { assert, assertEquals, assertNotEquals, assertThrows } from "@std/assert";
 import { describe, it } from "vite-plus/test";
@@ -39,7 +39,6 @@ import {
 } from "../src/kernels/geometry-profile.ts";
 import { BUILTIN_GEOMETRY_PROFILES } from "../src/kernels/geometry-profiles/index.ts";
 import { linearKey } from "../src/kernels/linear.ts";
-import { linearSplitKGemmKey } from "../src/kernels/linear-splitk.ts";
 import { linearProgramFor } from "../src/runtime/linear-program.ts";
 import { geometryProfileJson } from "../src/tune/derive.ts";
 import { GeometryProfileParseError, parseGeometryProfileJson } from "../src/tune/profile-json.ts";
@@ -539,7 +538,7 @@ describe("the linear's dispatch program under the rule", () => {
     );
   });
 
-  it("gives the split-K partial the tile of the reference GEMM of the same shape at every step", () => {
+  it("names the rule's tile in the GEMM key at every step", () => {
     const profile = withGrid({
       ...FITTED,
       keepLargest: { minWorkgroups: 2, minK: 256 },
@@ -557,18 +556,10 @@ describe("the linear's dispatch program under the rule", () => {
         { id: "gemm-f32", compute: "f32", v4, groupSize: undefined },
         facts(m, n, k, profile),
       );
-      const split = linearProgramFor(
-        { id: "gemm-splitk", slices: 4, v4, groupSize: undefined },
-        facts(m, n, k, profile),
-      );
       const geometry = gemmShapeGeometry(profile, shape(m, n, k));
       assertEquals(
         reference.dispatches[0].key,
         linearKey("f32", v4, "f32", m, undefined, geometry),
-      );
-      assertEquals(
-        split.dispatches[0].key,
-        linearSplitKGemmKey("f32", v4, 4, m, undefined, geometry),
       );
     }
     const steps = [

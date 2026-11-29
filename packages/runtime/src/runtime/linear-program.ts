@@ -73,15 +73,6 @@ import {
   linearI8a8Wgsl,
 } from "../kernels/linear-i8a8.ts";
 import {
-  LINEAR_SPLITK_COMBINE_GROUP,
-  linearSplitKCombineKey,
-  linearSplitKCombineWgsl,
-  linearSplitKGemmKey,
-  linearSplitKGemmWgsl,
-  linearSplitKParams,
-  linearSplitKPartialsBytes,
-} from "../kernels/linear-splitk.ts";
-import {
   quantizeRowsGeometry,
   quantizeRowsKey,
   quantizeRowsParams,
@@ -95,7 +86,6 @@ import {
   type LinearChoice,
   linearComputeViolation,
   type LinearGemvChoice,
-  type LinearSplitKChoice,
 } from "./linear-strategies.ts";
 import { ExecutionError } from "./plan.ts";
 import type { I8a8Dot } from "./session-types.ts";
@@ -127,7 +117,7 @@ export type ProgramGrid =
   | { readonly kind: "tiled"; readonly axes: readonly [TiledAxis, TiledAxis, TiledAxis] }
   /**
    * A grid-stride kernel over `items` items, `workgroupSize` of them per workgroup and pass (the
-   * split-K combine: elements, one per thread; the i8a8 quantization: rows).
+   * i8a8 quantization: rows).
    */
   | { readonly kind: "gridStride"; readonly items: number; readonly workgroupSize: number };
 
@@ -143,7 +133,7 @@ export type ProgramDispatch = {
 };
 
 export type LinearProgram = {
-  /** The head of a failure's message (`linear split-K [x] × [weight]`). */
+  /** The head of a failure's message (`linear [x] × [weight]`). */
   readonly where: string;
   /**
    * The byte length of each temporary. A temporary lives from the first dispatch to the last:
@@ -233,16 +223,6 @@ export const linearProgramFor = (
       );
     case "planes-gemv":
       return linearPlanesGemvProgram(`linear gemv planes ${operands}`, choice.variant, m, n, k);
-    case "gemm-splitk":
-      return linearSplitKProgram(
-        `linear split-K ${operands}`,
-        choice,
-        m,
-        n,
-        k,
-        facts.weightStorage,
-        facts.geometryProfile,
-      );
     case "gemm-f32":
     case "gemm-f16":
       return linearGemmProgram(
@@ -272,7 +252,7 @@ export const linearProgramFor = (
 
 /**
  * Whether each strategy's program holds temporaries ({@link LinearProgram.temps}): the i8a8 path's
- * quantized activations and scales, the split-K GEMM's partial sums. Every other strategy is one
+ * quantized activations and scales. Every other strategy is one
  * dispatch into the output. Keyed by every id, so a new strategy is classified where it is added
  * (tests/linear_program_test.ts holds each entry against the program it builds).
  */
@@ -280,7 +260,6 @@ const HOLDS_TEMPS: Readonly<Record<LinearChoice["id"], boolean>> = {
   "integer-gemv": false,
   i8a8: true,
   "planes-gemv": false,
-  "gemm-splitk": true,
   "gemm-f32": false,
   "gemm-f16": false,
   "gemv-m1": false,
@@ -677,66 +656,6 @@ const linearI8a8Program = (
             SINGLE,
           ],
         },
-      },
-    ],
-  };
-};
-
-/**
- * The split-K linear (src/kernels/linear-splitk.ts): the split of the linear GEMM writes the partial
- * sums of every K slice into one temporary, then the combine adds them and the bias into the output.
- *
- * MUST: the partial takes the tile geometry the reference GEMM takes for the linear's shape (the
- * adapter's profile — the same lookup as {@link linearGemmProgram}, so with one slice it is that
- * GEMM's kernel over every K tile), passed once unchanged to key, WGSL and grid; the
- * slice is the grid's z axis, one workgroup per (tile, slice), so a grid past the device limit on any
- * axis fails loudly (the emitter's `tiledWorkgroups`).
- */
-const linearSplitKProgram = (
-  where: string,
-  { slices, v4, groupSize }: LinearSplitKChoice,
-  m: number,
-  n: number,
-  k: number,
-  weightStorage: WeightStorage,
-  profile: GeometryProfile,
-): LinearProgram => {
-  const params = linearSplitKParams(m, n, k, slices);
-  const geometry = gemmShapeGeometry(profile, { m, n, k, batch: 1 });
-  return {
-    where,
-    temps: [linearSplitKPartialsBytes(m, n, slices)],
-    dispatches: [
-      {
-        key: linearSplitKGemmKey(weightStorage, v4, slices, m, groupSize, geometry),
-        wgsl: () => linearSplitKGemmWgsl(weightStorage, v4, slices, m, groupSize, geometry),
-        params,
-        // The linear GEMM's numbering without the bias: the partials take the output's binding.
-        bindings: [
-          { binding: 1, operand: "x" },
-          { binding: 2, operand: "weight" },
-          { binding: 4, operand: { temp: 0 } },
-          { binding: LINEAR_SCALE_BINDING, operand: "weightScale" },
-        ],
-        grid: {
-          kind: "tiled",
-          axes: [
-            { items: n, tile: gemmTileN(geometry) },
-            { items: m, tile: gemmTileM(geometry) },
-            { items: slices, tile: 1 },
-          ],
-        },
-      },
-      {
-        key: linearSplitKCombineKey(),
-        wgsl: linearSplitKCombineWgsl,
-        params,
-        bindings: [
-          { binding: 1, operand: { temp: 0 } },
-          { binding: 2, operand: "bias" },
-          { binding: 3, operand: "out" },
-        ],
-        grid: { kind: "gridStride", items: m * n, workgroupSize: LINEAR_SPLITK_COMBINE_GROUP },
       },
     ],
   };

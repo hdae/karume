@@ -1733,8 +1733,8 @@ export const gemmGridStep = (rule: GemmGridRule, shape: GemmShape): number => {
 
 /**
  * Looks up the tile geometry of one GEMM of linear / matmul / bmm from its shape (the three call
- * sites: the GEMM and the split-K partial of src/runtime/linear-program.ts, `buildMatmul` and
- * `buildBmm` of src/runtime/recipe-builders/linear.ts). With the profile's grid-fill rule
+ * sites: the GEMM of src/runtime/linear-program.ts, `buildMatmul` and `buildBmm` of
+ * src/runtime/recipe-builders/linear.ts). With the profile's grid-fill rule
  * ({@link GeometryProfile.gemmGrid}) the tile is the ladder's step for the shape
  * ({@link gemmGridStep}); without it, the `gemmRows` rule of the row count M
  * ({@link gemmRowsGeometry} — exactly the lookup before the rule existed, so a table without the

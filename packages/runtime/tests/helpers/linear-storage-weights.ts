@@ -15,7 +15,6 @@
  * Browser-safe (no `node:` import): `@karume/kernel-checks` builds its fixtures from it.
  */
 
-import type { WeightStorage } from "../../src/kernels/weight-storage.ts";
 import { f32ToBf16Bits } from "./bf16.ts";
 import { f32ToF16Bits } from "./f16.ts";
 
@@ -151,7 +150,3 @@ export const encodeLinearWeight = (
 /** The name of a storage in a case label (`i4 g32`). */
 export const storageLabel = ({ storage, groupSize }: LinearWeightStorage): string =>
   storage === "i4" ? `i4 g${groupSize}` : storage;
-
-/** Whether a storage binds a scale buffer (the kernels' rule). */
-export const hasWeightScale = (storage: WeightStorage): boolean =>
-  storage === "i8" || storage === "i4" || storage === "i2";

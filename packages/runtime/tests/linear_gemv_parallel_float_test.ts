@@ -323,7 +323,6 @@ const KNOBS: LinearKnobs = {
   integerGemv: false,
   linearGemvPlanes: false,
   linearGemvRowsThreadTarget: undefined,
-  linearSplitK: false,
 };
 
 const choose = (

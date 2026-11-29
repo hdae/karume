@@ -115,8 +115,7 @@ count instead of the row count alone (`gemmGrid` — ADR [0157](../decisions/015
   the same object as without the field. The call sites' one lookup takes it, so such a Session runs the kernels it
   runs on a table without the field.
 - **Where it applies**: the GEMM of linear (every weight storage, f32 and f16 compute, over the flattened rows, a batch
-  of 1), the split-K partial (the tile of the reference GEMM of the same shape, so that its one-slice identity stays
-  the identity with the GEMM the Session would run), matmul (a batch of 1) and bmm (M of one matrix, its batch on the
+  of 1), matmul (a batch of 1) and bmm (M of one matrix, its batch on the
   z axis). In a table that carries the field these ops read `gemmRows` only for a shape with a zero dimension.
   Nothing else reads the field: the i8a8
   paths, the fused attention, conv and the states-shaped and row-block attention select as before.
@@ -137,8 +136,8 @@ count instead of the row count alone (`gemmGrid` — ADR [0157](../decisions/015
   device's workgroup limits. The JSON reader rejects unknown fields inside the rule.
 - **Identity**: a tile the rule picks writes the bucket tile's words by construction of the WGSL (the geometry decides
   which thread computes which output, not the order of a K reduction); below the WGSL it is a fact of the device's
-  compiler, checked by a GPU test on the development machine (every storage, every step of the ladder, matmul, bmm and
-  the split-K partial at one slice).
+  compiler, checked by a GPU test on the development machine (every storage, every step of the ladder, matmul and
+  bmm).
 - **The grid set** of the geometry sweep times the ladder in interleaved rounds on cases of its own
   ([workbench.md](workbench.md#the-geometry-sweeps-grid-set)); `deriveGeometryProfile` refuses its records, naming
   the set.
@@ -318,8 +317,7 @@ matched without a description: the predicted table of [the three levels](#the-th
   selection, the fusion pass and the recipe builder all read the same choices.
 - The memory estimate has no adapter and reads the default profile's. Of the choices, the fusion pass reads which
   shapes have a parallel row (the linear → `static_quantize` fusion) and a row's packed-activation flag (the packed
-  pairing), and under the private key `LINEAR_SPLIT_K` the linear selection reads which shapes have a parallel row
-  (a linear without one may take the split-K GEMM and its partial sums — [numerics](numerics.md)); no size reads the
+  pairing); no size reads the
   sequential variants, a row's lanes, its staged flag or its row block. No registered
   table removes a parallel row of the default, moves a packed flag or adds a packed row. Each adds rows on shapes the
   default has none for — `nvidia-ampere` 11, `nvidia-blackwell` 20, `apple-metal-3` 13 and `apple-m5` 17 —, so on
@@ -848,7 +846,7 @@ written.
   fitting script picked; `nvidia-ampere` the one registered table that carries the field; the lookup without the
   field equal to the `gemmRows` rule of M on every registered table (the field taken off `nvidia-ampere`) and the
   default; the refusals of a broken rule, among them a ladder out of order; the JSON round trip; the linear's
-  dispatch program naming the rule's tile, and the split-K partial the reference GEMM's tile. On the development
+  dispatch program naming the rule's tile at every step of the ladder. On the development
   machine's GPU, a Session with the rule writes the default profile's words on every storage and step (GPU tests).
 - The default profile's GEMV choices equal, row for row, a pinned copy — the values the GEMV kernel module held before
   they moved into the profile, without its one per-shape exception, and the rows added since —; the registered

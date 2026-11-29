@@ -25,7 +25,6 @@
 | requirement level △ | 要求水準 | プリセットが計算ごとに宣言する「基準カーネルからどれだけ離れてよいか」。`exact`（この機で基準カーネルと同じビット）/ `reorder`（加算順が違ってよい・op の帯の内）/ 名前つきの近似。`exact` / `reorder` は `SessionOptions.numerics`（`level` = モデル全体・`ops` = op の種類ごと: linear / attention / rms_norm）と manifest の `session.numerics` で宣言する。近似は個別のオプションのまま | E / C / R / Q の 1 文字 | ADR 0152 決定 2 |
 | reference kernel △ | 基準カーネル | op ごとに 1 つ、ビットを凍結するカーネル。`exact` で走る。未実装の呼び分け（今は参照経路のカーネル） | — | ADR 0152 決定 3 |
 | strategy registry △ | 戦略の登録簿 | op ごとのカーネルの実装戦略の一覧。recipe・融合・見積もり・census・検証キャッシュが同じものを読む。`linear`（`linear-strategies.ts`）と states 系の attention（`state-attention-strategies.ts`）には有り・ほかの op は未実装 | — | ADR 0152 決定 8 |
-| split-K linear △ | split-K の linear | K 方向の積和をスライスに分けて部分和を出し、あとで足し合わせる `linear` の戦略（reorder）。内部オプションでだけ選べる | — | `linear-splitk.ts`・research 2026-11-15 |
 | regression corpus △ | 回帰コーパス | 実モデルのグラフを数層に切ったもの（幅は実寸）+ seed から生成した重みで、runtime が自分のテストとして回す集合。融合の同一性・決定性（u32）と環境ごとの sha256 行を確かめる。`exact` と `reorder` の距離は記録だけ | — | spec/verification.md |
 | kernel-set fingerprint △ | カーネルの集合の指紋 | テストファイルが dispatch した WGSL（ラベルと sha256）の集合。テストの setup が記録し、sha の参照値に一致した run ごとに `outputs/references/` に残すので、不一致のメッセージが変わったカーネルを示す。参照値の行への格納と集合による fail / warn の規則、検証キャッシュのキーとしての利用は未実装 | — | ADR 0152 決定 4・6・spec/verification.md |
 | verification cache △ | 検証キャッシュ | 環境・データ・コードのキーが変わっていないテストファイルの結果を再利用する仕組み。既定（`record`）は全部走らせて記録だけ、`KARUME_VERIFY_CACHE=reuse` で記録が有効なファイルを走らせず skip 1 件として表示する（pass としては数えない） | — | spec/verification.md |

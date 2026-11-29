@@ -50,7 +50,6 @@ import {
   LINEAR_W4A8_MAX_GROUP,
   LINEAR_W4A8_MAX_WEIGHT_ELEMENTS,
 } from "../kernels/linear-i8a8.ts";
-import { type LinearSplitKSlices, linearSplitKSlices } from "../kernels/linear-splitk.ts";
 import { quantizeRowsPrologueEligible } from "../kernels/quantize-rows.ts";
 import type { WeightStorage } from "../kernels/weight-storage.ts";
 import { numel } from "../ops.ts";
@@ -74,7 +73,6 @@ export type LinearStrategyId =
   | "gemv-parallel-staged"
   | "gemv-parallel-subgroup32"
   | "planes-gemv"
-  | "gemm-splitk"
   | "gemm-f32"
   | "gemm-f16";
 
@@ -107,11 +105,6 @@ export const LINEAR_STRATEGIES: Readonly<Record<LinearStrategyId, StrategyInfo>>
     evidence: "reorder",
     admittedBy: 'numerics: linear at "reorder" with REORDER_STRATEGIES.linearGemvPlanes',
   },
-  "gemm-splitk": {
-    level: "reorder",
-    evidence: "reorder",
-    admittedBy: "the internal option LINEAR_SPLIT_K",
-  },
   "gemv-parallel-packed": {
     level: "approximation",
     evidence: "mirror",
@@ -133,12 +126,6 @@ export type LinearKnobs = {
   readonly integerGemv: boolean;
   readonly linearGemvPlanes: boolean;
   readonly linearGemvRowsThreadTarget: number | undefined;
-  /**
-   * Whether the split-K GEMM may take the linears it is eligible for (the internal option
-   * `LINEAR_SPLIT_K` of session-types.ts — no level selects it; SPEC:
-   * docs/spec/numerics.md#strategies-admitted-only-by-a-private-key).
-   */
-  readonly linearSplitK: boolean;
 };
 
 /** Everything the selection of one linear depends on. */
@@ -178,14 +165,12 @@ export const linearKnobsOf = (options: {
   readonly integerGemv?: boolean | undefined;
   readonly linearGemvPlanes?: boolean | undefined;
   readonly linearGemvRowsThreadTarget?: number | undefined;
-  readonly linearSplitK?: boolean | undefined;
 }): LinearKnobs => ({
   linearCompute: options.linearCompute ?? "f32",
   linearGemvReduce: options.linearGemvReduce ?? "sequential",
   integerGemv: options.integerGemv ?? false,
   linearGemvPlanes: options.linearGemvPlanes ?? false,
   linearGemvRowsThreadTarget: options.linearGemvRowsThreadTarget,
-  linearSplitK: options.linearSplitK ?? false,
 });
 
 /** The strategy chosen for one linear, with what its kernel is built from. */
@@ -193,20 +178,8 @@ export type LinearChoice =
   | { readonly id: "integer-gemv"; readonly variant: IntegerGemvVariant }
   | { readonly id: "i8a8" }
   | { readonly id: "planes-gemv"; readonly variant: PlanesGemvVariant }
-  | LinearSplitKChoice
   | LinearGemvChoice
   | LinearGemmChoice;
-
-/**
- * The split-K GEMM: the slice count, and the reference GEMM's output form and i4 group length (the
- * partial is the split of that kernel).
- */
-export type LinearSplitKChoice = {
-  readonly id: "gemm-splitk";
-  readonly slices: LinearSplitKSlices;
-  readonly v4: boolean;
-  readonly groupSize: number | undefined;
-};
 
 /** The default GEMM skeleton: its compute, its output form and the i4 group length of the weight. */
 export type LinearGemmChoice = {
@@ -546,17 +519,6 @@ export const LINEAR_SELECTION: readonly SelectionEntry[] = [
         k % linearGemvUnit("i8") === 0
         ? gemvChoice(linear, "i8", undefined, packed)
         : undefined;
-    },
-  },
-  // The split-K GEMM (src/kernels/linear-splitk.ts): the same products added slice by slice. Only
-  // where the internal option allows it, under f32 compute (any storage the GEMM skeleton reads),
-  // for a reduction long enough to cut. It comes after the packed and i8a8 entries and the GEMV
-  // family, so the linears they take keep their kernels; f16 compute keeps its own GEMM.
-  {
-    choose: ({ knobs, compute, k, v4, groupSize }) => {
-      if (!knobs.linearSplitK || compute !== "f32") return undefined;
-      const slices = linearSplitKSlices(k);
-      return slices === undefined ? undefined : { id: "gemm-splitk", slices, v4, groupSize };
     },
   },
   // The default GEMM skeleton (the reference kernel under f32 compute).

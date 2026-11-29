@@ -123,7 +123,6 @@ import {
   DEFAULT_PLAN_BACKING_BUDGET_BYTES,
   DISABLED_FUSION_RULES,
   type GenerationContextSpec,
-  LINEAR_SPLIT_K,
   REORDER_STRATEGIES,
   type ROW_BLOCK_SPLIT,
   type SessionOptions,
@@ -367,12 +366,6 @@ export type EstimateOptions = {
   readonly numerics?: SessionOptions["numerics"];
   /** Private: the same adapter-dependent strategies as the Session ({@link REORDER_STRATEGIES}). */
   readonly [REORDER_STRATEGIES]?: SessionOptions[typeof REORDER_STRATEGIES];
-  /**
-   * Private: the split-K GEMM, which the Session takes under the same key ({@link LINEAR_SPLIT_K}).
-   * A linear that takes it counts its partial sums (`slices × m × n` f32) as a node temporary
-   * between its two dispatches.
-   */
-  readonly [LINEAR_SPLIT_K]?: SessionOptions[typeof LINEAR_SPLIT_K];
   /**
    * Values of symbolic dimensions (the graph-input side — the same bindings passed to a run).
    * States-only symbols (capacity) and the symbols of the physical chunk rows `M` are both decided
@@ -1217,8 +1210,6 @@ type TransientKnobs = {
    * the values Session construction fills in, read from this one place).
    */
   readonly fusion: EstimateFusionFacts;
-  /** Whether a linear may take the split-K GEMM (`EstimateOptions[LINEAR_SPLIT_K]`). */
-  readonly linearSplitK: boolean;
 };
 
 /** The attention seats of the fusion facts' knobs (the defaults Session construction fills in). */
@@ -1247,11 +1238,9 @@ export type EstimateFusionFacts = Omit<
  * weights an external step may not bind (`sharedOrPooledWeights`, with the expert plan's pooled
  * weights — `pooled` — as the executor takes its pool's). The GEMV choices are the default
  * profile's: an estimate has no adapter. An embedded table without `linearGemv` resolves to them.
- * NOTE: a table that carries its own makes this plan an approximation of the Session's in two
- * places. Of the choices, the fusion pass reads which shapes have a parallel row (the
- * linear → static_quantize fusion) and a row's packed-activation flag (the packed pairing); under
- * the private split-K key the linear selection reads which shapes have a parallel row too, because
- * the split-K entry comes after the GEMV family's, and the split's partial sums are a temporary; no
+ * NOTE: a table that carries its own makes this plan an approximation of the Session's in one
+ * place. Of the choices, the fusion pass reads which shapes have a parallel row (the
+ * linear → static_quantize fusion) and a row's packed-activation flag (the packed pairing), and no
  * size reads the rest (the sequential variants, a row's lanes, staged flag and row block: the
  * kernels they select hold no temporary). Every embedded table adds parallel rows — `nvidia-ampere`
  * on one shape (bf16), `nvidia-blackwell` on 20 (5 of them bf16), `apple-metal-3` on 13 (3 of them
@@ -1259,10 +1248,6 @@ export type EstimateFusionFacts = Omit<
  * table): on such an adapter a linear of one of those shapes that feeds a `static_quantize`, at
  * `reorder` and up to 8 rows, folds in the Session and not here. No graph of a Gemma 4 distribution
  * has one, so their plans are the Session's (docs/limitations.md, the `workspaceBytes` section).
- * Under the split-K key, a linear of one of those shapes that the default's choices leave to the
- * split-K GEMM takes the parallel GEMV in the Session: the estimate counts partial sums that Session
- * does not allocate, an overcount (tests/estimate_fused_steps_test.ts states it on bf16
- * `[1536, 2048]` at 4 rows under `nvidia-ampere`'s choices: 196,608 bytes).
  *
  * `options` are checked values (the entry of {@link estimateGraphMemory} ran
  * `sessionOptionsViolation` on them); `attentionDevice` is the checked device facts or the
@@ -1536,10 +1521,9 @@ type NodeStep = Extract<ExecStep, { readonly kind: "node" }>;
 /**
  * The dispatch program execution builds for a linear (`linearProgramFor` in linear-program.ts — the
  * one `buildLinear` emits), from the one selection it builds from (`resolveLinearStrategy` in
- * linear-strategies.ts), asked with the Session's linear seat (the fusion facts' knobs, and the
- * private split-K key) and the storage and i4 group length of the weight slot from the residency
+ * linear-strategies.ts), asked with the Session's linear seat (the fusion facts' knobs) and the storage and i4 group length of the weight slot from the residency
  * plan (`plannedResidentWeights`). Its temporaries are the linear's node temporaries: the i8a8
- * path's quantized activations and scales, the split-K GEMM's partial sums.
+ * path's quantized activations and scales.
  * MUST: built only for a strategy whose program holds temporaries (`linearChoiceHoldsTemps`) — the
  * estimate reads nothing else of it, so a single-dispatch linear is counted as a plain one without
  * its program, and the estimate does not take on that program's refusals.
@@ -1554,8 +1538,7 @@ type NodeStep = Extract<ExecStep, { readonly kind: "node" }>;
  * `linearComputeViolation`) fails here with execution's class and message, so the estimate returns
  * no number for a Session that fails at its first run. A program with temporaries that execution
  * refuses to build fails here the same way: an i8a8 weight past its i32 reduction guard
- * (`ExecutionError` — the same function's rules), a split-K linear whose `m · k`, `n · k` or partial
- * sums pass u32 (`CodegenError`).
+ * (`ExecutionError` — the same function's rules).
  * NOTE: a borrowed weight (`seat: "shared"`) is absent from the plan — its storage is the lender's —
  * so its linear is counted as a plain one ({@link AdmissionReport.unaccounted}).
  */
@@ -1571,7 +1554,7 @@ const linearNodeProgram = (node: NodePlan, knobs: TransientKnobs): LinearProgram
     plan: node,
     weightStorage,
     groupSize,
-    knobs: { ...linearKnobsOf(knobs.fusion.knobs), linearSplitK: knobs.linearSplitK },
+    knobs: linearKnobsOf(knobs.fusion.knobs),
     linearGemv: knobs.fusion.linearGemv,
     packed: undefined,
     prologue: undefined,
@@ -1740,9 +1723,7 @@ const nodeStepProgram = (
     // A linear whose program holds node temporaries, as execution emits it. The i8a8 path:
     // ① quantize reads the input (a folded producer's input with a prologue — the re-pointed plan)
     // and writes `xq` and `xs`; ② the GEMM reads `xq`, the weight, the bias and `xs` and writes the
-    // output. The split-K GEMM: the partial pass reads the input and the weight and writes the
-    // partial sums; the combine reads them and the bias and writes the output. The temporaries are
-    // released after the last dispatch.
+    // output. The temporaries are released after the last dispatch.
     linearProgramSteps(linearProgram, reads, outputRefs, temps, dispatches);
   } else if (!isAlias && selectionSplitTempBytes(node) > 0) {
     // Reduce from the partial maxima to the smallest index. topk's merge also reads the value
@@ -2162,7 +2143,6 @@ export const estimateGraphMemory = (
           attentionRowBlockMaxBytes,
           attentionDevice,
           fusion,
-          linearSplitK: options[LINEAR_SPLIT_K] === true,
         },
         roles,
       ),

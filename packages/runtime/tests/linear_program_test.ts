@@ -29,7 +29,6 @@ import {
   linearI8a8UsesVec4,
   linearI8a8UsesVecFill,
 } from "../src/kernels/linear-i8a8.ts";
-import { linearSplitKCombineKey, linearSplitKGemmKey } from "../src/kernels/linear-splitk.ts";
 import {
   quantizeRowsGeometry,
   quantizeRowsKey,
@@ -82,7 +81,6 @@ const DEFAULTS: LinearKnobs = {
   integerGemv: false,
   linearGemvPlanes: false,
   linearGemvRowsThreadTarget: undefined,
-  linearSplitK: false,
 };
 
 const PROFILE = DEFAULT_GEOMETRY_PROFILE;
@@ -165,17 +163,6 @@ const CASES: readonly Case[] = [
     storage: "f16",
     knobs: { linearCompute: "f16" },
     keys: () => [gemmKey("f16", "f16", { m: 128, n: 64, k: 64 })],
-  },
-  {
-    name: "the split-K GEMM",
-    id: "gemm-splitk",
-    shape: { m: 16, n: 64, k: 1536 },
-    storage: "f32",
-    knobs: { linearSplitK: true },
-    keys: () => [
-      linearSplitKGemmKey("f32", true, 4, 16, undefined, gemmRowsGeometry(PROFILE, 16)),
-      linearSplitKCombineKey(),
-    ],
   },
   {
     name: "the M = 1 GEMV, f16 storage",
@@ -466,11 +453,8 @@ describe("linearProgramFor: one representative linear per strategy", () => {
         }
       }
     }
-    // Exactly the i8a8 path's cases and the split-K GEMM's hold temporaries.
-    assertEquals(
-      programsWithTemporaries,
-      CASES.filter(({ id }) => id === "i8a8" || id === "gemm-splitk").length,
-    );
+    // Exactly the i8a8 path's cases hold temporaries.
+    assertEquals(programsWithTemporaries, CASES.filter(({ id }) => id === "i8a8").length);
   });
 
   it("says of each strategy whether its program holds temporaries, as the program it builds does (what the memory estimate builds a program for)", () => {

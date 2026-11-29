@@ -277,19 +277,6 @@ export type I8a8Dot = "dp4a" | "emu";
 export const I8A8_DOT: unique symbol = Symbol("karume.i8a8Dot");
 
 /**
- * **A private surface** (not exported from mod.ts — the same convention as {@link I8A8_DOT}): lets the
- * split-K GEMM (src/kernels/linear-splitk.ts) take the linears it is eligible for.
- *
- * The kernel is a `reorder` strategy (ADR 0152 decision 2): only the order of the additions differs
- * from the reference kernel. The level `reorder` does not select it: its gain depends on how full the
- * reference GEMM's grid is on the adapter, and no adapter has a measurement that would let a level
- * choose it, so the strategy is admitted only here — by the kernel's own tests and by measurements
- * (SPEC: docs/spec/numerics.md#strategies-admitted-only-by-a-private-key). The memory estimate
- * takes the same key (`EstimateOptions`) and counts the partial sums of a linear that takes it.
- */
-export const LINEAR_SPLIT_K: unique symbol = Symbol("karume.linearSplitK");
-
-/**
  * **A private surface** (not exported from mod.ts — the same convention as {@link I8A8_DOT}).
  *
  * Selects the `reorder` strategies whose gain depends on the adapter (`ReorderStrategies` in
@@ -750,8 +737,6 @@ export type SessionOptions = {
    * wgslLanguageFeatures.
    */
   readonly [I8A8_DOT]?: I8a8Dot;
-  /** Private ({@link LINEAR_SPLIT_K}). The default is off: the reference kernel. */
-  readonly [LINEAR_SPLIT_K]?: boolean;
   /** Private ({@link REORDER_STRATEGIES}). The default is none: the portable strategies. */
   readonly [REORDER_STRATEGIES]?: ReorderStrategies;
   /**

@@ -907,7 +907,6 @@ const KNOBS: LinearKnobs = {
   integerGemv: false,
   linearGemvPlanes: false,
   linearGemvRowsThreadTarget: undefined,
-  linearSplitK: false,
 };
 
 const REORDER: Partial<LinearKnobs> = { linearGemvReduce: "parallel" };

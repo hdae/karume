@@ -12,8 +12,6 @@
 //    word for word, the output of the default profile's Session (the M-bucket tile). Equal words
 //    alone would also pass if the rule were ignored, so the key that ran must name the rule's tile,
 //    and on these shapes it differs from the bucket's.
-// 2. The split-K partial (`LINEAR_SPLIT_K`) at one slice equals the reference GEMM word for word on
-//    the tile the rule gives each shape (its one-slice identity, on the tiles it now takes).
 //
 // Fault injection (recorded 2026-11-28 on an RTX 3080 Ti, Dawn / Vulkan): with the linear GEMM's
 // dispatch x axis taken from the M-bucket tile instead of the rule's (the key and WGSL kept), part 1
@@ -39,7 +37,6 @@ import { createSessionFromContainer, type Tensor } from "../src/runtime/executor
 import type { SessionOptions } from "../src/runtime/session-types.ts";
 import type { EncodingInput, TensorInput } from "./helpers/container-write.ts";
 import { GPU_AVAILABLE, SHADER_F16_AVAILABLE } from "./helpers/gpu.ts";
-import { splitKRunner } from "./helpers/linear-splitk-dispatch.ts";
 import {
   type EncodedLinearWeight,
   encodeLinearWeight,
@@ -326,36 +323,6 @@ describe.skipIf(!GPU_AVAILABLE)(
               ),
             { x0: fill([batch, m, k], SIGNED), x1: fill([batch, k, n], WEIGHT) },
           );
-        }
-      } finally {
-        gpu.destroy();
-      }
-    });
-
-    it("the split-K partial at one slice equals the reference GEMM on the rule's tile of every shape", async () => {
-      const gpu = await acquireGpu();
-      try {
-        const run = splitKRunner(gpu);
-        for (const { weight: storage, compute } of STORAGES) {
-          if (compute === "f16") continue;
-          for (const shape of LINEAR_SHAPES) {
-            const { m, n, k } = shape;
-            const result = await run({
-              geometry: gemmShapeGeometry(GRID_PROFILE, shape),
-              m,
-              n,
-              k,
-              slices: 1,
-              weight: encodeLinearWeight(storage, n, k, "irregular"),
-              x: activations(m, k),
-              bias: Float32Array.from({ length: n }, (_, i) => ((i % 5) - 2) * 0.25),
-            });
-            assertEquals(
-              result.split,
-              result.reference,
-              `split-K ${storageLabel(storage)} ${m}×${n}×${k} at one slice`,
-            );
-          }
         }
       } finally {
         gpu.destroy();

@@ -428,8 +428,8 @@ test.skipIf(!F16_GPU)(
 // word. Unlike f16 storage, that rounding is not a no-op for every word: bf16 keeps the f32 exponent
 // range, so the words below f16's normal range round into its subnormals or to zero.
 //
-// Every linear takes the default GEMM skeleton here: the GEMV family, the split-K GEMM and the i8a8
-// path are chosen only under f32 compute (LINEAR_SELECTION in src/runtime/linear-strategies.ts), so
+// Every linear takes the default GEMM skeleton here: the GEMV family and the i8a8 path are chosen
+// only under f32 compute (LINEAR_SELECTION in src/runtime/linear-strategies.ts), so
 // M = 1 runs the GEMM too. What varies is the v4 / scalar form and the geometry the profile's
 // `gemmRows` rules give the row count; the shapes walk both forms and the row buckets of the
 // embedded tables (≤ 16, ≤ 128, ≤ 256, above 512).

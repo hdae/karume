@@ -1,6 +1,6 @@
 > This document is a point-in-time snapshot (measurements of 2026-11-27 and 2026-11-28, one RTX 3080 Ti, Node + Dawn /
 > Vulkan) of the split-K linear rebuilt as a split of the GEMM skeleton, against the reference GEMM: kernel time and
-> error. It is not a design source of truth: what runs is [spec/numerics.md](../spec/numerics.md#strategies-admitted-only-by-a-private-key),
+> error. It is not a design source of truth: what runs is [spec/numerics.md](../spec/numerics.md),
 > the kernel's contract is in `packages/runtime/src/kernels/linear-splitk.ts` and its checks in
 > `packages/runtime/tests/gpu_linear_splitk_test.ts`. The scripts are under `outputs/misc/splitk-recon-2026-11-28/`
 > (the design recon, `bench*.ts`), its `impl/` folder (this note, `bench-split.ts`) and its `review/` and `fix/`
