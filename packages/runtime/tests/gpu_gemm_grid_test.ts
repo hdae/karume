@@ -15,8 +15,9 @@
 // 2. A ladder whose steps carry the skeleton forms (`tb-un` and `tas-tb-un`, as a derivation may
 //    write it): for every weight storage under f32 compute and for matmul and bmm, on the same
 //    shapes, the output equals, word for word, the plain ladder's. The key that ran names the step's
-//    form where the kernel takes it (vec4 I/O) and no form on the scalar shape (N not a multiple of
-//    4), where codegen drops it.
+//    form where the kernel takes it (vec4 I/O) and no form on the scalar shapes (N not a multiple of
+//    4: one linear on a step with `tb-un`, one bmm on a step with `tas-tb-un`), where codegen drops
+//    it.
 //
 // Fault injection (recorded 2026-11-28 on an RTX 3080 Ti, Dawn / Vulkan): with the linear GEMM's
 // dispatch x axis taken from the M-bucket tile instead of the rule's (the key and WGSL kept), part 1
@@ -113,12 +114,16 @@ const LINEAR_SHAPES: readonly GemmShape[] = [
   { m: 136, n: 98, k: 64, batch: 1 },
 ];
 
-/** The bmm shapes: the batch on the grid's z axis, a short K among them. */
+/**
+ * The bmm shapes: the batch on the grid's z axis, a short K among them, and one scalar shape (N not
+ * a multiple of 4) on a step whose form is `tas-tb-un` in the forms' ladder.
+ */
 const BMM_SHAPES: readonly GemmShape[] = [
   { m: 64, n: 64, k: 128, batch: 16 },
   { m: 96, n: 72, k: 40, batch: 6 },
   { m: 300, n: 136, k: 64, batch: 2 },
   { m: 130, n: 100, k: 64, batch: 3 },
+  { m: 96, n: 66, k: 40, batch: 6 },
 ];
 
 /** A storage of the weight and the GEMM's compute. */
@@ -307,6 +312,12 @@ describe("the shapes of the GPU checks", () => {
       new Set(["tb-un", "tas-tb-un"]),
     );
     assertEquals(LINEAR_SHAPES.length - vec4.length, 1);
+  });
+
+  it("give the scalar bmm kernel one shape, on a step whose form it drops", () => {
+    const scalar = BMM_SHAPES.filter((shape) => !gemmUsesVec4(shape.k, shape.n));
+    assertEquals(scalar.length, 1);
+    assertEquals(gemmShapeGeometry(FORMS_PROFILE, scalar[0]).form, "tas-tb-un");
   });
 });
 
