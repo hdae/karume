@@ -99,7 +99,19 @@
         "kind": "typeAlias"
       },
       {
+        "name": "DeviceFacts",
+        "kind": "typeAlias"
+      },
+      {
         "name": "DeviceLostHandler",
+        "kind": "typeAlias"
+      },
+      {
+        "name": "DeviceSwitch",
+        "kind": "typeAlias"
+      },
+      {
+        "name": "DeviceSwitches",
         "kind": "typeAlias"
       },
       {
@@ -419,6 +431,10 @@
         "kind": "function"
       },
       {
+        "name": "applyDeviceSwitches",
+        "kind": "function"
+      },
+      {
         "name": "assertChunkBuckets",
         "kind": "function"
       },
@@ -436,6 +452,14 @@
       },
       {
         "name": "createSessionFromContainer",
+        "kind": "function"
+      },
+      {
+        "name": "deviceFacts",
+        "kind": "function"
+      },
+      {
+        "name": "deviceSwitches",
         "kind": "function"
       },
       {

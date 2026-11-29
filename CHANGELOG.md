@@ -68,6 +68,11 @@ measurements in `docs/research/`.
 
 ### Added
 
+- `@karume/runtime`: `deviceSwitches(options, device)` says which options a Session would run on a device that lacks a
+  feature a requested value needs — `linearCompute` / `attentionCompute` `"f16"` without `shader-f16` run as `"f32"`,
+  and `"a8"` without the WGSL dp4a language feature runs its integer dot product emulated — with each switch's warning.
+  `device` is `DeviceFacts`, plain data read from a `GpuContext` with `deviceFacts(gpu)`. `applyDeviceSwitches(gpu,
+  options)` derives them on a `GpuContext` and warns once per device and switch.
 - `@karume/runtime/tune`: the GEMV sweep times the device table's choices too (the profile its device resolves to, at
   `exact` and at `reorder`), in every candidate set and whatever a narrowing, the quick look or the case's M = 1 group
   says, and every reference once more after the rounds (a reference row's `retimedPerDispatch`, or `retimingUnread` —

@@ -97,6 +97,27 @@ A combination that breaks a requirement fails at Session construction. The strin
 `SESSION_OPTION_VALUES` (`@karume/runtime`), the reference value first: the accepted sets the check reads, which
 `@karume/models` reads too (the manifest reader keeps its own lists — `@karume/hub` does not depend on the runtime).
 
+## What a device switches
+
+A value whose kernels need a device feature the device lacks has a defined path to run on instead, toward the
+reference or with identical numbers:
+
+| Requested | The device lacks | Runs | Numbers |
+| --- | --- | --- | --- |
+| `linearCompute` or `attentionCompute` `"f16"` | the feature `shader-f16`, enabled | that option as `"f32"` | those of `"f32"` |
+| `linearCompute`, `convCompute` or `attentionCompute` `"a8"` | the WGSL language feature `packed_4x8_integer_dot_product` | the same value, its integer dot product emulated | identical |
+
+- **One derivation.** `deviceSwitches(options, device)` (`@karume/runtime`) returns the options a Session given `options`
+  runs on that device and the switches that made them, each with a key and a warning (what runs instead, what it costs,
+  what makes it go away): `"f16-without-shader-f16"` and `"a8-without-dp4a"`. Nothing switches → the options given, and
+  no switch. It reads only its arguments: `device` is `DeviceFacts`, plain data — the features the device enabled, its
+  WGSL language features, the measured subgroup lane mapping and the granted `maxComputeWorkgroupStorageSize` — that
+  `deviceFacts(gpu)` reads from a `GpuContext` (copies). Its rows are the table above; no other module keeps one
+  (`packages/runtime/src/runtime/device-switches.ts`).
+- **Once per device.** `applyDeviceSwitches(gpu, options)` derives the switches on `gpu`'s facts and gives each warning
+  through `console.warn` the first time its key is given on that device; later calls on the device with the same key are
+  silent, whoever calls.
+
 ## Fusions
 
 - A fusion that spans several ops applies only when its numbers meet the strictest level among those ops.

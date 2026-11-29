@@ -257,6 +257,16 @@ export type {
 export { attentionDeviceFacts } from "./src/runtime/attention-device.ts";
 export type { AttentionDeviceFacts } from "./src/runtime/attention-route.ts";
 /**
+ * The device switches: on a device that lacks a feature a requested value needs, the value runs
+ * on a defined path toward the reference, with one warning per device. `deviceSwitches` derives,
+ * from the requested options and the device's facts (`DeviceFacts`, plain data read from a
+ * `GpuContext` with `deviceFacts`), the options a Session on the device runs and each switch's
+ * warning; `applyDeviceSwitches` does it on a `GpuContext` and gives the warnings once per device
+ * and switch.
+ */
+export { applyDeviceSwitches, deviceFacts, deviceSwitches } from "./src/runtime/device-switches.ts";
+export type { DeviceFacts, DeviceSwitch, DeviceSwitches } from "./src/runtime/device-switches.ts";
+/**
  * The weight residency plan — a pure function determined by the graph alone, and the second
  * argument of {@link estimateGraphMemory}.
  *
