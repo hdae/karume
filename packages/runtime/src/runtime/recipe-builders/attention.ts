@@ -62,7 +62,14 @@ import {
   stridedWgsl,
 } from "../../codegen/strided.ts";
 import { type MaterialisedScoreStorage, scoreStorageBytes } from "../../kernels/score-storage.ts";
-import { type AttentionRoute, attentionRoute, type AttentionSeats } from "../attention-route.ts";
+import {
+  ATTENTION_ONLINE_FALLBACK_KEY,
+  attentionOnlineFallbackWarning,
+  type AttentionRoute,
+  attentionRoute,
+  type AttentionSeats,
+  decideAttentionRoute,
+} from "../attention-route.ts";
 import { attentionBand, attentionScale, numel, stateWindow } from "../../ops.ts";
 import { gemmTileM, gemmTileN } from "../../kernels/gemm-geometry.ts";
 import { I8A8_PACK, type I8a8Geometry, i8a8TileM, i8a8TileN } from "../../kernels/i8a8-geometry.ts";
@@ -146,6 +153,7 @@ import {
 import { slotStateStorage } from "../../kernels/state-storage.ts";
 import { stateStatsPvKey, stateStatsPvWgsl } from "../../kernels/state-attention-stats-pv.ts";
 import type { StorageRoles } from "../../gpu/pipeline-cache.ts";
+import { RUNTIME_INTERNAL } from "../../gpu/device.ts";
 import type { ComputePrecision } from "../session-types.ts";
 import type { RecipeBuildFace, StateBuildContext } from "../recipe-builder.ts";
 import { PARAMS_STORAGE_USAGE, PARAMS_UNIFORM_USAGE } from "./params-usage.ts";
@@ -754,7 +762,8 @@ export const buildAttention = async (
   // (ADR 0058 decision 3 — detected by the family check's full-eligibility check).
   // MUST: do not write the decision back here (the acceptance-set tests go through the same
   // function, so the decisions cannot drift apart).
-  const route = attentionRoute(face.state, depth, cols, face.state.attentionDevice);
+  const decision = decideAttentionRoute(face.state, depth, cols, face.state.attentionDevice);
+  const route = decision.route;
 
   // The additive mask (an optional fourth input — the contract is in src/ops.ts). An axis of ①'s
   // epilogue only; to ②③ it looks like "S is already masked".
@@ -783,6 +792,19 @@ export const buildAttention = async (
     },
   );
   if (violation !== undefined) throw new ExecutionError(violation);
+  // The online kernel was asked for and the shape is its own, but the device holds neither of its
+  // forms: the numbers become the three dispatches', so this is told once per device (rule (iii) of
+  // the device-driven choices — SPEC: docs/spec/numerics.md#the-online-attention-without-room-for-it).
+  // MUST: only here, the Session's recipe derivation. The estimate, the fusion pass, the tune benches
+  // and the applicability check read the same route through `attentionRoute` and tell nothing; a
+  // shape the kernel does not take stays silent (the input decides), and `wg` replacing `sg32` is
+  // no fallback (identical words, the key shows it).
+  if (decision.onlineFallback === "device") {
+    face.state.gpu[RUNTIME_INTERNAL].warnOnce(
+      ATTENTION_ONLINE_FALLBACK_KEY,
+      attentionOnlineFallbackWarning(depth, face.state.attentionDevice),
+    );
+  }
 
   // The online kernel (`attentionScoreStorage: "none"` — ADR 0132): the route chose it for this
   // shape and device, so S is never materialised and none of the three dispatches below run. The

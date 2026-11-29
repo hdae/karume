@@ -148,6 +148,24 @@ emulated when that misses) against a known answer, once per device (`decideAtten
 A Session that is not a8, or that forces the variant with the test-only `I8A8_DOT`, runs no canary. Linear and conv3d a8
 choose dp4a or the emulation from the WGSL language feature alone; the canary does not cover them.
 
+### The online attention without room for it
+
+`attentionScoreStorage: "none"` runs the online kernel at an attention whose head depth it takes (D = 64 or 128), in
+one of two forms that give identical words: the subgroup form `sg32` where the device has usable subgroups (the
+features `subgroups` and `subgroup-size-control` enabled, the WGSL language feature `subgroup_id` and the measured
+linear lane mapping) and its tiles fit `maxComputeWorkgroupStorageSize`, else the workgroup-memory form `wg` where its
+tiles and scratch fit. Which form ran shows only in the pipeline keys (`:sg32` / `:wg`); nothing is told.
+
+| The online kernel does not run because | That attention runs | Told once per device |
+| --- | --- | --- |
+| the device holds neither form (at D = 128 `sg32` declares 31,232 B and `wg` 35,328 B, so a device without usable subgroups and a 32 KiB limit) | the three dispatches of `attentionCompute: "a8"`, with S in f32 | `"attention-online-fallback"`: the depth, both forms' bytes and the device's limit |
+| the kernel does not take the shape (D is not 64 or 128) | the same three dispatches | — (the input decides) |
+
+The decision, and its reason, is `decideAttentionRoute` (`packages/runtime/src/runtime/attention-route.ts`). The
+Session tells the device's fallback when it first builds such an attention; the memory estimate, the fusion pass, the
+tune benches and the applicability check read the same route and tell nothing. `deviceSwitches` does not report it: it
+depends on the graph's head depths, not on the options alone.
+
 ## Fusions
 
 - A fusion that spans several ops applies only when its numbers meet the strictest level among those ops.

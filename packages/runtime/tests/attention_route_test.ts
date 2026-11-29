@@ -5,12 +5,14 @@
  * of score-storage.ts; this file pins that spec from the outside.
  */
 
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals } from "@std/assert";
 import { describe, it } from "vite-plus/test";
 import {
   type AttentionDeviceFacts,
+  attentionOnlineFallbackWarning,
   attentionRoute,
   type AttentionSeats,
+  decideAttentionRoute,
   readAttentionDeviceFacts,
 } from "../src/runtime/attention-route.ts";
 
@@ -297,5 +299,114 @@ describe("attentionRoute: the online kernel (attentionScoreStorage 'none' — AD
         false,
       );
     }
+  });
+});
+
+describe("decideAttentionRoute: why an online request runs the three dispatches (ADR 0147 decision 8)", () => {
+  const A8_NONE: AttentionSeats = { attentionCompute: "a8", attentionScoreStorage: "none" };
+  /** A 32 KiB device without subgroups (D3D12 / Metal outside Chrome): at D = 128 neither form fits. */
+  const PORTABLE_32K: AttentionDeviceFacts = {
+    subgroups: false,
+    maxComputeWorkgroupStorageSize: 32768,
+  };
+  const SUBGROUPS_48K: AttentionDeviceFacts = {
+    subgroups: true,
+    maxComputeWorkgroupStorageSize: 49152,
+  };
+  const PORTABLE_48K: AttentionDeviceFacts = {
+    subgroups: false,
+    maxComputeWorkgroupStorageSize: 49152,
+  };
+
+  it("names the device when the kernel takes the shape and neither form fits (D = 128 on 32 KiB without subgroups)", () => {
+    assertEquals(decideAttentionRoute(A8_NONE, 128, 512, PORTABLE_32K), {
+      route: { qk: "i8a8", pv: "i8a8", score: "f32" },
+      onlineFallback: "device",
+    });
+    // N % 4 != 0: the three dispatches drop ③PV to dense as well; the reason is still the device
+    assertEquals(decideAttentionRoute(A8_NONE, 128, 1089, PORTABLE_32K), {
+      route: { qk: "i8a8", pv: "dense", score: "f32" },
+      onlineFallback: "device",
+    });
+    // With subgroups, a limit below the subgroup form's 31,232 B holds neither form either
+    assertEquals(
+      decideAttentionRoute(A8_NONE, 128, 512, {
+        subgroups: true,
+        maxComputeWorkgroupStorageSize: 31231,
+      }).onlineFallback,
+      "device",
+    );
+  });
+
+  it("names the shape when the kernel does not take the depth, whatever the device holds", () => {
+    for (const depth of [32, 66, 96, 192, 256]) {
+      for (const device of [SUBGROUPS_48K, PORTABLE_48K, PORTABLE_32K]) {
+        assertEquals(
+          decideAttentionRoute(A8_NONE, depth, 512, device).onlineFallback,
+          "shape",
+          `D=${depth} ${JSON.stringify(device)}`,
+        );
+      }
+    }
+  });
+
+  it("gives no reason where the online kernel runs, in either form (wg in place of sg32 is not a fallback)", () => {
+    const sg32 = decideAttentionRoute(A8_NONE, 128, 512, SUBGROUPS_48K);
+    assertEquals(sg32.route.online, "sg32");
+    assert(!("onlineFallback" in sg32), JSON.stringify(sg32));
+    const wg = decideAttentionRoute(A8_NONE, 128, 512, PORTABLE_48K);
+    assertEquals(wg.route.online, "wg");
+    assert(!("onlineFallback" in wg), JSON.stringify(wg));
+  });
+
+  it("gives no reason to seats that do not ask for the online kernel, on a device that would refuse it", () => {
+    for (const seats of [
+      { attentionCompute: "a8", attentionScoreStorage: "f16" },
+      { attentionCompute: "a8", attentionScoreStorage: "f32" },
+      { attentionCompute: "f32", attentionScoreStorage: "none" },
+      { attentionCompute: "f16", attentionScoreStorage: "none" },
+      { attentionCompute: "f32", attentionScoreStorage: "f32" },
+    ] as const satisfies readonly AttentionSeats[]) {
+      const decision = decideAttentionRoute(seats, 128, 512, PORTABLE_32K);
+      assert(
+        !("onlineFallback" in decision),
+        `${JSON.stringify(seats)}: ${JSON.stringify(decision)}`,
+      );
+    }
+  });
+
+  it("warns with the depth, both forms' bytes, the device's limit and the ways out", () => {
+    const message = attentionOnlineFallbackWarning(128, PORTABLE_32K);
+    for (const part of [
+      'attentionScoreStorage "none"',
+      "head depth 128",
+      'the three dispatches of attentionCompute "a8", with S stored in f32',
+      "31232 B",
+      "usable 32-lane subgroups, which this device does not have",
+      "35328 B",
+      "the device grants 32768 B",
+      'acquireGpu({ subgroups: "available" })',
+      "set attentionScoreStorage to 'f32'",
+    ]) {
+      assert(message.includes(part), `missing ${JSON.stringify(part)}:\n${message}`);
+    }
+  });
+
+  it("offers the subgroup form only where the device lacks subgroups and its limit holds that form", () => {
+    // Subgroups present, a limit below both forms: no subgroup advice
+    const subgroups = attentionOnlineFallbackWarning(128, {
+      subgroups: true,
+      maxComputeWorkgroupStorageSize: 16384,
+    });
+    assert(!subgroups.includes("acquireGpu"), subgroups);
+    assert(!subgroups.includes("does not have"), subgroups);
+    // No subgroups at the 16 KiB core default: the subgroup form would not fit either
+    const core = attentionOnlineFallbackWarning(128, {
+      subgroups: false,
+      maxComputeWorkgroupStorageSize: 16384,
+    });
+    assert(!core.includes("acquireGpu"), core);
+    assert(core.includes("does not have"), core);
+    assert(core.includes("set attentionScoreStorage to 'f32'"), core);
   });
 });

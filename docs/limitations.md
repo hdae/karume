@@ -241,7 +241,8 @@ masked, so the padding never reaches the output (the key `…:kpad` — ADR 0132
 devices that offer neither form (no subgroups and a 32 KiB limit — today Firefox and Safari on
 D3D12 / Metal; any device at the 16 KiB core default) run the three dispatches of
 `attentionCompute: "a8"` with S in f32 instead — the route shows it in the pipeline keys and the
-full-eligibility check of the census turns red. On those three dispatches ③PV's i8a8 still needs
+full-eligibility check of the census turns red; where the device is the reason, the Session also warns once per device
+(the shape's fallback is silent — [spec](spec/numerics.md#the-online-attention-without-room-for-it)). On those three dispatches ③PV's i8a8 still needs
 `N % 4 == 0` (the next section). The mask and GQA are rejected as for a8. The weights are quantised
 against a running row maximum, so the output is not the three-pass a8 output bit for bit (class Q:
 within the P̃-lattice error model — the same 1/127 grid as the ③PV above).

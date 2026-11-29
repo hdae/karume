@@ -5,7 +5,9 @@
  * a8 (`attentionCompute`) and s16 (`attentionScoreStorage`) fall back silently to the f32 route only
  * for the stages whose shape conditions are not met (ADR 0030 decision 5 / ADR 0058 decision 3).
  * The online kernel (`attentionScoreStorage: "none"` — ADR 0132) falls back to the three dispatches
- * of a8 with S in f32 when the shape or the device does not admit it.
+ * of a8 with S in f32 when the shape or the device does not admit it; {@link decideAttentionRoute}
+ * says which of the two, and Session construction's recipe derivation alone tells the device's
+ * fallback, once per device (SPEC: docs/spec/numerics.md#the-online-attention-without-room-for-it).
  * Recipe derivation (`buildAttention` in recipe-builders/attention.ts) and the tests that run a
  * family's acceptance set call the **same function** — writing the decision twice lets one copy move
  * alone, and "eligible in the tests, fallen back at run time" happens silently.
@@ -134,8 +136,56 @@ const onlineReduce = (
 };
 
 /**
+ * Why an attention whose seats ask for the online kernel (`attentionCompute: "a8"` ×
+ * `attentionScoreStorage: "none"`) runs the three dispatches instead: `"shape"` = the kernel does
+ * not take the shape (`attentionOnlineI8a8Eligible` — the input decides, a silent shape fallback);
+ * `"device"` = it takes the shape and the device holds neither of its reduction forms (the device
+ * decides — rule (iii) of the device-driven choices, ADR 0147 decision 8: told once per device).
+ */
+export type AttentionOnlineFallback = "shape" | "device";
+
+/** What {@link decideAttentionRoute} decides: the route, and why the online kernel did not run. */
+export type AttentionRouteDecision = {
+  readonly route: AttentionRoute;
+  /**
+   * Present only when the seats ask for the online kernel and the route is the three dispatches.
+   * MUST: `wg` replacing `sg32` is not a fallback — the two forms give identical words and show only
+   * in the pipeline key (`:sg32` / `:wg`).
+   */
+  readonly onlineFallback?: AttentionOnlineFallback;
+};
+
+/**
+ * {@link attentionRoute}, with the reason the online kernel did not run where the seats ask for it.
+ * The one decision: {@link attentionRoute} is its route.
+ */
+export const decideAttentionRoute = (
+  seats: AttentionSeats,
+  depth: number,
+  cols: number,
+  device: AttentionDeviceFacts,
+): AttentionRouteDecision => {
+  const i8a8 = seats.attentionCompute === "a8";
+  const asksOnline = seats.attentionScoreStorage === "none" && i8a8;
+  const eligible = asksOnline && attentionOnlineI8a8Eligible(depth, cols);
+  const online = eligible ? onlineReduce(depth, device) : undefined;
+  if (online !== undefined) {
+    const keyWords = device.onlineKeyWords ?? attentionOnlineKeyWords(cols);
+    return { route: { qk: "i8a8", pv: "i8a8", score: "none", online, keyWords } };
+  }
+  const route: AttentionRoute = {
+    qk: i8a8 && attentionQkI8a8Eligible(depth) ? "i8a8" : "dense",
+    pv: i8a8 && attentionPvI8a8Eligible(cols) ? "i8a8" : "dense",
+    score:
+      seats.attentionScoreStorage === "f16" && attentionScoreUsesF16(depth, cols) ? "f16" : "f32",
+  };
+  if (!asksOnline) return { route };
+  return { route, onlineFallback: eligible ? "device" : "shape" };
+};
+
+/**
  * Decides, from the requested options and the shape (`depth` = D, `cols` = key length N), the route
- * each stage actually runs.
+ * each stage actually runs (the route of {@link decideAttentionRoute}).
  *
  * - i8a8: MUST: eligibility is decided **independently per stage**. ① packs q / k along D and ③
  *   packs P̃ / Vᵀ along N, so the conditions differ too (shapes that meet neither and shapes that
@@ -163,22 +213,39 @@ export const attentionRoute = (
   depth: number,
   cols: number,
   device: AttentionDeviceFacts,
-): AttentionRoute => {
-  const i8a8 = seats.attentionCompute === "a8";
-  const online =
-    seats.attentionScoreStorage === "none" && i8a8 && attentionOnlineI8a8Eligible(depth, cols)
-      ? onlineReduce(depth, device)
-      : undefined;
-  if (online !== undefined) {
-    const keyWords = device.onlineKeyWords ?? attentionOnlineKeyWords(cols);
-    return { qk: "i8a8", pv: "i8a8", score: "none", online, keyWords };
-  }
-  return {
-    qk: i8a8 && attentionQkI8a8Eligible(depth) ? "i8a8" : "dense",
-    pv: i8a8 && attentionPvI8a8Eligible(cols) ? "i8a8" : "dense",
-    score:
-      seats.attentionScoreStorage === "f16" && attentionScoreUsesF16(depth, cols) ? "f16" : "f32",
-  };
+): AttentionRoute => decideAttentionRoute(seats, depth, cols, device).route;
+
+/**
+ * The once-per-device key of the online attention's device fallback (the unit = "this device holds
+ * neither form of the online kernel at a depth it takes").
+ */
+export const ATTENTION_ONLINE_FALLBACK_KEY = "attention-online-fallback";
+
+/**
+ * The warning of an online attention that runs the three dispatches because the device holds
+ * neither reduction form at head depth `depth` (an {@link AttentionRouteDecision} with
+ * `onlineFallback: "device"`). The wording follows the device switches' warnings
+ * (device-switches.ts): what runs instead, what it costs, and what makes it go away — the way to
+ * the subgroup form only where the device's limit holds that form's tiles.
+ */
+export const attentionOnlineFallbackWarning = (
+  depth: number,
+  device: AttentionDeviceFacts,
+): string => {
+  const subgroupBytes = attentionOnlineI8a8WorkgroupStorageBytes(depth, "sg32");
+  const limit = device.maxComputeWorkgroupStorageSize;
+  return (
+    `@karume/runtime: this device holds neither form of the online attention (attentionScoreStorage "none") at head depth ${depth}, so\n` +
+    `  that attention runs the three dispatches of attentionCompute "a8", with S stored in f32.\n` +
+    `  The subgroup form needs ${subgroupBytes} B of workgroup storage` +
+    `${device.subgroups ? "" : " and usable 32-lane subgroups, which this device does not have"},` +
+    ` the workgroup-memory form ${attentionOnlineI8a8WorkgroupStorageBytes(depth, "wg")} B; the device grants ${limit} B.\n` +
+    `The numbers are those of the three-dispatch a8 attention, not the online kernel's, and S takes memory again.\n` +
+    (!device.subgroups && subgroupBytes <= limit
+      ? `To run the online kernel, acquire the device with acquireGpu({ subgroups: "available" }) on an adapter that has subgroups.\n`
+      : "") +
+    `To choose the three dispatches yourself, and drop this warning, set attentionScoreStorage to 'f32'.`
+  );
 };
 
 /**

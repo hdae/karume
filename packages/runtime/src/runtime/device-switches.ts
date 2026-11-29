@@ -13,6 +13,10 @@
  * once. One row more is Session construction's alone: a8 attention after the attention canary's
  * untrusted verdict, a measurement rather than a device fact ({@link applySessionDeviceSwitches}).
  *
+ * NOTE: the online attention's fallback to the three dispatches is not a row here: it is decided per
+ * attention, by its head depth and the device (`decideAttentionRoute` in attention-route.ts, the one
+ * source of that route), and the recipe derivation tells it under its own once-per-device key.
+ *
  * A refusal does not depend on the device: Session construction keeps the requested values
  * (`SessionState.requestedSeats`) and the refusals of a combination no kernel implements read them,
  * not the switched ones.

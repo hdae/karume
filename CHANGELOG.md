@@ -226,6 +226,11 @@ measurements in `docs/research/`.
   or GQA is still refused. A device whose dot4I8Packed misses the known answer while the emulation matches it now warns
   once that a8 attention runs emulated. `runAttentionRouteBench` (`@karume/runtime/tune`) still fails with a
   `GpuFeatureError` on such a device: there is no integer route to time.
+- `@karume/runtime`: a Session with `attentionScoreStorage: "none"` warns once per device when an attention the online
+  kernel takes (head depth 64 or 128) runs the three a8 dispatches with S in f32 because the device holds neither of
+  the kernel's forms (at depth 128: less than 35,328 B of workgroup storage without usable subgroups, as on 32 KiB
+  devices, or less than 31,232 B with them). The route does not change. A depth the kernel does not take still falls back silently, and the
+  workgroup-memory form replacing the subgroup form (identical output) is still told only by the pipeline key.
 - `@karume/runtime/tune`: `deriveLinearGemvChoices` adopts from one steady record. A record is steady when at least 20
   of its groups have a baseline spread and at most 20 % of those spread beyond ×1.05 (`gemvSteadiness`). A shape a
   steady record measured is decided by the rule of one steady record: at M = 1 a candidate's gain over the default's

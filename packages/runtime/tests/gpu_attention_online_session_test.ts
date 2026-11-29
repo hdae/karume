@@ -17,7 +17,10 @@
 //   (vi)  a geometry profile that chooses the tiled key axis (an injected copy of this device's table
 //         with `attentionOnline` — ADR 0132 addendum 2026-11-12) runs `…:ktile` with the tiled
 //         producer at every N, Uint32-identical to the same table without the field and to the raw
-//         kernel in N's own form.
+//         kernel in N's own form;
+//   (vii) a device that holds neither form at D = 128 (32 KiB of workgroup storage, no subgroups)
+//         runs the three a8 dispatches with S in f32, bit-identical to the a8 Session, and warns
+//         once across two Sessions (ADR 0147 decision 8, rule (iii)).
 //
 // The census's key-axis form is the route's (`attentionRoute` on `attentionDeviceFacts(gpu)`), so on a
 // device whose embedded table chooses `tiled` cases (i)–(v) check that form against the raw kernel
@@ -30,7 +33,7 @@
 import { describe, it } from "vite-plus/test";
 import { assert, assertEquals } from "@std/assert";
 import { RunArena } from "../src/gpu/arena.ts";
-import { acquireGpu, type GpuContext } from "../src/gpu/device.ts";
+import { acquireGpu, type GpuContext, LIMIT_CAPS } from "../src/gpu/device.ts";
 import { PipelineCache } from "../src/gpu/pipeline-cache.ts";
 import { SubmitScheduler } from "../src/gpu/submit.ts";
 import {
@@ -409,6 +412,22 @@ const expectedForm = (gpu: GpuContext, shape: Shape): OnlineForm | undefined => 
     : { reduce: route.online, keyWords: route.keyWords };
 };
 
+/** Replaces `console.warn` around `body` and always restores it (returns the emitted text as is). */
+const captureWarnings = async <T>(
+  body: () => Promise<T>,
+): Promise<{ readonly value: T; readonly warnings: readonly string[] }> => {
+  const original = console.warn;
+  const warnings: string[] = [];
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map((arg) => String(arg)).join(" "));
+  };
+  try {
+    return { value: await body(), warnings };
+  } finally {
+    console.warn = original;
+  }
+};
+
 describe.skipIf(!GPU_AVAILABLE)("online int8 attention through the Session (ADR 0132)", () => {
   const ELIGIBLE: Shape = { b: 1, h: 2, m: 150, n: 200, d: 128 };
 
@@ -597,5 +616,49 @@ describe.skipIf(!GPU_AVAILABLE)("online int8 attention through the Session (ADR 
         `N=${shape.n} D=${shape.d}: tiled vs N's own form`,
       ),
     );
+  });
+
+  it("(vii) a device that holds neither form at D = 128 runs the three a8 dispatches and warns once", async () => {
+    // 32 KiB without subgroups (none are requested by default) — the device Firefox and Safari give
+    // on D3D12 / Metal: the workgroup-memory form's 35,328 B do not fit
+    const gpu = await acquireGpu({ [LIMIT_CAPS]: { maxComputeWorkgroupStorageSize: 32768 } });
+    try {
+      assertEquals(expectedForm(gpu, ELIGIBLE), undefined, "the route keeps the online kernel off");
+      const inputs = makeInputs(ELIGIBLE);
+      const { value: runs, warnings } = await captureWarnings(async () => [
+        await runSession(gpu, ELIGIBLE, inputs, ONLINE),
+        await runSession(gpu, ELIGIBLE, inputs, ONLINE),
+      ]);
+      const told = warnings.filter((text) => text.includes("neither form of the online attention"));
+      assertEquals(told.length, 1, `one warning across two Sessions:\n${warnings.join("\n---\n")}`);
+      assert(told[0]?.includes("head depth 128"), told[0]);
+      assert(told[0]?.includes("the device grants 32768 B"), told[0]);
+      const a8 = await runSession(gpu, ELIGIBLE, inputs, A8);
+      runs.forEach((run, index) => {
+        const where = `Session ${index + 1}`;
+        const keys = run.census.map((row) => row.key).join(" / ");
+        assertEquals(
+          countDispatches(run.census, (key) => familyOf(key) === ONLINE_FAMILY),
+          0,
+          `${where}: no online dispatch — ${keys}`,
+        );
+        for (const family of THREE_PASS_FAMILIES) {
+          assertEquals(
+            countDispatches(run.census, (key) => familyOf(key) === family),
+            1,
+            `${where}: ${family} — ${keys}`,
+          );
+        }
+        // The pipelines of the a8 Session (①③ i8a8, S in f32 — no ':s16')
+        assertEquals(
+          run.census.map((row) => row.key),
+          a8.census.map((row) => row.key),
+          where,
+        );
+        assertBitIdentical(run.output, a8.output, `${where}: 'none' vs a8`);
+      });
+    } finally {
+      gpu.destroy();
+    }
   });
 });
