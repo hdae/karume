@@ -32,10 +32,10 @@ import type {
   FromPretrainedHubOptions,
   gemma,
   Rgb8Image,
+  SessionSettingChoice,
   SessionSettingChoices,
   SessionSettingChoicesFetchOptions,
   SessionSettingReceiver,
-  SessionSettingChoice,
   SessionSettingVerdict,
   SessionSettings,
 } from "../mod.ts";
@@ -142,16 +142,16 @@ test("barrel: the shared types are exported flat", () => {
   };
   const setting: SessionSettingChoice = { key: "linearCompute", values: [verdict] };
   const receiver: SessionSettingReceiver = { role: "model", receives: "all" };
-  const answer: SessionSettingChoices = {
+  // The type check is the check: an assertion on this literal would compare it with itself.
+  ({
     model: "m",
     quant: "q",
     declared: settings,
     sessions: [receiver],
     settings: [setting],
-  };
+  }) satisfies SessionSettingChoices;
   const fetchOptions: SessionSettingChoicesFetchOptions = { components: { model: source } };
   const query: gemma.SessionSettingChoicesOptions = { ...fetchOptions, speculative: {} };
-  assertEquals(answer.settings[0].values[0].places, [{ role: "model", count: 1 }]);
   assertEquals(Object.keys(query), ["components", "speculative"]);
   assertEquals(Object.keys(hub), []);
   assertEquals(components.components?.["model"], source);
