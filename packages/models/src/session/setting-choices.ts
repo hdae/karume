@@ -6,7 +6,9 @@
  *
  * A value's verdict is that of the preset's declaration with this one setting set to this value
  * (plus the settings the value needs beside it — {@link CANDIDATES}), exactly as a load given that
- * one setting would judge it: accepted, or refused with admission's text without its subject.
+ * one setting would judge it: accepted, or refused with admission's text without its subject. A
+ * family's own rule on a caller's settings, which its load throws first, refuses first
+ * ({@link SettingsJudgement.familyRefusal}).
  *
  * Not reported: whether a device would switch a value to another path (a device's features are not
  * read; the switches of a missing feature are not built). `numerics` has no verdict: a level admits
@@ -305,7 +307,7 @@ const verdictOf = (
  * MUST: the answer shares no object with anything else. Its parts are read from the family's routing
  * table (`receives`), the candidates' companions and the manifest's declaration, so a caller that
  * edited an answer would otherwise edit what later queries and loads read; the answer is a deep copy
- * (`structuredClone`, which also fails loudly on anything that is not plain data).
+ * (`structuredClone`).
  */
 export const sessionSettingChoicesOf = (
   preset: { readonly model: string; readonly quant: string },
