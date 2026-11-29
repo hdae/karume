@@ -168,7 +168,7 @@ import {
   toAcquireGpuOptions,
 } from "../session/gpu-features.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
-import { assertNoFlatSessionSettings, type SessionSettings } from "../session/options.ts";
+import { type SessionSettings, sessionSettingsOf } from "../session/options.ts";
 import type { SessionSettingChoices } from "../session/setting-choices.ts";
 import {
   type FromPretrainedComponentOptions,
@@ -420,8 +420,10 @@ export type PipelineOptions = {
    * shader-f16; a GPU acquired by the pipeline gets the requirement added, and a shared GPU (`gpu`)
    * without it fails before the weights are fetched.
    *
-   * A setting given as an option of its own beside `session` (the form before they moved under it)
-   * is refused as a `ModelInputError` naming `session.<key>`.
+   * A setting given as an option of its own beside `session` (refused naming `session.<key>`), a
+   * `session` that is not a plain object, and a key of it that is not a setting are refused as a
+   * `ModelInputError` before anything is fetched. The object is read once: every later step reads
+   * a copy of the settings.
    */
   readonly session?: SessionSettings;
 };
@@ -1045,7 +1047,8 @@ export class Pipeline {
     ref: string | HubRepoRef | DistributionSource,
     options: FromPretrainedOptions = {},
   ): Promise<Pipeline> {
-    assertNoFlatSessionSettings(options, "irodori.Pipeline.fromPretrained");
+    // Every later step reads the settings from this copy, never from the caller's `session`.
+    const session = sessionSettingsOf(options, "irodori.Pipeline.fromPretrained");
     const source = toManifestSource(
       ref,
       "irodori.Pipeline.fromPretrained",
@@ -1062,7 +1065,7 @@ export class Pipeline {
         ? {}
         : { onRunDiagnostics: options.onRunDiagnostics }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
-      ...(options.session === undefined ? {} : { session: options.session }),
+      session,
     };
     const { selection, componentKeys, admit } = irodoriLoad(loaded, buildOptions);
     // The family checks run in the admission hook (before the weight parts are fetched —
@@ -1132,13 +1135,17 @@ export class Pipeline {
    * with a single-form key fails loudly (the receiving implementation is the one in
    * `src/hub/components.ts`).
    */
-  static async fromAssets(input: Assets, options: PipelineOptions = {}): Promise<Pipeline> {
+  static async fromAssets(input: Assets, given: PipelineOptions = {}): Promise<Pipeline> {
     // MUST: the entry abort check comes **before** the containers are opened (the same one as the
     // entry of `admitIrodori`, moved forward). The receiver **opens every component first** in
     // order to return a synchronous supplier, so without this an already aborted call would open
     // 9 containers before failing.
-    options.signal?.throwIfAborted();
-    assertNoFlatSessionSettings(options, "irodori.Pipeline.fromAssets");
+    given.signal?.throwIfAborted();
+    // Every later step reads the settings from this copy, never from the caller's `session`.
+    const options: PipelineOptions = {
+      ...given,
+      session: sessionSettingsOf(given, "irodori.Pipeline.fromAssets"),
+    };
     const open = await assetOpener(input.assets);
     const admitted = await admitIrodori(input.manifest, open, options);
     return new Pipeline(await buildIrodoriState(admitted, input.assets, open, options));

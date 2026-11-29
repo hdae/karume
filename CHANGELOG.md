@@ -25,7 +25,8 @@ measurements in `docs/research/`.
   removed (Gemma: `numerics`, `linearCompute`, `packedStaticQuantize`, `integerGemv`, `fullStateStorage`; Anima:
   `linearCompute`, `numerics`, `attentionCompute`, `attentionScoreStorage`; Irodori: `linearCompute`, `numerics`), and
   one still given beside `session` is refused with a `ModelInputError` naming `session.<key>` before anything is
-  fetched. Gemma's `fullStateStorage` is now composed and judged with the other settings, so its refusal names the
+  fetched; so are a `session` that is not a plain object and a key of it that is not a setting. The caller's `session`
+  is read once, into a copy every later step reads. Gemma's `fullStateStorage` is now composed and judged with the other settings, so its refusal names the
   quant like theirs (`gemma.Pipeline.fromPretrained: quant 'i4': fullStateStorage "f16" cannot run on 'model': …`).
   `SessionOverrides` (an internal type) is replaced by `SessionSettings`.
 

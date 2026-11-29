@@ -1,8 +1,9 @@
 // The settings a caller gives a pipeline's Sessions (`SessionSettings`, the `session` option of
 // Gemma 4, Anima and Irodori): the type covers every numerics option of the runtime's
 // `SessionOptions`, every key reaches a Session through the one mapping and is checked by the one
-// value gate, and a key given as an option of its own beside `session` (the form before the settings
-// moved under it) is refused before anything is fetched. No GPU, no asset.
+// value gate; a key given as an option of its own beside `session`, a `session` that is not a plain
+// object and a key of it that is not a setting are refused before anything is fetched; and the
+// entry reads the caller's object once, into a copy every later step reads. No GPU, no asset.
 
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { describe, it } from "vite-plus/test";
@@ -18,6 +19,7 @@ import {
   assertNoFlatSessionSettings,
   composeSessionOptions,
   type SessionSettings,
+  sessionSettingsOf,
   sessionSpecOptions,
 } from "../src/session/options.ts";
 
@@ -110,6 +112,108 @@ describe("assertNoFlatSessionSettings", () => {
   });
 });
 
+/** The names of the settings as the refusal of an unknown key lists them. */
+const SETTING_NAMES =
+  "numerics / linearCompute / convCompute / attentionCompute / attentionScoreStorage / fullStateStorage / packedStaticQuantize / integerGemv";
+
+describe("sessionSettingsOf", () => {
+  it("returns no setting for an absent session, and a fresh object equal to the settings given", () => {
+    assertEquals(sessionSettingsOf({}, "test"), {});
+    const copy = sessionSettingsOf({ session: EVERY_SETTING }, "test");
+    assertEquals(copy, EVERY_SETTING);
+    assert(copy !== EVERY_SETTING && copy.numerics !== EVERY_SETTING.numerics);
+  });
+
+  /**
+   * Each setting, and each field of `numerics` and of its `ops`, is read once: a getter that
+   * answers otherwise on a second read cannot reach a later step. Fault: copy `numerics` by
+   * reference — the copy's level reads `"exact"` (the getter's second answer).
+   */
+  it("reads each setting, and numerics one level down, once", () => {
+    const reads = { linearCompute: 0, level: 0, linear: 0 };
+    const ops = {
+      get linear() {
+        reads.linear += 1;
+        return reads.linear === 1 ? "reorder" : "exact";
+      },
+    };
+    const numerics = {
+      get level() {
+        reads.level += 1;
+        return reads.level === 1 ? "reorder" : "exact";
+      },
+      ops,
+    };
+    const session: SessionSettings = {
+      get linearCompute() {
+        reads.linearCompute += 1;
+        return reads.linearCompute === 1 ? "a8" : "f16";
+      },
+      numerics,
+    };
+    const copy = sessionSettingsOf({ session }, "test");
+    assertEquals(reads, { linearCompute: 1, level: 1, linear: 1 });
+    assertEquals(copy, {
+      linearCompute: "a8",
+      numerics: { level: "reorder", ops: { linear: "reorder" } },
+    });
+    assertEquals(reads, { linearCompute: 1, level: 1, linear: 1 });
+  });
+
+  it("keeps a numerics that is not an object as it is, for the value check to refuse", () => {
+    for (const numerics of [null, "reorder", ["reorder"]]) {
+      assertEquals(
+        sessionSettingsOf(withKey("session", withKey("numerics", numerics)), "test"),
+        withKey("numerics", numerics),
+      );
+    }
+  });
+
+  it("refuses a session that is not a plain object, naming what was given", () => {
+    for (const [session, given] of [
+      [null, "null"],
+      ["a8", "a string"],
+      [1, "a number"],
+      [[{ linearCompute: "a8" }], "an array"],
+      [new Map([["linearCompute", "a8"]]), "an object that is not a plain object"],
+    ] as const) {
+      assertThrows(
+        () => sessionSettingsOf(withKey("session", session), "test"),
+        ModelInputError,
+        `test: session must be a plain object of settings (got ${given})`,
+      );
+    }
+    // An object without a prototype is plain.
+    const bare: SessionSettings = Object.create(null);
+    assertEquals(sessionSettingsOf({ session: bare }, "test"), {});
+  });
+
+  it("refuses a key that is not a setting, naming each one", () => {
+    assertThrows(
+      () => sessionSettingsOf(withKey("session", { linearComptue: "a8" }), "test"),
+      ModelInputError,
+      `test: session.linearComptue is not a setting (the settings: ${SETTING_NAMES})`,
+    );
+    assertThrows(
+      () =>
+        sessionSettingsOf(
+          withKey("session", { linearCompute: "a8", quant: "i4", [Symbol("tag")]: true }),
+          "test",
+        ),
+      ModelInputError,
+      `test: session.quant / session.Symbol(tag) are not settings (the settings: ${SETTING_NAMES})`,
+    );
+  });
+
+  it("refuses a setting beside session first", () => {
+    assertThrows(
+      () => sessionSettingsOf({ ...withKey("linearCompute", "a8"), session: {} }, "test"),
+      ModelInputError,
+      "test: linearCompute is not an option of its own (pass session.linearCompute)",
+    );
+  });
+});
+
 /**
  * A fetch that counts the requests and refuses them, so the refusal is shown to come before any.
  */
@@ -127,47 +231,92 @@ const refusingFetch = (): { readonly fetch: typeof fetch; readonly requests: () 
 const JUNK = new Uint8Array<ArrayBuffer>(new ArrayBuffer(8));
 
 /**
+ * One entry point that takes `session`, called with the options a caller outside the types gives
+ * and the fetch its requests go to.
+ */
+type Entry = readonly [
+  string,
+  (options: Record<string, unknown>, fetch: typeof globalThis.fetch) => Promise<unknown>,
+];
+
+/** The fetching entry points of the three families with an explicit surface. */
+const FETCHING_ENTRIES: readonly Entry[] = [
+  [
+    "gemma.Pipeline.fromPretrained",
+    (options, fetch) => GemmaPipeline.fromPretrained("karume/gemma4", { ...options, fetch }),
+  ],
+  [
+    "gemma4QatMobile.Pipeline.fromPretrained",
+    (options, fetch) =>
+      MobilePipeline.fromPretrained("karume/gemma4-qat-mobile", { ...options, fetch }),
+  ],
+  [
+    "anima.Pipeline.fromPretrained",
+    (options, fetch) => AnimaPipeline.fromPretrained("karume/anima", { ...options, fetch }),
+  ],
+  [
+    "anima.Pipeline.fromSingleFile",
+    (options, fetch) =>
+      AnimaPipeline.fromSingleFile(new Blob([JUNK]), "karume/anima", { ...options, fetch }),
+  ],
+  [
+    "irodori.Pipeline.fromPretrained",
+    (options, fetch) => IrodoriPipeline.fromPretrained("karume/irodori", { ...options, fetch }),
+  ],
+];
+
+/**
+ * Their `fromAssets`, on assets nothing may read (`{}`: a refusal that came after the first read
+ * of them would be a `TypeError` on the missing field, not the refusal).
+ *
+ * NOTE: the casts — the inputs are never read before the refusal, which is the point.
+ */
+const ASSET_ENTRIES: readonly Entry[] = [
+  ["gemma.Pipeline.fromAssets", (options) => GemmaPipeline.fromAssets({} as never, options)],
+  [
+    "gemma4QatMobile.Pipeline.fromAssets",
+    (options) => MobilePipeline.fromAssets({} as never, options),
+  ],
+  ["anima.Pipeline.fromAssets", (options) => AnimaPipeline.fromAssets({} as never, options)],
+  ["irodori.Pipeline.fromAssets", (options) => IrodoriPipeline.fromAssets({} as never, options)],
+];
+
+/**
+ * Every entry point that takes `session`, given a `session` that is not a plain object or a key
+ * that is not a setting. Fault: drop the check from the shared function — the fetching loads go on
+ * to the fetch, and `fromAssets` reads the assets.
+ */
+describe("every entry point that takes session refuses one that is not a plain object of settings, before any request", () => {
+  const FETCH = refusingFetch();
+  for (const [where, load] of [...FETCHING_ENTRIES, ...ASSET_ENTRIES]) {
+    it(where, async () => {
+      await assertRejects(
+        () => load(withKey("session", null), FETCH.fetch),
+        ModelInputError,
+        `${where}: session must be a plain object of settings (got null)`,
+      );
+      await assertRejects(
+        () => load({ session: { linearCompute: "a8", linearComptue: "f16" } }, FETCH.fetch),
+        ModelInputError,
+        `${where}: session.linearComptue is not a setting (the settings: ${SETTING_NAMES})`,
+      );
+      assertEquals(FETCH.requests(), 0);
+    });
+  }
+});
+
+/**
  * Each fetching entry point of the three families with an explicit surface, given `linearCompute`
- * beside `session` as a JavaScript caller of the old form would (their `fromAssets` are held to the
- * same in their own tests, with their asset fixtures). Fault: drop the check from one entry point —
- * its load goes on to the fetch and fails otherwise, or runs with the setting silently not applied.
+ * beside `session` as a JavaScript caller would (their `fromAssets` are held to the same in their
+ * own tests, with their asset fixtures). Fault: drop the check from one entry point — its load goes
+ * on to the fetch and fails otherwise, or runs with the setting silently not applied.
  */
 describe("the families' fetching entry points refuse a setting beside session, before any request", () => {
   const FETCH = refusingFetch();
-  const ENTRIES: readonly (readonly [
-    string,
-    (flat: Record<string, unknown>) => Promise<unknown>,
-  ])[] = [
-    [
-      "gemma.Pipeline.fromPretrained",
-      (flat) => GemmaPipeline.fromPretrained("karume/gemma4", { ...flat, fetch: FETCH.fetch }),
-    ],
-    [
-      "gemma4QatMobile.Pipeline.fromPretrained",
-      (flat) =>
-        MobilePipeline.fromPretrained("karume/gemma4-qat-mobile", { ...flat, fetch: FETCH.fetch }),
-    ],
-    [
-      "anima.Pipeline.fromPretrained",
-      (flat) => AnimaPipeline.fromPretrained("karume/anima", { ...flat, fetch: FETCH.fetch }),
-    ],
-    [
-      "anima.Pipeline.fromSingleFile",
-      (flat) =>
-        AnimaPipeline.fromSingleFile(new Blob([JUNK]), "karume/anima", {
-          ...flat,
-          fetch: FETCH.fetch,
-        }),
-    ],
-    [
-      "irodori.Pipeline.fromPretrained",
-      (flat) => IrodoriPipeline.fromPretrained("karume/irodori", { ...flat, fetch: FETCH.fetch }),
-    ],
-  ];
-  for (const [where, load] of ENTRIES) {
+  for (const [where, load] of FETCHING_ENTRIES) {
     it(where, async () => {
       await assertRejects(
-        () => load(withKey("linearCompute", "a8")),
+        () => load(withKey("linearCompute", "a8"), FETCH.fetch),
         ModelInputError,
         `${where}: linearCompute is not an option of its own (pass session.linearCompute)`,
       );

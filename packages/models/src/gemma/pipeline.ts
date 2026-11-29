@@ -99,12 +99,12 @@ import { readAssetBuffer } from "../hub/asset-readers.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
 import {
-  assertNoFlatSessionSettings,
   composeSessionOptions,
   receivingSessions,
   resolveSessionOptions,
   type SessionRouting,
   type SessionSettings,
+  sessionSettingsOf,
   sessionSpecOptions,
 } from "../session/options.ts";
 import { settleReleasedMemory } from "../session/settle-released-memory.ts";
@@ -519,8 +519,10 @@ export type PipelineOptions = {
    *   and a value the graphs cannot take (a full slot of odd static depth under `"f16"`) before any
    *   weight part is fetched (DECIDED: docs/decisions/0143-f16-full-state-storage.md).
    *
-   * A setting given as an option of its own beside `session` (the form before they moved under it)
-   * is refused as a `ModelInputError` naming `session.<key>`.
+   * A setting given as an option of its own beside `session` (refused naming `session.<key>`), a
+   * `session` that is not a plain object, and a key of it that is not a setting are refused as a
+   * `ModelInputError` before anything is fetched. The object is read once: every later step reads
+   * a copy of the settings.
    */
   readonly session?: SessionSettings;
   /**
@@ -1832,14 +1834,15 @@ export class GemmaPipeline {
   protected static async loadPretrained(
     family: GemmaFamily,
     ref: string | HubRepoRef | DistributionSource,
-    options: FromPretrainedOptions = {},
+    given: FromPretrainedOptions = {},
   ): Promise<Gemma4State> {
     const entry = gemmaEntryName(family);
     const where = `${entry}.fromPretrained`;
-    const vision = gemma4LoadShape(family, where, options);
+    const vision = gemma4LoadShape(family, where, given);
+    // Every later step reads the settings from this copy, never from the caller's `session`.
+    const options: FromPretrainedOptions = { ...given, session: sessionSettingsOf(given, where) };
     // MUST: the placement option is checked **before reading a single byte of the assets** (`#build`
     // goes through the same function too, but that is after the GB-scale load).
-    assertNoFlatSessionSettings(options, where);
     resolveGemma4PleResidency(where, options);
     assertGemma4DecodeAheadOptions(where, options);
     assertGemma4FullStateStorage(where, options);
@@ -1932,28 +1935,29 @@ export class GemmaPipeline {
   protected static async loadAssets(
     family: GemmaFamily,
     input: Assets,
-    options: PipelineOptions = {},
+    given: PipelineOptions = {},
   ): Promise<Gemma4State> {
     const where = `${gemmaEntryName(family)}.fromAssets`;
     // MUST: this surface has no place for a drafter ({@link Assets} holds one product graph).
     // Silently building without speculation would be "specified but no effect", so it is refused by
     // failing loudly.
-    if (options.speculative !== undefined) {
+    if (given.speculative !== undefined) {
       throw new Error(
         `${where}: speculative is not accepted` +
           ` (gemma.Assets has no drafter container — build speculation from fromPretrained)`,
       );
     }
     // The same for the embedder: "specified but no effect" is refused.
-    if (wantsGemma4Vision(where, options)) {
+    if (wantsGemma4Vision(where, given)) {
       throw new Error(
         `${where}: vision is not accepted` +
           ` (gemma.Assets has no vision container — build image input from fromPretrained)`,
       );
     }
+    // Every later step reads the settings from this copy, never from the caller's `session`.
+    const options: PipelineOptions = { ...given, session: sessionSettingsOf(given, where) };
     // The placement option is checked before opening a single byte of the assets (the same position
     // as in `loadPretrained`).
-    assertNoFlatSessionSettings(options, where);
     resolveGemma4PleResidency(where, options);
     assertGemma4DecodeAheadOptions(where, options);
     assertGemma4FullStateStorage(where, options);

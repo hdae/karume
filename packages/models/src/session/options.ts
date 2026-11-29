@@ -186,10 +186,10 @@ export const sessionSpecOptions = (source: SessionSettings): SessionOptions => w
 
 /**
  * Refuses settings given as options of their own beside `session` (`{ linearCompute: "a8" }` in
- * place of `{ session: { linearCompute: "a8" } }`), the form they had before they moved under
- * `session`. Typed callers cannot write it; a JavaScript caller that kept it would otherwise run
- * with the setting silently not applied. Every key of {@link SessionSettings} is refused, whatever
- * its value (an option the family no longer reads is never ignored).
+ * place of `{ session: { linearCompute: "a8" } }`). Typed callers cannot write it; a JavaScript
+ * caller that does would otherwise run with the setting silently not applied. Every key of
+ * {@link SessionSettings} is refused, whatever its value (an option the family does not read is
+ * never ignored).
  *
  * @param where Subject of the diagnostic (`"anima.Pipeline.fromPretrained"`).
  */
@@ -199,6 +199,83 @@ export const assertNoFlatSessionSettings = (options: object, where: string): voi
   throw new ModelInputError(
     `${where}: ${flat.join(" / ")} ${flat.length === 1 ? "is not an option of its own" : "are not options of their own"} (pass ${flat.map((key) => `session.${key}`).join(" / ")})`,
   );
+};
+
+/** Whether `value` is an object, not `null` and not an array — what the runtime's checks spread. */
+const isRecord = (value: unknown): boolean =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Whether `value` is a plain object: one whose prototype is `Object.prototype` or none. */
+const isPlainObject = (value: unknown): value is object => {
+  if (typeof value !== "object" || value === null) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+
+/** The kind of a value that is not a plain object (no conversion of the caller's runs). */
+const kindOf = (value: unknown): string => {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "an array";
+  if (typeof value === "object") return "an object that is not a plain object";
+  return `a ${typeof value}`;
+};
+
+/**
+ * `numerics` copied as the runtime's check reads it: an object (not `null`, not an array) as its
+ * own enumerable fields, and its `ops` the same way; any other value as it is (the check refuses
+ * it with the runtime's message).
+ */
+const copiedNumerics = (numerics: SessionSettings["numerics"]): SessionSettings["numerics"] => {
+  if (numerics === undefined || !isRecord(numerics)) return numerics;
+  const copy = { ...numerics };
+  const { ops } = copy;
+  return ops !== undefined && isRecord(ops) ? { ...copy, ops: { ...ops } } : copy;
+};
+
+/**
+ * The `session` option of an entry point that takes one, checked and copied before any other step
+ * reads it — the one function every such entry point (`fromPretrained`, `fromAssets`, Anima's
+ * `fromSingleFile`, those of `gemma4QatMobile.Pipeline`) calls first, before anything is fetched:
+ *
+ * - a setting given as an option of its own beside `session` is refused
+ *   ({@link assertNoFlatSessionSettings});
+ * - a `session` that is not a plain object (`null`, a string, an array, an instance of a class) is
+ *   refused as a `ModelInputError` naming what was given;
+ * - a key of `session` that is not one of the settings is refused as a `ModelInputError` naming it
+ *   (a misspelt setting would otherwise run as if it were not given);
+ * - the settings are returned as a fresh plain object: each setting is read once (a getter runs
+ *   once), and `numerics` with its `ops` is copied one level down, as the runtime's check reads
+ *   them. Every later step — the composition, the judgement on the graphs, the build — reads this
+ *   copy and never the caller's object, so the value checked is the value used.
+ *
+ * The values themselves are checked where they are composed ({@link composeSessionOptions}).
+ *
+ * @param where Subject of the diagnostics (`"anima.Pipeline.fromPretrained"`).
+ */
+export const sessionSettingsOf = (
+  options: { readonly session?: SessionSettings },
+  where: string,
+): SessionSettings => {
+  assertNoFlatSessionSettings(options, where);
+  const session = options.session;
+  if (session === undefined) return {};
+  if (!isPlainObject(session)) {
+    throw new ModelInputError(
+      `${where}: session must be a plain object of settings (got ${kindOf(session)})`,
+    );
+  }
+  const settings = Object.keys(WRITERS);
+  const unknown = Reflect.ownKeys(session)
+    .filter((key) => typeof key !== "string" || !settings.includes(key))
+    .map((key) => `session.${String(key)}`);
+  if (unknown.length > 0) {
+    throw new ModelInputError(
+      `${where}: ${unknown.join(" / ")} ${unknown.length === 1 ? "is not a setting" : "are not settings"} (the settings: ${settings.join(" / ")})`,
+    );
+  }
+  // `writeOptions` reads each setting once and makes no field for an unset one.
+  const { numerics, ...rest } = writeOptions(session);
+  return numerics === undefined ? rest : { ...rest, numerics: copiedNumerics(numerics) };
 };
 
 /**

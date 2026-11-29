@@ -130,12 +130,12 @@ import {
   withFusionRules,
 } from "../session/fusion-rules.ts";
 import {
-  assertNoFlatSessionSettings,
   composeSessionOptions,
   receivingSessions,
   resolveSessionOptions,
   type SessionRouting,
   type SessionSettings,
+  sessionSettingsOf,
 } from "../session/options.ts";
 import { vaeDecoderFusionRules } from "../vae/fusion-rules.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
@@ -482,8 +482,10 @@ export type PipelineOptions = {
    * acquired internally gets the request added, and a shared GPU (`gpu`) without it fails before
    * the weights are fetched.
    *
-   * A setting given as an option of its own beside `session` (the form before they moved under it)
-   * is refused as a `ModelInputError` naming `session.<key>`.
+   * A setting given as an option of its own beside `session` (refused naming `session.<key>`), a
+   * `session` that is not a plain object, and a key of it that is not a setting are refused as a
+   * `ModelInputError` before anything is fetched. The object is read once: every later step reads
+   * a copy of the settings.
    */
   readonly session?: SessionSettings;
   /**
@@ -1241,7 +1243,8 @@ export class Pipeline {
       | Readonly<Record<string, ConvertedComponent>>
       | Promise<Readonly<Record<string, ConvertedComponent>>>,
   ): Promise<Pipeline> {
-    assertNoFlatSessionSettings(options, where);
+    // Every later step reads the settings from this copy, never from the caller's `session`.
+    const session = sessionSettingsOf(options, where);
     const source = toManifestSource(ref, where, SOURCES_EXAMPLE);
     const hubOptions = hubLoadOptions(options);
     const loaded = await loadManifest(source, hubOptions);
@@ -1254,7 +1257,7 @@ export class Pipeline {
         ? {}
         : { onRunDiagnostics: options.onRunDiagnostics }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
-      ...(options.session === undefined ? {} : { session: options.session }),
+      session,
       ...(options.residency === undefined ? {} : { residency: options.residency }),
       ...(options.fusionRules === undefined ? {} : { fusionRules: options.fusionRules }),
     };
@@ -1568,8 +1571,12 @@ export class Pipeline {
    * arrives during synchronous parsing takes effect at the next boundary (the same when
    * `options.gpu` is supplied).
    */
-  static async fromAssets(input: Assets, options: PipelineOptions = {}): Promise<Pipeline> {
-    assertNoFlatSessionSettings(options, "anima.Pipeline.fromAssets");
+  static async fromAssets(input: Assets, given: PipelineOptions = {}): Promise<Pipeline> {
+    // Every later step reads the settings from this copy, never from the caller's `session`.
+    const options: PipelineOptions = {
+      ...given,
+      session: sessionSettingsOf(given, "anima.Pipeline.fromAssets"),
+    };
     const admitted = Pipeline.#admit(input.manifest, options);
     const open = await assetOpener(input.assets);
     Pipeline.#judge(admitted, open, options);

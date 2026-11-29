@@ -921,6 +921,33 @@ test("fromAssets fusionRules: the DiT Session gets the caller's array itself; th
   assertStrictEquals(transformer.options.fusionRules, fusionRules);
 });
 
+/**
+ * The caller's `session` is read once, at the entry: the composition, the judgement on the
+ * transformer's graph and the build all read the copy. The getters answer `"exact"` from their
+ * second read on. Fault: hand `#admit` the caller's options instead of the copy — the getters run
+ * again and the DiT Session gets `"exact"`.
+ */
+test("fromAssets reads the caller's session once: the DiT Session gets what the first read gave", async () => {
+  const reads = { numerics: 0, level: 0 };
+  const session: SessionSettings = {
+    get numerics() {
+      reads.numerics += 1;
+      return {
+        get level() {
+          reads.level += 1;
+          return reads.numerics === 1 && reads.level === 1 ? "reorder" : "exact";
+        },
+      };
+    },
+  };
+  const created = await stageSessionOptions({ session });
+  assertEquals(
+    created.map(({ options }) => options.numerics),
+    [undefined, undefined, { level: "reorder" }],
+  );
+  assertEquals(reads, { numerics: 1, level: 1 });
+});
+
 test("fromAssets without fusionRules: no Session has the field, and the rest is what the run with rules passed", async () => {
   const ruled = await stageSessionOptions({ fusionRules: [GELU_MUL_RULE] });
   const plain = await stageSessionOptions({});

@@ -116,8 +116,13 @@ A combination that breaks a requirement fails at Session construction. The strin
   `attentionCompute`, `attentionScoreStorage`, `fullStateStorage`, `packedStaticQuantize`, `integerGemv`. The type is
   the same for every family, not narrowed to the keys its graphs take (a revision of a distribution can change a
   graph). Gemma 4 (`gemma.Pipeline` and `gemma4QatMobile.Pipeline`), Anima and Irodori take it; the other families take
-  no explicit option. On those three, a key of `SessionSettings` given as an option of its own beside `session` is
-  refused with a `ModelInputError` naming `session.<key>`, before anything is fetched.
+  no explicit option. On those three, every entry point that takes `session` (`fromPretrained`, `fromAssets`, Anima's
+  `fromSingleFile`) refuses, with a `ModelInputError` and before anything is fetched: a key of `SessionSettings` given
+  as an option of its own beside `session` (naming `session.<key>`); a `session` that is not a plain object (`null`, a
+  string, an array, an instance of a class — naming what was given); and a key of `session` that is not a setting
+  (naming it). It reads the caller's object once, into a fresh copy (each setting read once; `numerics` and its `ops`
+  copied one level down): the composition, the judgement and the build read the copy (`sessionSettingsOf` in
+  `packages/models/src/session/options.ts`).
 - `fullStateStorage` is not in the manifest vocabulary: only a caller sets it.
 - A preset declares its requirement in the manifest: `session.numerics` of a quant, with the same shape as the Session
   option, beside the approximation options it names. A `session` key outside the vocabulary rejects the manifest
