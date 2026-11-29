@@ -37,8 +37,8 @@
  * of the online route (`planAttentionOnlineWindows`) are the production functions themselves. The
  * i8a8 geometry is the one Session construction selects (`sessionGeometryProfile`, called here) and
  * the integer dot-product variant is decided the way Session construction does
- * (`resolveAttentionI8a8Dot`, src/runtime/session-build.ts:301-321): emulated when the WGSL
- * language feature is not listed, otherwise the verdict of the attention canary.
+ * (`attentionCanaryVerdict` in src/runtime/session-build.ts): emulated when the WGSL language
+ * feature is not listed, otherwise the verdict of the attention canary.
  *
  * NOTE: the canary is run directly (`decideAttentionI8a8Dot`), not through the per-device memo of
  * `GpuContext` — the memo has exactly one call site, Session construction (its doc). It costs one
@@ -63,10 +63,11 @@
  * responsibility, as for `runGeometrySweep`.
  */
 
-import type { GpuContext } from "../gpu/device.ts";
+import { type GpuContext, GpuFeatureError } from "../gpu/device.ts";
 import {
   type AttentionI8a8Decision,
   decideAttentionI8a8Dot,
+  formatAttentionI8a8Decision,
 } from "../gpu/attention-dp4a-canary.ts";
 import { gridStrideWorkgroups, tiledWorkgroups } from "../codegen/dispatch.ts";
 import {
@@ -1221,8 +1222,10 @@ const benchShape = async (
 
 /**
  * The integer dot-product variant Session construction would choose for attention
- * (src/runtime/session-build.ts:301-321, without the test-only `I8A8_DOT`): emulated when the WGSL
- * language feature is not listed, otherwise the canary's verdict on the profile's geometry.
+ * (`attentionCanaryVerdict` in src/runtime/session-build.ts, without the test-only `I8A8_DOT`):
+ * emulated when the WGSL language feature is not listed, otherwise the canary's verdict on the
+ * profile's geometry. An untrusted verdict fails the bench: a Session on this device runs a8
+ * attention as f32, so there is no integer route to time.
  */
 const chooseDot = async (
   gpu: GpuContext,
@@ -1233,6 +1236,11 @@ const chooseDot = async (
     qk: profile.i8a8.attentionQk,
     pv: profile.i8a8.attentionPv,
   });
+  if (decision.branch === "untrusted") {
+    throw new GpuFeatureError(
+      `attention route bench: ${formatAttentionI8a8Decision(decision)} — a Session on this device runs a8 attention as f32, so there is no integer route to time`,
+    );
+  }
   return {
     listed: true,
     dot: decision.dot,

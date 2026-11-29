@@ -2,12 +2,17 @@
 // requested value needs, the value runs on a defined path toward the reference, with one warning
 // per device and switch. The derivation is pure, so its rows are pinned here on hand-built facts,
 // without a GPU; the warning channel and Session construction (which applies the switches before
-// GPU work) run on a real GpuContext over a fake device. That a switched Session runs the words and
-// keys of the values it switched to is pinned on a real GPU (tests/gpu_f16_compute_test.ts).
+// GPU work) run on a real GpuContext over a fake device, the attention canary's verdict placed in
+// its slot. That a switched Session runs the words and keys of the values it switched to is pinned
+// on a real GPU (tests/gpu_f16_compute_test.ts, tests/gpu_attention_dp4a_canary_test.ts).
 
 import { describe, it } from "vite-plus/test";
 import { assert, assertEquals, assertNotStrictEquals, assertStrictEquals } from "@std/assert";
-import { type GpuContext, SHADER_F16_FEATURE } from "../src/gpu/device.ts";
+import type {
+  AttentionI8a8Untrusted,
+  AttentionI8a8Verdict,
+} from "../src/gpu/attention-dp4a-canary.ts";
+import { GpuContext, RUNTIME_INTERNAL, SHADER_F16_FEATURE } from "../src/gpu/device.ts";
 import { DP4A_WGSL_FEATURE } from "../src/kernels/linear-i8a8.ts";
 import {
   A8_EMULATION_WARNING_KEY,
@@ -34,6 +39,21 @@ const captureWarnings = (body: () => void): string[] => {
   };
   try {
     body();
+  } finally {
+    console.warn = original;
+  }
+  return warnings;
+};
+
+/** {@link captureWarnings} for an async body. */
+const captureWarningsAsync = async (body: () => Promise<void>): Promise<string[]> => {
+  const original = console.warn;
+  const warnings: string[] = [];
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map((arg) => String(arg)).join(" "));
+  };
+  try {
+    await body();
   } finally {
     console.warn = original;
   }
@@ -221,19 +241,94 @@ describe("Session construction applies the switches", () => {
 
   it("tells the switch once across Sessions on one device", async () => {
     const gpu = fakeSessionGpu([]);
-    const original = console.warn;
-    const warnings: string[] = [];
-    console.warn = (...args: unknown[]) => {
-      warnings.push(args.map((arg) => String(arg)).join(" "));
-    };
-    try {
+    const warnings = await captureWarningsAsync(async () => {
       await stateOn(gpu, { linearCompute: "f16" });
       await stateOn(gpu, { attentionCompute: "f16" });
-    } finally {
-      console.warn = original;
-    }
+    });
     assertEquals(warnings.length, 1, JSON.stringify(warnings));
     assert(warnings[0].includes('linearCompute: "f16"'), warnings[0]);
+  });
+});
+
+/** An untrusted canary verdict, as `decideAttentionI8a8Dot` returns one (the fault-injected run is on a real GPU). */
+const UNTRUSTED: AttentionI8a8Untrusted = {
+  exact: false,
+  branch: "untrusted",
+  maxAbsError: 3.1e-3,
+  maxBandRatio: 11.2,
+  mismatch:
+    "dp4a: attention_qk:v3:i8a8:… band ratio 11.2 / emu: attention_qk:v3:i8a8:… band ratio 11.2",
+};
+
+/** A fake device with dp4a listed, whose attention canary slot already holds `verdict`. */
+const gpuWithVerdict = async (verdict: AttentionI8a8Verdict): Promise<GpuContext> => {
+  const base = fakeSessionGpu([]);
+  const gpu = new GpuContext(
+    base.device,
+    base.adapterInfo,
+    base.limits,
+    new Set([DP4A_WGSL_FEATURE]),
+  );
+  await gpu[RUNTIME_INTERNAL].attentionI8a8Dot(() => Promise.resolve(verdict));
+  return gpu;
+};
+
+describe("the attention canary's untrusted verdict", () => {
+  it("runs a8 attention as f32, 'none' as 'f32', and keeps the requested values", async () => {
+    const gpu = await gpuWithVerdict(UNTRUSTED);
+    let state: Awaited<ReturnType<typeof stateOn>> | undefined;
+    const warnings = await captureWarningsAsync(async () => {
+      state = await stateOn(gpu, { attentionCompute: "a8", attentionScoreStorage: "none" });
+      // A second a8 Session on the device: the same verdict, told once
+      await stateOn(gpu, { attentionCompute: "a8" });
+    });
+    assertEquals([state?.attentionCompute, state?.attentionScoreStorage], ["f32", "f32"]);
+    assertEquals(state?.requestedSeats, {
+      linearCompute: "f32",
+      attentionCompute: "a8",
+      attentionScoreStorage: "none",
+    });
+    assertEquals(warnings.length, 1, JSON.stringify(warnings));
+    assert(warnings[0].includes('attentionCompute "a8" runs as "f32"'), warnings[0]);
+    assert(warnings[0].includes('attentionScoreStorage "none" as "f32"'), warnings[0]);
+    assert(warnings[0].includes(UNTRUSTED.mismatch), warnings[0]);
+  });
+
+  it("keeps S stored in f16, and leaves linear a8 alone", async () => {
+    const state = await stateOn(await gpuWithVerdict(UNTRUSTED), {
+      linearCompute: "a8",
+      attentionCompute: "a8",
+      attentionScoreStorage: "f16",
+    });
+    assertEquals(
+      [state.linearCompute, state.attentionCompute, state.attentionScoreStorage],
+      ["a8", "f32", "f16"],
+    );
+  });
+
+  it("is not a device fact: deviceSwitches does not report it", () => {
+    const requested: SessionOptions = { attentionCompute: "a8" };
+    const { options, switches } = deviceSwitches(requested, facts([], [DP4A_WGSL_FEATURE]));
+    assertStrictEquals(options, requested);
+    assertEquals(switches, []);
+  });
+
+  it("an emu-exact verdict keeps a8 and is told once, under its own key", async () => {
+    const gpu = await gpuWithVerdict({
+      dot: "emu",
+      exact: true,
+      branch: "emu-exact",
+      maxAbsError: 0,
+      maxBandRatio: 0,
+    });
+    let state: Awaited<ReturnType<typeof stateOn>> | undefined;
+    const warnings = await captureWarningsAsync(async () => {
+      state = await stateOn(gpu, { attentionCompute: "a8" });
+      await stateOn(gpu, { attentionCompute: "a8" });
+    });
+    assertEquals([state?.attentionCompute, state?.attentionI8a8Dot], ["a8", "emu"]);
+    assertEquals(warnings.length, 1, JSON.stringify(warnings));
+    assert(warnings[0].includes("runs emulated"), warnings[0]);
   });
 });
 

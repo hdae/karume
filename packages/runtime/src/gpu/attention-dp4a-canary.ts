@@ -29,10 +29,12 @@
  *   healthy" (which arm breaks differs per device and cannot be ruled out in advance).
  *   Cross-comparison is used only to pick an arm **after both arms fell within the known answer's
  *   sanity band** (step 3 below).
- * - MUST: if both arms fall outside the sanity band, fail with {@link GpuFeatureError}. It is not a
- *   variant-selection problem but "this device's integer attention is broken", so silently picking
- *   one would hand out wrong values while still honoring ADR 0058 decision 2 (no path that changes
- *   the numbers is selected automatically from the adapter's capabilities).
+ * - MUST: if both arms fall outside the sanity band, the verdict is `"untrusted"` and picks **no**
+ *   arm. It is not a variant-selection problem but "this device's integer attention is broken", so
+ *   picking one would hand out wrong values while still honoring ADR 0058 decision 2 (no path that
+ *   changes the numbers is selected automatically from the adapter's capabilities). A Session on
+ *   the device then runs that attention in f32, toward the reference, and warns once per device
+ *   (the device switch of src/runtime/device-switches.ts — DECIDED: ADR 0147 decision 8).
  *
  * A fallback shows in the diagnostics — choosing emu puts `:dp4aEmu` in the pipeline key
  * (src/kernels/attention-i8a8.ts, ADR 0058 decision 3).
@@ -60,11 +62,12 @@
  *    verified mechanically that the variant choice does not affect the numbers, so ADR 0058
  *    decision 2 is satisfied); if they differ, the arm closer to the known answer (ties go to
  *    dp4a).
- * 4. Both arms outside the band → {@link GpuFeatureError} (only a truly broken device gets here).
+ * 4. Both arms outside the band → `"untrusted"`, no arm (only a truly broken device gets here).
  *
  * A verdict decided by 3 or 4 carries the fact "it was not an exact match" in the return value
- * ({@link AttentionI8a8Decision.exact}). The caller (src/runtime/session-build.ts) warns once per
- * device — it does not let it pass silently, but does not stop execution.
+ * ({@link AttentionI8a8Decision}'s `exact`). The caller (src/runtime/session-build.ts) warns once
+ * per device on every verdict but an exact dp4a — it does not let one pass silently, but does not
+ * stop execution.
  *
  * ## Variants fired (the minimal representative set of the generated key axes)
  *
@@ -142,7 +145,7 @@ import {
   referenceAttentionQkI8a8,
 } from "../reference/i8a8.ts";
 import type { I8a8Dot } from "../runtime/session-types.ts";
-import { type GpuContext, GpuFeatureError, RUNTIME_INTERNAL } from "./device.ts";
+import { type GpuContext, RUNTIME_INTERNAL } from "./device.ts";
 import {
   discardFailureScopes,
   popFailureScopes,
@@ -866,7 +869,8 @@ export type CanaryBranch =
   | "emu-exact"
   | "band-single-arm"
   | "band-both-identical"
-  | "band-both-differ";
+  | "band-both-differ"
+  | "untrusted";
 
 /**
  * The Japanese rationale per branch (the head of the warning message — {@link
@@ -881,9 +885,10 @@ const BRANCH_NOTE: Record<CanaryBranch, string> = {
     "Both arms missed an exact match but fell inside the sanity band, and the arms were bit-identical across all 6 variants",
   "band-both-differ":
     "Both arms missed an exact match but fell inside the sanity band, and the arms differed, so the one closer to the known answer was taken",
+  untrusted: `Both the dot4I8Packed and the emulated variants missed the sanity band of the known answer (relative ${SANITY_RELATIVE_TOLERANCE} / absolute floor ${SANITY_ABSOLUTE_FLOOR}), with the rounding differences of the shared f32 epilogue already allowed`,
 };
 
-/** The canary's verdict ({@link decideAttentionI8a8Dot}). */
+/** The canary's choice of an arm ({@link decideAttentionI8a8Dot} — every verdict but untrusted). */
 export type AttentionI8a8Decision = {
   readonly dot: I8a8Dot;
   /**
@@ -892,19 +897,44 @@ export type AttentionI8a8Decision = {
    * silently).
    */
   readonly exact: boolean;
-  readonly branch: CanaryBranch;
+  readonly branch: Exclude<CanaryBranch, "untrusted">;
   /** The chosen arm's maximum absolute error against the known answer (0 when {@link exact}). */
   readonly maxAbsError: number;
   /** The chosen arm's maximum band ratio (`|error| / tolerance` — at most 1 is inside the band). */
   readonly maxBandRatio: number;
 };
 
-/** The one-line rationale of the verdict (wording shared by the warning and the diagnostics). */
-export const formatAttentionI8a8Decision = (decision: AttentionI8a8Decision): string =>
-  `${BRANCH_NOTE[decision.branch]}; chose '${decision.dot}'` +
-  ` (maximum absolute error against the known answer ${decision.maxAbsError} / band ratio ${decision.maxBandRatio})`;
+/**
+ * The verdict when both arms fall outside the sanity band: no arm, since this device's integer
+ * attention itself cannot be trusted.
+ */
+export type AttentionI8a8Untrusted = {
+  /** No arm is chosen. */
+  readonly dot?: undefined;
+  readonly exact: false;
+  readonly branch: "untrusted";
+  /** The maximum absolute error of the arm closer to the known answer. */
+  readonly maxAbsError: number;
+  /** The maximum band ratio of the arm closer to the known answer (above 1). */
+  readonly maxBandRatio: number;
+  /** Where each arm missed: the first element outside the band, with its generated code's key. */
+  readonly mismatch: string;
+};
 
-const decide = (probe: CanaryProbe, branch: CanaryBranch): AttentionI8a8Decision => ({
+/** The canary's verdict ({@link decideAttentionI8a8Dot}): an arm, or untrusted. */
+export type AttentionI8a8Verdict = AttentionI8a8Decision | AttentionI8a8Untrusted;
+
+/** The one-line rationale of the verdict (wording shared by the warning and the diagnostics). */
+export const formatAttentionI8a8Decision = (decision: AttentionI8a8Verdict): string =>
+  decision.branch === "untrusted"
+    ? `${BRANCH_NOTE[decision.branch]}; chose neither (${decision.mismatch})`
+    : `${BRANCH_NOTE[decision.branch]}; chose '${decision.dot}'` +
+      ` (maximum absolute error against the known answer ${decision.maxAbsError} / band ratio ${decision.maxBandRatio})`;
+
+const decide = (
+  probe: CanaryProbe,
+  branch: Exclude<CanaryBranch, "untrusted">,
+): AttentionI8a8Decision => ({
   dot: probe.dot,
   exact: probe.exact,
   branch,
@@ -940,8 +970,9 @@ const armsBitIdentical = (a: CanaryProbe, b: CanaryProbe): boolean =>
  * - only dp4a mismatches → `"emu"` (linear has its own option, so linear stays on dp4a).
  * - neither matches exactly → judge by the sanity band (only one arm inside / both inside and
  *   bit-identical / both inside and different).
- * - both arms outside the band → {@link GpuFeatureError}. It is not a matter of how the variant is
- *   chosen, so there is nothing to fall back to.
+ * - both arms outside the band → `"untrusted"`, no arm. It is not a matter of how the variant is
+ *   chosen, so neither arm is a variant to fall back to; the Session runs that attention in f32
+ *   (src/runtime/device-switches.ts).
  *
  * `patch` is a hook to replace the generated output, **for fault-injection tests only** (the
  * mismatch path and the both-mismatch path cannot be produced on a healthy real machine — the same
@@ -951,7 +982,7 @@ export const decideAttentionI8a8Dot = (
   gpu: GpuContext,
   geometry: AttentionI8a8CanaryGeometry,
   patch: CanaryWgslPatch = IDENTITY_PATCH,
-): Promise<AttentionI8a8Decision> =>
+): Promise<AttentionI8a8Verdict> =>
   gpu[RUNTIME_INTERNAL].withScopeLock(async () => {
     const dp4a = await probeAttentionI8a8Dot(gpu, "dp4a", geometry, patch);
     if (dp4a.exact) return decide(dp4a, "dp4a-exact");
@@ -970,13 +1001,16 @@ export const decideAttentionI8a8Dot = (
       // ground for moving away from the default).
       return decide(emu.maxAbsError < dp4a.maxAbsError ? emu : dp4a, "band-both-differ");
     }
-    throw new GpuFeatureError(
-      `The i8a8 kernel of fused attention missed the sanity band of the known answer` +
-        ` (relative ${SANITY_RELATIVE_TOLERANCE} / absolute floor ${SANITY_ABSOLUTE_FLOOR}) in both the dot4I8Packed and the emulated variants` +
-        ` (dp4a: ${dp4a.mismatch} band ratio ${dp4a.maxBandRatio} / ` +
-        `emu: ${emu.mismatch} band ratio ${emu.maxBandRatio}). ` +
-        "It misses with the rounding differences of the shared f32 epilogue (inside the band) already allowed, so " +
-        "this is not a problem of choosing the integer dot product variant: the integer attention of this device itself cannot be trusted — " +
-        "run with attentionCompute set to 'f32' or 'f16'",
-    );
+    // Both outside the band: the integer attention of this device itself cannot be trusted. The
+    // numbers it reports are the closer arm's (how far outside even the better arm is).
+    const closer = emu.maxBandRatio < dp4a.maxBandRatio ? emu : dp4a;
+    return {
+      exact: false,
+      branch: "untrusted",
+      maxAbsError: closer.maxAbsError,
+      maxBandRatio: closer.maxBandRatio,
+      mismatch:
+        `dp4a: ${dp4a.mismatch} band ratio ${dp4a.maxBandRatio} / ` +
+        `emu: ${emu.mismatch} band ratio ${emu.maxBandRatio}`,
+    };
   });

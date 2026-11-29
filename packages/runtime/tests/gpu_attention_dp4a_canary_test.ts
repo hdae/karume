@@ -19,12 +19,14 @@
 //    normal path on Apple M2: the rounding of the shared f32 epilogue only differs from the known
 //    answer by a few ULP, and the variant choice is irrelevant to the numbers). The decision
 //    carries the fact "it was not an exact match" in its return value.
-// 4. **If both arms fall outside the band, fail loudly** (it is not a problem of how the variant is
-//    chosen, so there is nothing to degrade to).
+// 4. **If both arms fall outside the band, the verdict is untrusted and picks no arm** (it is not a
+//    problem of how the variant is chosen): a Session then runs that attention in f32, with one
+//    warning per device, and what no kernel implements is still refused on the requested values.
 // 5. The decision runs **once per device** (Promise memoization). A Session that is not a8 pays not
 //    a single dispatch. Only a decision that failed with a transient allocation failure (OOM) is
 //    not kept in the memo, and runs again on the next request.
-// 6. The decision shows in the diagnostics (`:dp4aEmu` in the pipeline key) (ADR 0058 decision 3).
+// 6. The decision shows in the diagnostics (`:dp4aEmu` in the pipeline key) (ADR 0058 decision 3),
+//    and a verdict other than an exact dp4a is told once per device.
 //
 // ## About fault injection
 //
@@ -74,12 +76,13 @@ import {
   i8a8TileN,
 } from "../src/kernels/i8a8-geometry.ts";
 import { createSessionFromContainer, type SessionOptions } from "../src/runtime/executor.ts";
+import { ExecutionError } from "../src/runtime/plan.ts";
 import type { I8a8Dot, SessionDiagnostics } from "../src/runtime/session-types.ts";
 import { fill, GRAPH_NAME, openGraphModel, singleOpDeclaration } from "./helpers/model-fixture.ts";
 import { fakeDevice, fakeGpuContext } from "./helpers/fake-gpu.ts";
 import { deviceGeometryProfile } from "./helpers/geometry.ts";
 import { GPU_AVAILABLE } from "./helpers/gpu.ts";
-import { assertPipelineCensus } from "./helpers/pipeline-census.ts";
+import { assertPipelineCensus, requireCensus } from "./helpers/pipeline-census.ts";
 
 /**
  * The i8a8 attention geometry of the default profile (the same one the default Session passes to
@@ -549,21 +552,23 @@ test.skipIf(!GPU_AVAILABLE)(
 );
 
 test.skipIf(!GPU_AVAILABLE)(
-  "when both variants miss the known answer, it fails with GpuFeatureError (nothing to degrade to, real GPU, fault injection)",
+  "when both variants miss the known answer, the verdict is untrusted and chooses no arm (real GPU, fault injection)",
   async () => {
     const gpu = await acquireGpu();
     try {
-      const error = await assertRejects(
-        () => decideAttentionI8a8Dot(gpu, DEFAULT_CANARY_GEOMETRY, BREAK_BOTH),
-        GpuFeatureError,
-      );
+      const decision = await decideAttentionI8a8Dot(gpu, DEFAULT_CANARY_GEOMETRY, BREAK_BOTH);
+      assertEquals(decision.branch, "untrusted");
+      assertEquals(decision.dot, undefined, "an untrusted verdict picked an arm");
+      assert(!decision.exact, "untrusted yet the exact-match flag is set");
+      assert(decision.maxBandRatio > 1, `band ratio ${decision.maxBandRatio} is inside the band`);
       // The diagnostic goes down to "which arm missed, in which generated code, at which element"
-      assert(error.message.includes("attention_qk:v3:i8a8:"), error.message);
-      assert(error.message.includes("dp4a:"), error.message);
-      assert(error.message.includes("emu:"), error.message);
+      const line = formatAttentionI8a8Decision(decision);
+      assert(line.includes("attention_qk:v3:i8a8:"), line);
+      assert(line.includes("dp4a:"), line);
+      assert(line.includes("emu:"), line);
       // It reads as "it missed after already allowing the band" (v2's order of decision shows in
       // the diagnostic)
-      assert(error.message.includes("sanity band"), error.message);
+      assert(line.includes("sanity band"), line);
     } finally {
       gpu.destroy();
     }
@@ -602,15 +607,14 @@ test.skipIf(!GPU_AVAILABLE)(
 );
 
 test.skipIf(!GPU_AVAILABLE)(
-  "even with identical arms, a perturbation outside the band gives GpuFeatureError (bit identity is no excuse, real GPU)",
+  "even with identical arms, a perturbation outside the band is untrusted (bit identity is no excuse, real GPU)",
   async () => {
     const gpu = await acquireGpu();
     try {
-      const error = await assertRejects(
-        () => decideAttentionI8a8Dot(gpu, DEFAULT_CANARY_GEOMETRY, SKEW_BOTH),
-        GpuFeatureError,
-      );
-      assert(error.message.includes("attention_pv:v3:i8a8:"), error.message);
+      const decision = await decideAttentionI8a8Dot(gpu, DEFAULT_CANARY_GEOMETRY, SKEW_BOTH);
+      assertEquals(decision.branch, "untrusted");
+      const line = formatAttentionI8a8Decision(decision);
+      assert(line.includes("attention_pv:v3:i8a8:"), line);
     } finally {
       gpu.destroy();
     }
@@ -792,6 +796,179 @@ test.skipIf(!GPU_AVAILABLE)(
       });
       assertEquals(ran, 1, "a non-a8 Session runs the canary");
       assertEquals(verdict.dot, "emu");
+    } finally {
+      gpu.destroy();
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// (4) What a Session runs after a verdict other than a clean dp4a: the untrusted verdict switches
+//     that attention to f32 (the device switch, told once); the emu-exact verdict is told once
+// ---------------------------------------------------------------------------
+
+/** Runs `body` with `console.warn` replaced and always restores it (returns the emitted text). */
+const captureWarnings = async (body: () => Promise<void>): Promise<string[]> => {
+  const original = console.warn;
+  const warnings: string[] = [];
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map((arg) => String(arg)).join(" "));
+  };
+  try {
+    await body();
+  } finally {
+    console.warn = original;
+  }
+  return warnings;
+};
+
+/**
+ * One fused attention node at D = 64: on a device that trusts its integer attention, `"none"` runs
+ * the online kernel here, so a Session that runs the dense f32 kernels instead shows the switch.
+ */
+const [WORDS_B, WORDS_H, WORDS_M, WORDS_N, WORDS_D] = [1, 2, 20, 16, 64];
+
+/** An additive mask with a few masked-out columns (the mask × a8 refusal's input). */
+const MASK = (i: number): number => (i % 7 === 3 ? -1e4 : 0);
+
+/** Runs a Session of one fused attention node once: its output words and the keys that ran. */
+const runAttentionWords = async (
+  gpu: GpuContext,
+  options: SessionOptions,
+  withMask = false,
+): Promise<{ readonly words: Uint32Array; readonly keys: readonly string[] }> => {
+  const q = fill([WORDS_B, WORDS_H, WORDS_M, WORDS_D], QUERY);
+  const k = fill([WORDS_B, WORDS_H, WORDS_N, WORDS_D], KEY);
+  const v = fill([WORDS_B, WORDS_H, WORDS_N, WORDS_D], VALUE);
+  const mask = fill([1, 1, WORDS_M, WORDS_N], MASK);
+  const graph = singleOpDeclaration(
+    "attention",
+    withMask ? [q.shape, k.shape, v.shape, mask.shape] : [q.shape, k.shape, v.shape],
+    [[WORDS_B, WORDS_H, WORDS_M, WORDS_D]],
+    { attrs: { scale: Math.fround(Math.sqrt(1 / Math.sqrt(WORDS_D))) } },
+  );
+  const session = await createSessionFromContainer(
+    gpu,
+    await openGraphModel(graph),
+    GRAPH_NAME,
+    options,
+  );
+  try {
+    const outputs = await session.run(
+      withMask ? { x0: q, x1: k, x2: v, x3: mask } : { x0: q, x1: k, x2: v },
+    );
+    const data = outputs["y"].data as Float32Array<ArrayBuffer>;
+    return {
+      words: new Uint32Array(data.buffer, data.byteOffset, data.length),
+      keys: requireCensus(session.diagnostics().lastRunPipelines, "run").map((row) => row.key),
+    };
+  } finally {
+    await session.dispose();
+  }
+};
+
+test.skipIf(!GPU_AVAILABLE)(
+  "after an untrusted verdict, a8 attention runs the f32 Session word for word and key for key, told once (real GPU, fault injection)",
+  async () => {
+    const gpu = await acquireGpu();
+    try {
+      // The healthy machine trusts its integer attention, so the untrusted verdict is burned into
+      // the memo first (the slot every a8 Session reads).
+      const seeded = await gpu[RUNTIME_INTERNAL].attentionI8a8Dot(() =>
+        decideAttentionI8a8Dot(gpu, DEFAULT_CANARY_GEOMETRY, BREAK_BOTH),
+      );
+      assertEquals(seeded.branch, "untrusted");
+      const pairs: readonly (readonly [SessionOptions, SessionOptions])[] = [
+        [{ attentionCompute: "a8" }, { attentionCompute: "f32" }],
+        // "none" needs a8; with a8 switched it runs as "f32" (the combination rule)
+        [
+          { attentionCompute: "a8", attentionScoreStorage: "none" },
+          { attentionCompute: "f32", attentionScoreStorage: "f32" },
+        ],
+        // S stored in f16 does not depend on the integer dot product: it stays
+        [
+          { attentionCompute: "a8", attentionScoreStorage: "f16" },
+          { attentionCompute: "f32", attentionScoreStorage: "f16" },
+        ],
+      ];
+      const switched: { readonly words: Uint32Array; readonly keys: readonly string[] }[] = [];
+      const warnings = await captureWarnings(async () => {
+        for (const [requested] of pairs) switched.push(await runAttentionWords(gpu, requested));
+      });
+      for (const [index, [requested, explicit]] of pairs.entries()) {
+        const expected = await runAttentionWords(gpu, explicit);
+        const where = JSON.stringify(requested);
+        assertEquals(switched[index].keys, expected.keys, `${where}: pipeline keys`);
+        assertEquals(switched[index].words, expected.words, `${where}: output words`);
+        assert(
+          switched[index].keys.every((key) => !key.includes(":i8a8:") && !key.includes("online")),
+          `${where}: an integer attention kernel ran (${switched[index].keys.join(" / ")})`,
+        );
+      }
+      assertEquals(warnings.length, 1, `one warning per device (${JSON.stringify(warnings)})`);
+      assert(warnings[0].includes('attentionCompute "a8" runs as "f32"'), warnings[0]);
+      assert(warnings[0].includes("sanity band"), warnings[0]);
+    } finally {
+      gpu.destroy();
+    }
+  },
+);
+
+test.skipIf(!GPU_AVAILABLE)(
+  "after an untrusted verdict, a8 attention with a mask is refused with the error a trusting device gives (real GPU, fault injection)",
+  async () => {
+    const trusting = await acquireGpu();
+    const untrusted = await acquireGpu();
+    try {
+      const seeded = await untrusted[RUNTIME_INTERNAL].attentionI8a8Dot(() =>
+        decideAttentionI8a8Dot(untrusted, DEFAULT_CANARY_GEOMETRY, BREAK_BOTH),
+      );
+      assertEquals(seeded.branch, "untrusted");
+      const refusals: ExecutionError[] = [];
+      for (const gpu of [trusting, untrusted]) {
+        refusals.push(
+          await assertRejects(
+            () => runAttentionWords(gpu, { attentionCompute: "a8" }, true),
+            ExecutionError,
+          ),
+        );
+      }
+      assert(refusals[0].message.includes("additive mask"), refusals[0].message);
+      assertEquals(refusals[1].message, refusals[0].message);
+    } finally {
+      trusting.destroy();
+      untrusted.destroy();
+    }
+  },
+);
+
+test.skipIf(!GPU_AVAILABLE)(
+  "the emu-exact verdict is told exactly once per device (real GPU, fault injection)",
+  async () => {
+    const gpu = await acquireGpu();
+    try {
+      const seeded = await gpu[RUNTIME_INTERNAL].attentionI8a8Dot(() =>
+        decideAttentionI8a8Dot(gpu, DEFAULT_CANARY_GEOMETRY, BREAK_DP4A),
+      );
+      // The reference machine gives emu-exact; Apple M2 gives band-single-arm, an inexact verdict,
+      // whose warning is told once the same way.
+      assert(
+        seeded.branch === "emu-exact" || seeded.branch === "band-single-arm",
+        `unexpected branch: ${seeded.branch}`,
+      );
+      const warnings = await captureWarnings(async () => {
+        for (const _pass of [1, 2]) await runAttention(gpu, { attentionCompute: "a8" });
+      });
+      assertEquals(warnings.length, 1, `one warning per device (${JSON.stringify(warnings)})`);
+      assert(
+        warnings[0].includes(
+          seeded.branch === "emu-exact"
+            ? "runs emulated"
+            : "did not match the known answer exactly",
+        ),
+        warnings[0],
+      );
+      assert(warnings[0].includes(formatAttentionI8a8Decision(seeded)), warnings[0]);
     } finally {
       gpu.destroy();
     }

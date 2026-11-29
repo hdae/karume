@@ -10,7 +10,8 @@
  * {@link applyDeviceSwitches} derives them on a `GpuContext` and gives the warnings through the
  * device's warn-once channel, so every caller that applies the switches on one device (Session
  * construction, an upper layer's admission on a shared device) shares the keys and a switch is told
- * once.
+ * once. One row more is Session construction's alone: a8 attention after the attention canary's
+ * untrusted verdict, a measurement rather than a device fact ({@link applySessionDeviceSwitches}).
  *
  * A refusal does not depend on the device: Session construction keeps the requested values
  * (`SessionState.requestedSeats`) and the refusals of a combination no kernel implements read them,
@@ -24,6 +25,10 @@
  * SPEC: docs/spec/numerics.md#what-a-device-switches
  */
 
+import {
+  type AttentionI8a8Verdict,
+  formatAttentionI8a8Decision,
+} from "../gpu/attention-dp4a-canary.ts";
 import { type GpuContext, RUNTIME_INTERNAL, SHADER_F16_FEATURE } from "../gpu/device.ts";
 import { A8_EMULATION_WARNING_KEY, a8EmulationWarning } from "./a8-emulation-warning.ts";
 import type { SessionOptions } from "./session-types.ts";
@@ -54,10 +59,12 @@ export type DeviceFacts = {
 /** One switch: the key it is told once per device under, and what is told. */
 export type DeviceSwitch = {
   /**
-   * The once-per-device key: `"f16-without-shader-f16"` (f16 compute runs as f32) or
-   * `"a8-without-dp4a"` (the int8 activations' integer dot product runs emulated).
+   * The once-per-device key: `"f16-without-shader-f16"` (f16 compute runs as f32),
+   * `"attention-a8-untrusted"` (a8 attention runs as f32 after the attention canary's untrusted
+   * verdict — Session construction only, see {@link deviceSwitches}) or `"a8-without-dp4a"` (the
+   * int8 activations' integer dot product runs emulated).
    */
-  readonly key: "f16-without-shader-f16" | "a8-without-dp4a";
+  readonly key: "f16-without-shader-f16" | "attention-a8-untrusted" | "a8-without-dp4a";
   /** The warning: what runs instead, what it costs, and what makes it go away. */
   readonly message: string;
 };
@@ -74,7 +81,13 @@ export type DeviceSwitches = {
 };
 
 /** The key of the f16 compute switch (the once-per-device unit = "this device has no shader-f16"). */
-export const F16_WITHOUT_SHADER_F16_KEY = "f16-without-shader-f16" satisfies DeviceSwitch["key"];
+const F16_WITHOUT_SHADER_F16_KEY = "f16-without-shader-f16" satisfies DeviceSwitch["key"];
+
+/**
+ * The key of the switch of a8 attention after an untrusted canary verdict (the once-per-device unit
+ * = "this device's integer attention cannot be trusted").
+ */
+const ATTENTION_A8_UNTRUSTED_KEY = "attention-a8-untrusted" satisfies DeviceSwitch["key"];
 
 /**
  * The facts {@link deviceSwitches} reads, from `gpu` (copies — the facts share no object with the
@@ -101,6 +114,21 @@ const f16SwitchWarning = (requested: readonly string[]): string =>
   ` (a feature can only be requested when the device is created).`;
 
 /**
+ * The warning of the a8 attention switch after the attention canary's untrusted verdict
+ * (src/gpu/attention-dp4a-canary.ts), with the verdict's own line (where each arm missed).
+ */
+const untrustedAttentionWarning = (
+  decision: AttentionI8a8Verdict,
+  scoreStorageNone: boolean,
+): string =>
+  `@karume/runtime: the i8a8 canary of fused attention cannot trust this device's integer attention, so\n` +
+  `  attentionCompute "a8" runs as "f32"${scoreStorageNone ? ' (and attentionScoreStorage "none" as "f32")' : ""}.\n` +
+  `  ${formatAttentionI8a8Decision(decision)}\n` +
+  `The numbers are those of the f32 attention (toward the reference), and the speed of a8 attention is lost` +
+  `${scoreStorageNone ? " (S is stored again, in f32)" : ""}. Linear and conv3d a8 are not checked by this canary and keep their int8 path.\n` +
+  `To choose the attention path yourself, and drop this warning, set attentionCompute to 'f32' or 'f16'.`;
+
+/**
  * The options a Session given `requested` runs on a device with `device`'s facts, and the switches
  * that made them (SPEC: docs/spec/numerics.md#what-a-device-switches):
  *
@@ -112,8 +140,27 @@ const f16SwitchWarning = (requested: readonly string[]): string =>
  *
  * Pure: it reads nothing but its arguments and checks nothing — a caller that needs the option
  * checks runs `sessionOptionsViolation` on `requested` first, as Session construction does.
+ *
+ * NOTE: the attention canary's untrusted verdict switches a8 attention too, but the verdict is not
+ * a device fact: it is measured at the first Session with `attentionCompute: "a8"` on the device
+ * (`decideAttentionI8a8Dot`, memoised per device), so only Session construction derives that row
+ * ({@link applySessionDeviceSwitches}); this function does not report it.
  */
-export const deviceSwitches = (requested: SessionOptions, device: DeviceFacts): DeviceSwitches => {
+export const deviceSwitches = (requested: SessionOptions, device: DeviceFacts): DeviceSwitches =>
+  deriveDeviceSwitches(requested, device, undefined);
+
+/**
+ * The rows of {@link deviceSwitches}, plus the attention canary's untrusted verdict when Session
+ * construction has one: `attentionCompute: "a8"` → `"f32"`, with `attentionScoreStorage: "none"`
+ * → `"f32"` (`"none"` is the online kernel, a8 only — the combination rule of
+ * `sessionOptionsViolation`) and `"f16"` kept (S's storage does not depend on the integer dot
+ * product).
+ */
+const deriveDeviceSwitches = (
+  requested: SessionOptions,
+  device: DeviceFacts,
+  attentionCanary: AttentionI8a8Verdict | undefined,
+): DeviceSwitches => {
   const switches: DeviceSwitch[] = [];
   const f16 = [
     ...(requested.linearCompute === "f16" ? ["linearCompute"] : []),
@@ -123,13 +170,28 @@ export const deviceSwitches = (requested: SessionOptions, device: DeviceFacts): 
   if (switchesF16) {
     switches.push({ key: F16_WITHOUT_SHADER_F16_KEY, message: f16SwitchWarning(f16) });
   }
-  const options: SessionOptions = switchesF16
+  const withoutF16: SessionOptions = switchesF16
     ? {
         ...requested,
         linearCompute: requested.linearCompute === "f16" ? "f32" : requested.linearCompute,
         attentionCompute: requested.attentionCompute === "f16" ? "f32" : requested.attentionCompute,
       }
     : requested;
+  const untrusted = attentionCanary?.branch === "untrusted" && withoutF16.attentionCompute === "a8";
+  const scoreStorageNone = withoutF16.attentionScoreStorage === "none";
+  if (untrusted) {
+    switches.push({
+      key: ATTENTION_A8_UNTRUSTED_KEY,
+      message: untrustedAttentionWarning(attentionCanary, scoreStorageNone),
+    });
+  }
+  const options: SessionOptions = untrusted
+    ? {
+        ...withoutF16,
+        attentionCompute: "f32",
+        attentionScoreStorage: scoreStorageNone ? "f32" : withoutF16.attentionScoreStorage,
+      }
+    : withoutF16;
   // Read on the options that run: a switch above never turns a value into "a8".
   const emulation = a8EmulationWarning(
     options.linearCompute ?? "f32",
@@ -152,8 +214,19 @@ export const deviceSwitches = (requested: SessionOptions, device: DeviceFacts): 
  * session-build.ts) calls it before it derives anything from the options; an upper layer that
  * admits a load on a shared device calls it too, and the Session's call is then silent.
  */
-export const applyDeviceSwitches = (gpu: GpuContext, requested: SessionOptions): DeviceSwitches => {
-  const derived = deviceSwitches(requested, deviceFacts(gpu));
+export const applyDeviceSwitches = (gpu: GpuContext, requested: SessionOptions): DeviceSwitches =>
+  applySessionDeviceSwitches(gpu, requested, undefined);
+
+/**
+ * {@link applyDeviceSwitches} with the attention canary's verdict, for Session construction (the one
+ * caller that has one — the NOTE of {@link deviceSwitches}). The same rows and the same keys.
+ */
+export const applySessionDeviceSwitches = (
+  gpu: GpuContext,
+  requested: SessionOptions,
+  attentionCanary: AttentionI8a8Verdict | undefined,
+): DeviceSwitches => {
+  const derived = deriveDeviceSwitches(requested, deviceFacts(gpu), attentionCanary);
   for (const { key, message } of derived.switches) gpu[RUNTIME_INTERNAL].warnOnce(key, message);
   return derived;
 };

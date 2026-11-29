@@ -754,7 +754,6 @@ export const buildAttention = async (
   // (ADR 0058 decision 3 — detected by the family check's full-eligibility check).
   // MUST: do not write the decision back here (the acceptance-set tests go through the same
   // function, so the decisions cannot drift apart).
-  const i8a8 = face.state.attentionCompute === "a8";
   const route = attentionRoute(face.state, depth, cols, face.state.attentionDevice);
 
   // The additive mask (an optional fourth input — the contract is in src/ops.ts). An axis of ①'s
@@ -769,10 +768,19 @@ export const buildAttention = async (
   // give the silence of "asked for i8a8 and it has no effect", and dropping the mask or the band
   // would break the values. The decision is the one function shared with the estimate
   // ({@link fusedAttentionViolation} — the rule of checking the requested mode lives there too).
+  // It reads the requested values, before the device switches (and the route they take), so a
+  // refusal does not depend on the device: a8 with a mask fails where the attention canary's
+  // untrusted verdict runs a8 as f32 too.
+  const requested = face.state.requestedSeats;
   const violation = fusedAttentionViolation(
     where,
     { heads: q[1], kvHeads, depth, cols },
-    { i8a8, mask: mask !== undefined, band: band !== undefined, route },
+    {
+      i8a8: requested.attentionCompute === "a8",
+      mask: mask !== undefined,
+      band: band !== undefined,
+      route: attentionRoute(requested, depth, cols, face.state.attentionDevice),
+    },
   );
   if (violation !== undefined) throw new ExecutionError(violation);
 

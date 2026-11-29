@@ -219,6 +219,13 @@ measurements in `docs/research/`.
 
 ### Changed
 
+- `@karume/runtime`: when the attention canary finds both the dot4I8Packed and the emulated integer attention outside
+  the band of the known answer, a Session with `attentionCompute: "a8"` runs that attention as `"f32"` (and
+  `attentionScoreStorage: "none"` as `"f32"`) with one warning per device, instead of failing with a
+  `GpuFeatureError`; its kernels, keys and output are those of a Session given those values, and a8 with a mask, a band
+  or GQA is still refused. A device whose dot4I8Packed misses the known answer while the emulation matches it now warns
+  once that a8 attention runs emulated. `runAttentionRouteBench` (`@karume/runtime/tune`) still fails with a
+  `GpuFeatureError` on such a device: there is no integer route to time.
 - `@karume/runtime/tune`: `deriveLinearGemvChoices` adopts from one steady record. A record is steady when at least 20
   of its groups have a baseline spread and at most 20 % of those spread beyond ×1.05 (`gemvSteadiness`). A shape a
   steady record measured is decided by the rule of one steady record: at M = 1 a candidate's gain over the default's

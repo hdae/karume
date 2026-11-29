@@ -19,7 +19,7 @@
 // canary → kernels / reference, breaking the rule "this layer creates no import into kernels /
 // reference" — {@link GpuContextInternals.attentionI8a8Dot}). `import type` is erased, so the
 // runtime import graph stays one-way as before.
-import type { AttentionI8a8Decision } from "./attention-dp4a-canary.ts";
+import type { AttentionI8a8Verdict } from "./attention-dp4a-canary.ts";
 // MUST: take only types from acquire.ts too (taking a value would break "acquire → context,
 // one-way" at the top). The reference is erased, so the runtime import graph stays acquire →
 // context.
@@ -147,9 +147,10 @@ type GpuContextInternals = {
    *
    * MUST: memoize **the Promise itself** (not the value). When Sessions with attentionCompute "a8"
    * are built concurrently, memoizing the value would run the canary twice and break the contract
-   * of once per device. A failure (both arms outside the sanity band / device loss) is also handed
-   * out as the same Promise — a device property does not change by rerunning, so a retry would only
-   * pay 1 submit to reach the same conclusion.
+   * of once per device. A failure (device loss, a validation failure) is also handed out as the
+   * same Promise, as is the untrusted verdict (both arms outside the sanity band — a verdict, not a
+   * failure) — a device property does not change by rerunning, so a retry would only pay 1 submit
+   * to reach the same conclusion.
    * MUST: but a decision that failed with {@link GpuOutOfMemoryError} is removed from the memo (a
    * request after the settlement reruns it). A failed allocation of the canary's temporary buffers
    * is not a device property but a transient state of the moment when other Sessions filled VRAM
@@ -157,12 +158,12 @@ type GpuContextInternals = {
    * GpuContext even after memory frees up. It is removed only when the held Promise is the very one
    * that failed (sharing among in-flight requests is not broken).
    *
-   * The slot holds **the whole decision** ({@link AttentionI8a8Decision}), not just the one variant
-   * value. The fact "it did not match the known answer exactly but was inside the band, so it was
-   * let through" has the same lifetime as the decision; collapsing it to a value would leave the
-   * caller unable to warn.
+   * The slot holds **the whole decision** ({@link AttentionI8a8Verdict}), not just the one variant
+   * value. The facts "it did not match the known answer exactly but was inside the band, so it was
+   * let through" and "neither arm can be trusted" have the same lifetime as the decision;
+   * collapsing it to a value would leave the caller unable to warn or to switch.
    */
-  attentionI8a8Dot(run: () => Promise<AttentionI8a8Decision>): Promise<AttentionI8a8Decision>;
+  attentionI8a8Dot(run: () => Promise<AttentionI8a8Verdict>): Promise<AttentionI8a8Verdict>;
   /**
    * The cache of compiled compute pipelines (**one per device** — created on first reference).
    *
@@ -321,7 +322,7 @@ export class GpuContext {
    * ({@link GpuContextInternals.attentionI8a8Dot}). Stays undefined unless requested = not a single
    * dispatch is issued (users who do not use a8 pay nothing).
    */
-  #attentionI8a8Dot: Promise<AttentionI8a8Decision> | undefined;
+  #attentionI8a8Dot: Promise<AttentionI8a8Verdict> | undefined;
   /**
    * Issues the identifiers of {@link ResidentTensor}. **Not placed at module scope** (the
    * zero-side-effect invariant) — a separate space per GpuContext is enough (a resident does not
@@ -356,8 +357,8 @@ export class GpuContext {
         this.#raceDeviceLost(work, where),
       withScopeLock: <T>(body: () => Promise<T>): Promise<T> => this.#withScopeLock(body),
       attentionI8a8Dot: (
-        run: () => Promise<AttentionI8a8Decision>,
-      ): Promise<AttentionI8a8Decision> => {
+        run: () => Promise<AttentionI8a8Verdict>,
+      ): Promise<AttentionI8a8Verdict> => {
         if (this.#attentionI8a8Dot !== undefined) return this.#attentionI8a8Dot;
         const decision = run();
         this.#attentionI8a8Dot = decision;

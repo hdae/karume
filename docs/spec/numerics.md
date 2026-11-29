@@ -106,25 +106,47 @@ reference or with identical numbers:
 | --- | --- | --- | --- |
 | `linearCompute` or `attentionCompute` `"f16"` | the feature `shader-f16`, enabled | that option as `"f32"` | those of `"f32"` |
 | `linearCompute`, `convCompute` or `attentionCompute` `"a8"` | the WGSL language feature `packed_4x8_integer_dot_product` | the same value, its integer dot product emulated | identical |
+| `attentionCompute: "a8"` | an integer attention the attention canary trusts ([below](#the-attention-canary)) | `attentionCompute: "f32"`; `attentionScoreStorage: "none"` as `"f32"` (`"none"` is a8 only), `"f16"` kept | those of the values it runs |
 
 - **One derivation.** `deviceSwitches(options, device)` (`@karume/runtime`) returns the options a Session given `options`
   runs on that device and the switches that made them, each with a key and a warning (what runs instead, what it costs,
   what makes it go away): `"f16-without-shader-f16"` and `"a8-without-dp4a"`. Nothing switches → the options given, and
-  no switch. It reads only its arguments: `device` is `DeviceFacts`, plain data — the features the device enabled, its
+  no switch. The third row is not a device fact but a measurement on the device, made at the first Session with
+  `attentionCompute: "a8"`: `deviceSwitches` does not report it, and Session construction applies it (key
+  `"attention-a8-untrusted"`). It reads only its arguments: `device` is `DeviceFacts`, plain data — the features the device enabled, its
   WGSL language features, the measured subgroup lane mapping and the granted `maxComputeWorkgroupStorageSize` — that
   `deviceFacts(gpu)` reads from a `GpuContext` (copies). Its rows are the table above; no other module keeps one
   (`packages/runtime/src/runtime/device-switches.ts`).
 - **Once per device.** `applyDeviceSwitches(gpu, options)` derives the switches on `gpu`'s facts and gives each warning
   through `console.warn` the first time its key is given on that device; later calls on the device with the same key are
   silent, whoever calls.
-- **At Session construction.** A Session applies the switches with `applyDeviceSwitches` right after the checks of its
-  options and before it derives anything from them (the kernels the levels select, the fusion knobs): a switched Session
-  is the Session of the values it runs — the same kernels, pipeline keys and output words as a Session given those
-  values. The diagnostic pipeline keys show what ran. Nothing fails for a missing `shader-f16`.
+- **At Session construction.** A Session applies the switches through the same derivation and warning keys as
+  `applyDeviceSwitches`, with the attention canary's verdict, right after the checks of its options and before it
+  derives anything from them (the kernels the levels select, the fusion knobs): a switched Session is the Session of the
+  values it runs — the same kernels, pipeline keys and output words as a Session given those values. The diagnostic
+  pipeline keys show what ran. Nothing fails for a missing `shader-f16` or an untrusted integer attention.
 - **Refusals do not depend on the device.** A combination no kernel implements is refused on the requested values, not
   on the switched ones: `linearCompute: "f16"` on int8 or int4 weights, and any value but `"f32"` of either attention
   option on the states form or the readonly form, fail on a device without `shader-f16` with the error a device with it
-  gives, at the same point (the first run that builds that op).
+  gives, at the same point (the first run that builds that op); so do `attentionCompute: "a8"` with a mask, a band or
+  GQA, and the i8a8 reduction guards, where the attention canary's untrusted verdict runs a8 attention as f32.
+
+### The attention canary
+
+At the first Session with `attentionCompute: "a8"` on a device that lists `packed_4x8_integer_dot_product`, a canary runs
+the integer kernels of fused attention (①QK and ③PV at the geometry the Session runs, with the dp4a built-in, and
+emulated when that misses) against a known answer, once per device (`decideAttentionI8a8Dot` in
+`packages/runtime/src/gpu/attention-dp4a-canary.ts`). Its verdict, and what a Session does with it:
+
+| Verdict | Attention runs | Told once per device |
+| --- | --- | --- |
+| `dp4a-exact`: dp4a matches the known answer | dp4a | — |
+| `emu-exact`: dp4a misses it, the emulation matches it | emulated (`:dp4aEmu` in the keys) | `"attention-a8-emu-exact"` |
+| `band-single-arm`, `band-both-identical`, `band-both-differ`: neither exact, inside the band of relative 1e-5 | the arm the canary chose | `"attention-a8-inexact"` (not bit-identical with other machines) |
+| `untrusted`: both arms outside the band | f32, as the switch table says | `"attention-a8-untrusted"` |
+
+A Session that is not a8, or that forces the variant with the test-only `I8A8_DOT`, runs no canary. Linear and conv3d a8
+choose dp4a or the emulation from the WGSL language feature alone; the canary does not cover them.
 
 ## Fusions
 

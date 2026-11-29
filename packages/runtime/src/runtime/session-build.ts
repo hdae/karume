@@ -20,7 +20,7 @@ import { reorderConv3dWeightTapMajor } from "../kernels/conv3d-i8a8.ts";
 import type { IrDtype, IrGraph } from "../format/ir.ts";
 import { RunArena } from "../gpu/arena.ts";
 import {
-  type AttentionI8a8Decision,
+  type AttentionI8a8Verdict,
   decideAttentionI8a8Dot,
   formatAttentionI8a8Decision,
 } from "../gpu/attention-dp4a-canary.ts";
@@ -44,7 +44,7 @@ import {
   type AttentionSeats,
   readAttentionDeviceFacts,
 } from "./attention-route.ts";
-import { applyDeviceSwitches } from "./device-switches.ts";
+import { applySessionDeviceSwitches } from "./device-switches.ts";
 import {
   digestExpertItem,
   type ExpertPool,
@@ -364,11 +364,11 @@ export type PreparedPlan = {
 };
 
 /**
- * Decides the integer dot-product variant of fused attention (the entry of
- * {@link SessionState.attentionI8a8Dot}).
+ * The attention canary's verdict for a Session (src/gpu/attention-dp4a-canary.ts): the arm of
+ * {@link SessionState.attentionI8a8Dot}, or `"untrusted"`, which the device switches turn into f32
+ * attention (device-switches.ts). `undefined` when the canary does not run.
  *
- * The canary (src/gpu/attention-dp4a-canary.ts) runs only when "the extension is advertised and a8
- * was requested":
+ * The canary runs only when "the extension is advertised and a8 was requested":
  *
  * - Not when `I8A8_DOT` is given — inserting an environment decision while a test forces a variant
  *   would erase from both the diagnostics and the numbers what was measured.
@@ -379,10 +379,11 @@ export type PreparedPlan = {
  *   Session; the decision is paid by the first Session that requests a8, and memoised per device
  *   afterwards.
  *
- * When the canary decided by "not an exact match with the known answer, but within the sanity
- * band", it does **not pass silently** — the warning is printed inside the memoised body, so it
- * appears once per device (printing it per Session would repeat the same single fact just by lining
- * up a8 Sessions).
+ * Every verdict but an exact dp4a is told, once per device through the device's warn-once channel
+ * (printing it per Session would repeat the same single fact just by lining up a8 Sessions): the
+ * emulation chosen because dp4a missed the known answer ({@link attentionCanaryNotice}), a verdict
+ * within the sanity band but not exact (the same), and the untrusted verdict (the device switch's
+ * warning).
  *
  * The canary fires with the i8a8 attention geometry of `profile` (the geometry production's ①QK /
  * ③PV actually run). The memo can stay per device because the profile is either the table injected
@@ -390,44 +391,65 @@ export type PreparedPlan = {
  * function of `adapterInfo` (`selectGeometryProfile`); both are invariant over the device's
  * lifetime — the same device gives the same geometry for every Session.
  */
-const resolveAttentionI8a8Dot = async (
+const attentionCanaryVerdict = async (
   gpu: GpuContext,
   forced: I8a8Dot | undefined,
   attentionCompute: ComputePrecision,
   dp4a: boolean,
   profile: GeometryProfile,
-): Promise<I8a8Dot> => {
-  if (forced !== undefined) return forced;
-  if (!dp4a) return "emu";
-  if (attentionCompute !== "a8") return "dp4a";
-  const decision = await gpu[RUNTIME_INTERNAL].attentionI8a8Dot(async () => {
-    const decided = await decideAttentionI8a8Dot(gpu, {
+): Promise<AttentionI8a8Verdict | undefined> => {
+  if (forced !== undefined || !dp4a || attentionCompute !== "a8") return undefined;
+  const decision = await gpu[RUNTIME_INTERNAL].attentionI8a8Dot(() =>
+    decideAttentionI8a8Dot(gpu, {
       qk: profile.i8a8.attentionQk,
       pv: profile.i8a8.attentionPv,
-    });
-    if (!decided.exact) warnInexactAttentionCanary(decided);
-    return decided;
-  });
-  return decision.dot;
+    }),
+  );
+  const notice = attentionCanaryNotice(decision);
+  if (notice !== undefined) gpu[RUNTIME_INTERNAL].warnOnce(notice.key, notice.message);
+  return decision;
 };
 
 /**
- * Reports once that the canary decided within the band without an exact match.
+ * What is told once per device about a canary verdict that keeps a8 attention (the untrusted one is
+ * the device switch's to tell): `undefined` for an exact dp4a.
  *
- * It does not stop because this case is a real, healthy device (Apple M2 — the rounding of the shared
- * f32 epilogue is only a few ULP off the known answer), and it does not stay silent because "passed
- * because within the band" is **a fact that affects measurement** (the a8 output on this device is
- * not bit-identical with other machines). The wording follows the main-tracking warning of
- * @karume/hub — what happened and what makes it go away, in one console.warn.
+ * - `emu-exact` (`"attention-a8-emu-exact"`): the dp4a variant misses the known answer and the
+ *   emulation matches it, so attention runs emulated — the numbers are right, the choice is the
+ *   device's, and it costs speed (rule (iii) of the device-driven choices, ADR 0147 decision 8).
+ * - an inexact verdict (`"attention-a8-inexact"`): it does not stop because this case is a real,
+ *   healthy device (Apple M2 — the rounding of the shared f32 epilogue is only a few ULP off the
+ *   known answer), and it does not stay silent because "passed because within the band" is **a fact
+ *   that affects measurement** (the a8 output on this device is not bit-identical with other
+ *   machines).
+ *
+ * The wording follows the main-tracking warning of @karume/hub — what happened and what makes it go
+ * away, in one console.warn.
  */
-const warnInexactAttentionCanary = (decision: AttentionI8a8Decision): void => {
-  console.warn(
-    `@karume/runtime: the i8a8 canary of fused attention did not match the known answer exactly.\n` +
+const attentionCanaryNotice = (
+  decision: AttentionI8a8Verdict,
+): { readonly key: string; readonly message: string } | undefined => {
+  if (decision.branch === "dp4a-exact" || decision.branch === "untrusted") return undefined;
+  if (decision.branch === "emu-exact") {
+    return {
+      key: "attention-a8-emu-exact",
+      message:
+        `@karume/runtime: the i8a8 canary of fused attention found that the dot4I8Packed variant misses the known answer on this device, so\n` +
+        `  a8 attention runs emulated (':dp4aEmu' in the pipeline keys).\n` +
+        `  ${formatAttentionI8a8Decision(decision)}\n` +
+        `The emulated variant matches the known answer exactly, so the numbers are right, but a8 attention is slower than with dot4I8Packed.\n` +
+        `Linear and conv3d a8 are not checked by this canary and keep dot4I8Packed on this device.`,
+    };
+  }
+  return {
+    key: "attention-a8-inexact",
+    message:
+      `@karume/runtime: the i8a8 canary of fused attention did not match the known answer exactly.\n` +
       `  ${formatAttentionI8a8Decision(decision)}\n` +
       `a8 attention on this device is not bit-identical with other machines (the difference is inside the sanity band,\n` +
       `at the level of rounding differences in the shared f32 epilogue). If you need bit identity, set attentionCompute to 'f32' or\n` +
       `'f16'.`,
-  );
+  };
 };
 
 export type SessionState = {
@@ -717,6 +739,43 @@ export const buildSessionState = async (
   // The rule list is fixed here, before any capability check and any byte uploaded: a value that
   // is not a defined external rule fails now, not at the first run.
   const fusionRules = sessionFusionRules(options.fusionRules);
+  // The expert cache's plan is GPU-independent too (the graph and the container's descriptor), so a
+  // graph or a container it cannot serve fails before any capability check and any byte uploaded.
+  const expertPlan =
+    options.expertCache === undefined
+      ? undefined
+      : planExpertGraph(graph, residency, options.expertCache);
+  const expertStore = expertPlan === undefined ? undefined : planExpertStore(expertPlan, experts);
+  // The values the caller requested, for the refusals (the MUST of SessionState.requestedSeats).
+  const requestedDefaults = executionKnobDefaults(options);
+  const requestedSeats = {
+    linearCompute: requestedDefaults.linearCompute,
+    attentionCompute: requestedDefaults.attentionCompute,
+    attentionScoreStorage: requestedDefaults.attentionScoreStorage,
+  };
+  // The GEMM geometry profile (DECIDED: ADR 0115). If a table was injected through
+  // `acquireGpu({ geometryProfile })`, that one (its check already passed before the device was
+  // created; `match` is not looked at); otherwise it is decided by the adapter's (vendor,
+  // architecture, description) and the embedded static tables (`adapterInfo` is passed as is, so
+  // `description` takes part in matching too; an embedded table without `match` is used only by
+  // injection). Neither is re-chosen during execution. A broken embedded table or a tie of equal rank
+  // fails **before a single byte of weights is uploaded** (not in a form that goes unnoticed until a
+  // run that hits that op).
+  // MUST: the selection happens in this one place. The dp4a canary (`attentionCanaryVerdict`) and
+  // the diagnostic id (`SessionState.geometryProfile`) use this return value — choosing separately
+  // could make the geometry the canary verified differ from the geometry actually run.
+  const geometryProfile = sessionGeometryProfile(gpu);
+  // The attention canary's verdict (once per device, paid by the first Session that requests a8
+  // attention): the one input of the device switches that is measured rather than read, so it is
+  // decided before them.
+  const dp4a = dp4aAvailable(gpu.wgslLanguageFeatures);
+  const attentionCanary = await attentionCanaryVerdict(
+    gpu,
+    options[I8A8_DOT],
+    requestedSeats.attentionCompute,
+    dp4a,
+    geometryProfile,
+  );
   // The device switches (device-switches.ts — a value whose kernels need a feature the device
   // lacks runs on its defined path, told once per device), through the function an upper layer's
   // admission calls on a shared device too, so the warning is given once whoever meets it first.
@@ -725,26 +784,12 @@ export const buildSessionState = async (
   // one given them); deriving from the requested values would, for example, keep linear at
   // `reorder` on the sequential kernels for an f16 request that runs as f32, where a Session given
   // f32 runs the parallel GEMV.
-  const running = applyDeviceSwitches(gpu, options).options;
-  // The values the caller requested, for the refusals (the MUST of SessionState.requestedSeats).
-  const requestedDefaults = executionKnobDefaults(options);
-  const requestedSeats = {
-    linearCompute: requestedDefaults.linearCompute,
-    attentionCompute: requestedDefaults.attentionCompute,
-    attentionScoreStorage: requestedDefaults.attentionScoreStorage,
-  };
+  const running = applySessionDeviceSwitches(gpu, options, attentionCanary).options;
   // The knobs the fusion pass reads, through the one mapping every planner of "what a Session
   // would" shares (the disabled rule names are checked against the rule list here).
   const fusionKnobs = sessionFusionKnobs(running, fusionRules);
-  // The expert cache's plan is GPU-independent too (the graph and the container's descriptor), so a
-  // graph or a container it cannot serve fails before any capability check and any byte uploaded.
-  const expertPlan =
-    options.expertCache === undefined
-      ? undefined
-      : planExpertGraph(graph, residency, options.expertCache);
-  const expertStore = expertPlan === undefined ? undefined : planExpertStore(expertPlan, experts);
   // The checks below read the fusion knobs as the state carries them (one derivation of each).
-  const { rmsNormReduce, attentionCompute, linearGemvReduce } = fusionKnobs;
+  const { rmsNormReduce, linearGemvReduce } = fusionKnobs;
   const { convCompute, stateAttentionReduce, fullStateStorage, planBackingBudgetBytes } =
     executionKnobDefaults(running);
   const linearGemvRowsThreadTarget = options.linearGemvRowsThreadTarget;
@@ -769,18 +814,6 @@ export const buildSessionState = async (
       "the subgroup GEMV (REORDER_STRATEGIES.linearGemv) requires acquireGpu({ subgroups: true })",
     );
   }
-  // The GEMM geometry profile (DECIDED: ADR 0115). If a table was injected through
-  // `acquireGpu({ geometryProfile })`, that one (its check already passed before the device was
-  // created; `match` is not looked at); otherwise it is decided by the adapter's (vendor,
-  // architecture, description) and the embedded static tables (`adapterInfo` is passed as is, so
-  // `description` takes part in matching too; an embedded table without `match` is used only by
-  // injection). Neither is re-chosen during execution. A broken embedded table or a tie of equal rank
-  // fails **before a single byte of weights is uploaded** (not in a form that goes unnoticed until a
-  // run that hits that op).
-  // MUST: the selection happens in this one place. The dp4a canary (`resolveAttentionI8a8Dot`) and
-  // the diagnostic id (`SessionState.geometryProfile`) use this return value — choosing separately
-  // could make the geometry the canary verified differ from the geometry actually run.
-  const geometryProfile = sessionGeometryProfile(gpu);
 
   // MUST: before allocating weights, compare the allocation size of each residency class with the
   // device's absolute limits (before the batch loop = before a single byte is uploaded). Detecting
@@ -805,15 +838,10 @@ export const buildSessionState = async (
   // ({@link SessionState}). For both, `I8A8_DOT` takes precedence, and without it each family falls
   // to its own default. An a8 request on a device without dp4a runs emulated, told once per device
   // by the device switches above (DECIDED: ADR 0128 decision 5 — not a failure, not f32 and not a
-  // sibling preset without a8: the numbers are the same and the user loses only speed).
-  const dp4a = dp4aAvailable(gpu.wgslLanguageFeatures);
-  const attentionI8a8Dot = await resolveAttentionI8a8Dot(
-    gpu,
-    options[I8A8_DOT],
-    attentionCompute,
-    dp4a,
-    geometryProfile,
-  );
+  // sibling preset without a8: the numbers are the same and the user loses only speed). Attention's
+  // is the canary's arm; without a verdict (no a8 attention, or an untrusted one that switched it
+  // to f32) no i8a8 attention kernel is emitted and the value is never read.
+  const attentionI8a8Dot = options[I8A8_DOT] ?? (dp4a ? (attentionCanary?.dot ?? "dp4a") : "emu");
 
   const scheduler = new SubmitScheduler(gpu, options.submitPolicy);
   const weights = new RunArena(gpu.device, () => scheduler.flush());
