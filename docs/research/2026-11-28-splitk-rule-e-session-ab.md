@@ -5,7 +5,8 @@
 > (perf-ledger K-115); its code — the kernel and the selection rule E below — is kept at the annotated tag
 > `archive/split-k-rule-e`. The scripts and records are under `outputs/misc/splitk-on-grid-2026-11-28/` (`bench.ts`,
 > `analyze.ts`, `fit3.ts`, `rows.json`) and `outputs/misc/splitk-session-ab-2026-11-28/` (`splitk.ts`,
-> `summarize.ts`, `results.json` and one record per target), local and untracked; the numbers below are their output.
+> `summarize.ts`, `results.json` and one record per target), local and untracked; the numbers below are their output
+> (the medians of section 3 recomputed from `rows.json`).
 
 # The split-K linear: rule E on the grid-fill tiles, and its Session A/B
 
@@ -49,9 +50,10 @@ picks, and what rule selects where it does. Then the kill line was run with that
 `gemmShapeGeometry` gives each shape under `nvidia-ampere`, interleaved, by GPU timestamps: repetitions calibrated to
 about 6 ms on the reference arm, one round = every arm in a shuffled order and then in the reverse, a round's ratio =
 the arm's mean over the reference's, 7 rounds per run, the run's ratio the median. Three runs; runs 2 (reverse order)
-and 3 (forward) are the clean pair (their geometric mean is the ratio, their max / min the spread — median 1.012,
-largest 1.107 for the best arms), run 1 is kept with its slow-state arms flagged. A shape gains when the best slice
-count's ratio beats the reference by at least 1.065 × its spread.
+and 3 (forward) are the clean pair (their geometric mean is the ratio, their max / min the spread — median 1.011,
+largest 1.107 for the best arms of the 222 selectable shapes), run 1 is kept with its slow-state arms flagged. A shape
+gains when the best slice count's ratio beats the reference by at least 1.065 × its spread. The median of a set of
+even size is the midpoint of its two middle values.
 
 | Tile of the grid-fill rule | Selectable shapes | Gain |
 | --- | --- | --- |
@@ -62,7 +64,7 @@ count's ratio beats the reference by at least 1.065 × its spread.
 | 16 × 16 | 23 | 17 |
 | All | 222 | 146 |
 
-Over the 146 that gain, the best ratio runs from 0.233 to 0.915 (median 0.646). The six f32 control shapes, all on the
+Over the 146 that gain, the best ratio runs from 0.233 to 0.915 (median 0.642). The six f32 control shapes, all on the
 64 × 64 tile: SigLIP2 base mlp.fc2 0.438 and Lucida 1024 fc2 (deep) 0.556 at 8 slices, Lucida 1024 fc2 (stage) 0.807,
 SigLIP2 so400m mlp.fc2 0.883 and Depth Anything mlp.fc2 0.875 at 4 slices (all gain), SigLIP2 so400m attention 0.952
 (neutral).

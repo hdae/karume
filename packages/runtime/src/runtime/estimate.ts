@@ -1521,9 +1521,10 @@ type NodeStep = Extract<ExecStep, { readonly kind: "node" }>;
 /**
  * The dispatch program execution builds for a linear (`linearProgramFor` in linear-program.ts — the
  * one `buildLinear` emits), from the one selection it builds from (`resolveLinearStrategy` in
- * linear-strategies.ts), asked with the Session's linear seat (the fusion facts' knobs) and the storage and i4 group length of the weight slot from the residency
- * plan (`plannedResidentWeights`). Its temporaries are the linear's node temporaries: the i8a8
- * path's quantized activations and scales.
+ * linear-strategies.ts), asked with the Session's linear seat (the fusion facts' knobs) and the
+ * storage and i4 group length of the weight slot from the residency plan
+ * (`plannedResidentWeights`). Its temporaries are the linear's node temporaries: the i8a8 path's
+ * quantized activations and scales.
  * MUST: built only for a strategy whose program holds temporaries (`linearChoiceHoldsTemps`) — the
  * estimate reads nothing else of it, so a single-dispatch linear is counted as a plain one without
  * its program, and the estimate does not take on that program's refusals.
