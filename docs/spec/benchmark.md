@@ -98,7 +98,7 @@ GPU.
 
 A pure function of the run's cases and what finished (`estimate.ts`): a case is expected to take the mean of the
 finished cases of the same kind in the run; before one finished, the prior of its kind — 29 s for a GEMV sentinel, 17 s
-for another GEMV case, 58 s for a geometry case first of its class, 19 s for a later one, 10 s for a grid case —,
+for another GEMV case, 58 s for a geometry case first of its class, 19 s for a later one, 37 s for a grid case —,
 scaled by how the finished cases of the same sweep (the other kind) fared against their priors when there are any (the
 grid set has one kind: a grid case is read by its prior, then by the finished grid cases alone). The time left is what the
 running case has left of its expectation (never below 0), the rest of the idle wait, and every case after it with the
@@ -112,11 +112,12 @@ records of 2026-11-27 that is about 6 to 7 % more passes than the rounds take on
 8.9 % on one with an embedded table (its choices are re-timed too), and 1.4 to 3.9 % more timed rows, about 4 % more
 of a GEMV case; and the explore set's prediction at ×1.03 instead of ×1.10 adds 0.6 to 7.5 % to the other cases' timed
 passes (2.8 % on average on the four devices' records), an embedded table 1.3 to 4.8 % to the whole set's. Over the
-four devices with and without their table that gives 29 and 17 s. The grid prior is the page's own run of the grid set
-at its default 5 rounds on the RTX 3080 Ti under Node on Dawn (2026-11-28): 337 s for the 33 cases, 10.2 s a case
-(6.2 to 13.5) — the same day's two workbench grid records at 7 rounds, less two rounds, read 12.0 and 12.1 s. The full
-run of the three sweeps is then about 1 h 17 min (about 1 h 55 min with `?idleSeconds=10`); without the grid set about
-1 h 12 min.
+four devices with and without their table that gives 29 and 17 s. The grid prior is the two workbench grid records of
+the RTX 3080 Ti under Node on Dawn of 2026-11-29 (the ladder with the skeleton forms and the tables' own tiles, 488 rows
+over the 33 cases) at 7 rounds, less two rounds: 36.7 and 37.8 s a case (10.2 to 105.8) — 37 s. When the set timed the
+five tiles alone (2026-11-28), the page's own run at 5 rounds took 10.2 s a case where the same day's 7-round records
+less two rounds read 12.0 and 12.1 s, so the prior may run high by about as much. The full run of the three sweeps is
+then about 1 h 32 min (about 2 h 10 min with `?idleSeconds=10`); without the grid set about 1 h 12 min.
 
 ## The patterns found
 

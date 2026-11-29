@@ -257,9 +257,9 @@ measurements in `docs/research/`.
   cases at 5 rounds — after the two `explore` sets, with a checkbox of its own; its record is the workbench's
   `geometry-sweep` record of that set, which the generator's `--grid-records` reads. The page says after the run, and
   `unpack.ts` beside the file, when its GPU timestamps were rounded or missing (that derivation refuses them). A grid
-  case's prior is 10 s (the page's own run of the set on an RTX 3080 Ti, 337 s); a run of the defaults takes about
-  1 h 17 min. Two records of
-  one file that would take one name get the workbench's `-1` suffix from `unpack.ts`.
+  case's prior is 37 s (two 7-round workbench records of the set, with its forms and tables' tiles, on an RTX 3080 Ti,
+  less two rounds); a run of the defaults takes about 1 h 32 min. Two records of one file that would take one name get
+  the workbench's `-1` suffix from `unpack.ts`.
 - `@karume/runtime/tune`: the GEMV sweep's `explore` set predicts, of a sentinel's rows, every one at least ×1.03
   (`GEMV_LOWEST_MARGIN`) faster than the default's choice there (was ×1.10), so that one steady explore record holds
   the rows a re-decision of the derivation at ×1.03 reads; on the four devices' records the other cases' timed passes

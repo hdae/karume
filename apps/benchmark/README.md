@@ -17,7 +17,7 @@ pnpm --filter @karume/benchmark build                # a static site in apps/ben
 A short trial narrows the run by URL: `?cases=<id>,<id>` (case ids of any of the three tables; a sweep none of them
 belongs to does not run) and `?idleSeconds=<s>` (default 0: no idle time between cases), for example
 `http://127.0.0.1:8792/?cases=i8-n256-k1536,i8a8-conv3d-cin256-cout256-k333-in6x128x128&idleSeconds=0`. A run of the
-defaults (the three sweeps, every case) takes about 1 h 17 min, the GEMM tile ladder about 6 min of it.
+defaults (the three sweeps, every case) takes about 1 h 32 min, the GEMM tile ladder about 20 min of it.
 
 ## The file a collaborator sends
 

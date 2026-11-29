@@ -90,7 +90,7 @@ describe("remainingEstimate", () => {
 
   it("reads a grid case by its stated prior, then by the finished grid cases alone — another sweep's cases scale it not (fault: the geometry sweep's ratio carried over)", () => {
     const kinds: readonly CaseKind[] = ["first-of-class", "grid", "grid", "grid"];
-    expect(PRIOR_SECONDS.grid).toBe(10);
+    expect(PRIOR_SECONDS.grid).toBe(37);
     expect(remainingEstimate(kinds, { finished: new Map() }, 0).seconds).toBe(
       PRIOR_SECONDS["first-of-class"] + 3 * PRIOR_SECONDS.grid,
     );
