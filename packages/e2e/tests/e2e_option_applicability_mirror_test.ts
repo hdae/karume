@@ -20,9 +20,9 @@
 //   least one preset), {@link NEWLY_REJECTED} (the table accepted the key, the check refuses at least
 //   one) and {@link UNCHANGED};
 // - a borrower's own places: true on its graph alone, not only through the union with its lender;
-// - the same on the Sessions a **default load** opens (no option that opens a component — the
-//   Sessions the family's own `sessionSettingChoices` reports for the preset, its load shape): every
-//   declared `session` is accepted there too, and the cells where its verdicts differ from those with
+// - the same on the Sessions a **default load** opens (no option that opens a component —
+//   `OPENED_ON_REQUEST` in `helpers/preset-receivers.ts`, a table of its own): every declared
+//   `session` is accepted there too, and the cells where its verdicts differ from those with
 //   every component opened are pinned in {@link DEFAULT_LOAD} (Gemma 4 opens its drafter only under
 //   `speculative`, so its float-target presets accept `linearCompute: "a8"` only with the int8
 //   drafter, and accept `"f16"` without it);
@@ -31,7 +31,8 @@
 //   preset's declaration with that one setting (and the settings it is judged with) is accepted by
 //   `resolveSessionOptions` on the gate's own receivers exactly when the query says so, a refusal
 //   carries the same text, and an accepted value has the places the runtime gives; its Sessions are
-//   the receivers; and Gemma 4's query with `speculative` and without counts `linearCompute` as
+//   the gate's receivers of the same load (a load shape that starts opening a component by default
+//   — a drafter, a tower — turns red here, as the table does not open it); and Gemma 4's query with `speculative` and without counts `linearCompute` as
 //   the two loads' rows pin.
 //
 // `numerics` is not judged (a level admits strategies and demands none), so `numerics: "reorder"`
@@ -58,7 +59,7 @@ import {
   resolveSessionOptions,
   type SessionSettings,
 } from "../../models/src/session/options.ts";
-import { presetReceivers } from "./helpers/preset-receivers.ts";
+import { type PresetLoad, presetReceivers } from "./helpers/preset-receivers.ts";
 import { settingChoicesOf } from "./helpers/setting-choices.ts";
 
 const MODELS_ROOT = new URL("../../../models/", import.meta.url);
@@ -255,9 +256,6 @@ const DEFAULT_LOAD: readonly Row[] = [
 ];
 
 type Verdict = "accepted" | "noPlace" | "structural";
-
-/** Which load the receivers are those of: one that opens every component, or a default one. */
-type PresetLoad = "every component" | "default";
 
 /** The verdict a refusal's text gives (the kind admission's messages name). */
 const verdictOfRefusal = (refusal: string | undefined): Verdict =>
@@ -486,20 +484,12 @@ test.skipIf(MIRRORS.length === 0)(
           const where = `${mirror} ${model} '${quantName}'`;
           // The family's routing (an unknown pipeline name fails there rather than SKIPs).
           const receivers = await presetReceivers(source, family, model, quant.weights);
-          // The default load opens what the family's own load shape opens without an option that
-          // opens a component: the Sessions its query reports.
           const started = performance.now();
           const choices = await query(distribution, { model, quant: quantName });
           timings.push([where, performance.now() - started]);
           const loads: Readonly<Record<PresetLoad, readonly ReceivingSession[]>> = {
             "every component": receivers,
-            default: await presetReceivers(
-              source,
-              family,
-              model,
-              quant.weights,
-              choices.sessions.map(({ role }) => role),
-            ),
+            default: await presetReceivers(source, family, model, quant.weights, "default"),
           };
           disagreements.push(
             ...queryDisagreements(choices, loads.default, quant.session ?? {}, `${where} (query)`),
