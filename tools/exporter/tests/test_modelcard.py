@@ -37,6 +37,7 @@ from karume.modelcard import (
     quants,
     render,
     require_pipeline,
+    settings_query,
     upstream_cards,
 )
 
@@ -660,6 +661,20 @@ class TestQuantsSection:
 
         assert legend in quants(model, abbreviations={"tbl": "tables"})
         assert not any(line.startswith("In a quant name") for line in quants(model))
+
+
+class TestSettingsQuery:
+    """The usage section's one line on the per-preset query
+    (docs/spec/distribution-cards.md#usage)."""
+
+    def test_it_names_the_class_s_query_with_the_source_and_the_preset(self) -> None:
+        lines = settings_query("Ti2vPipeline")
+
+        assert lines[0] == ""
+        assert lines[1:] == [
+            "`Ti2vPipeline.sessionSettingChoices` takes the same source and `{ model, quant }`"
+            " and answers, without a GPU, which values of each Session setting that preset accepts."
+        ]
 
 
 class TestFromPretrained:

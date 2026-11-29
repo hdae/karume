@@ -780,6 +780,19 @@ def from_pretrained(
     ]
 
 
+# SPEC: docs/spec/distribution-cards.md#usage
+def settings_query(pipeline_class: str) -> list[str]:
+    """The usage section's one line on how to ask which values of each Session setting a preset
+    accepts — `sessionSettingChoices` of the same class, with the source and the preset of
+    `fromPretrained` (docs/spec/numerics.md#the-per-preset-query). The card lists no option
+    itself: the query answers on the repository's revision as it is."""
+    return [
+        "",
+        f"`{pipeline_class}.sessionSettingChoices` takes the same source and `{{ model, quant }}`"
+        " and answers, without a GPU, which values of each Session setting that preset accepts.",
+    ]
+
+
 def default_model(manifest: Mapping[str, Any]) -> Mapping[str, Any]:
     """The default model's entry (the representative when introducing the repository as one — also
     the default of the usage)."""

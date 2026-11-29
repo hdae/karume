@@ -50,6 +50,7 @@ from karume.modelcard import (
     quotation,
     render,
     require_pipeline,
+    settings_query,
     upstream_cards,
 )
 
@@ -813,6 +814,7 @@ def _usage(manifest: Mapping[str, Any], repo: str) -> list[str]:
         "",
         *calls,
         "Weights are fetched once and cached (verified against `karume.json`'s `size` / `sha256`).",
+        *settings_query("Pipeline"),
     ]
 
 

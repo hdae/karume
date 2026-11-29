@@ -82,6 +82,7 @@ from karume.modelcard import (
     quants,
     render,
     require_pipeline,
+    settings_query,
     upstream_cards,
 )
 from wan import umt5_tokenizer, umt5_xxl_tokenizer
@@ -788,6 +789,7 @@ def _umt5_usage(manifest: Mapping[str, Any], repo: str) -> list[str]:
         "description has the same SHA-256 as the `text_encoder` declared by the Wan manifest and",
         "its weights are int8 with float32 tables; the tokenizer still comes from the Wan",
         "distribution and is not checked against the replacement.",
+        *settings_query("Encoder"),
     ]
 
 

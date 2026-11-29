@@ -236,6 +236,10 @@ The level-2 sections come in this order:
   the family's dispose is, with the model and the quant (and the family's other knobs) as commented options. The
   three Gemma 4 cards share one usage section (`gemma4.card.gemma4_usage`): the regular and q4_0 QAT lines import
   from `jsr:@karume/models/gemma`, the mobile QAT line from `jsr:@karume/models/gemma4-qat-mobile`.
+- Every card's usage ends with one line on how to ask which values of each Session setting a preset accepts
+  (`karume.modelcard.settings_query`): the `sessionSettingChoices` of the class the call builds with, given the same
+  source and `{ model, quant }` ([the per-preset query](numerics.md#the-per-preset-query)). The card lists no option
+  itself.
 
 ## NOTICE.md
 

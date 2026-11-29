@@ -922,6 +922,16 @@ class TestTheUsageOfEveryPublishedCard:
         assert card.count(pin) == 1
         assert pin in "\n".join(block)
 
+    @pytest.mark.parametrize(("pipeline", "models", "directory"), PUBLISHED)
+    def test_the_usage_says_once_how_to_query_the_class_it_builds_with(
+        self, pipeline: str, models: list[str], directory: str
+    ) -> None:
+        _, card = _published_card(pipeline, directory)
+        usage = card.split("## Usage", 1)[1].split("\n## ", 1)[0]
+        (built,) = re.findall(r"await (\w+)\.fromPretrained\(\{", usage)
+        assert card.count(".sessionSettingChoices`") == 1
+        assert f"`{built}.sessionSettingChoices` takes the same source" in usage
+
 
 #: The head of every card's changes bullet (`karume.modelcard.changes_made_here`).
 _CHANGES_HEAD = re.compile(

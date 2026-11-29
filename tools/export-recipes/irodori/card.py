@@ -50,6 +50,7 @@ from karume.modelcard import (
     quotation,
     render,
     require_pipeline,
+    settings_query,
     upstream_cards,
 )
 
@@ -628,6 +629,7 @@ def _irodori_usage(
         "`caption` and `speaker` are both optional: without them the voice is picked by the model",
         "alone, and the guidance branches for the missing conditions are skipped.",
         "Weights are fetched once and cached (verified against `karume.json`'s `size` / `sha256`).",
+        *settings_query("Pipeline"),
     ]
 
 

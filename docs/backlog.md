@@ -411,7 +411,9 @@ maintainer's ruling of 2026-11-06).
     `outputs/misc/cards-gemma4-2026-11-28/`, untracked). After that material was drawn, both Gemma 4 QAT cards came
     to name each tokenizer pin's glitch-token fix by its commit title, pull request and date, attributed to no one
     (ruling of 2026-11-28; `karume-gemma4-qat` for E2B, E4B and 12B, not 26B).
-  - **Uploads**: each of the nineteen repositories needs one re-upload carrying every change. Where a preset
+  - **Uploads**: each of the nineteen repositories needs one re-upload carrying every change, among them the usage
+    section's line on the per-preset query (`karume.modelcard.settings_query`, written by every generator since
+    2026-11-29 — no published card has it yet). Where a preset
     description moved into a note, the manifest changes too (`karume-irodori-v4-small`, `karume-irodori-v4.1-small`,
     `karume-irodori-v4.1-small-mf`, `karume-sbv2-jvnv`, `karume-wan2.2` and the three Gemma 4 repositories), so those
     mirrors are rebuilt first; `karume-gemma4-qat`'s rebuild, which also brings 26B's drafter (item 1 of `next`), is
@@ -491,7 +493,8 @@ maintainer's ruling of 2026-11-06).
        first half of the load with the family's own load shape and admission —
        [spec/numerics.md](spec/numerics.md#the-per-preset-query)); the runtime's vocabulary is exported
        (`SESSION_OPTION_VALUES`); the mirror gate holds the query to admission on every distributed preset and takes the
-       default load's Sessions from it. Left: the model card's one line on how to query; `@karume/hub` keeps its own value lists
+       default load's Sessions from it. The card generators write the one line on how to query (the cards go out with
+       the uploads of "The model cards and notices across repositories"). Left: `@karume/hub` keeps its own value lists
        (`LINEAR_COMPUTE` and the others in `packages/hub/src/manifest.ts` — hub does not depend on the runtime); the
        device report of decision 7 ("which values would switch on this device") joins the query with item 6.
     6. Device fallbacks become warned switches, and the query reports them: given a device, `sessionSettingChoices`

@@ -62,6 +62,7 @@ from karume.modelcard import (
     quants,
     render,
     require_pipeline,
+    settings_query,
     upstream_cards,
 )
 from wan.prompts import FIXED_PROMPTS
@@ -605,6 +606,7 @@ def _wan_usage(manifest: Mapping[str, Any], repo: str, card: WanCard) -> list[st
         "once and cached (verified against `karume.json`'s `size` / `sha256`). GPU memory and time",
         "per clip are listed under Resources below.",
         *card.usage_extra,
+        *settings_query(card.pipeline_class),
     ]
 
 

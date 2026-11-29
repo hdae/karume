@@ -48,6 +48,7 @@ from karume.modelcard import (
     quotation,
     render,
     require_pipeline,
+    settings_query,
     upstream_cards,
 )
 
@@ -527,6 +528,7 @@ def _sbv2_usage(manifest: Mapping[str, Any], repo: str) -> list[str]:
         "The SBV2 page of the",
         "[Karume Playground](https://github.com/hdae/karume/tree/main/apps/playground/src/models/sbv2)",
         "is the worked version.",
+        *settings_query("Pipeline"),
     ]
 
 

@@ -43,6 +43,7 @@ from karume.modelcard import (
     quotation,
     render,
     require_pipeline,
+    settings_query,
     upstream_cards,
 )
 
@@ -292,6 +293,7 @@ def _depth_anything_usage(manifest: Mapping[str, Any], repo: str) -> list[str]:
         "many images uploads the weights once; concurrent calls are queued rather than run side by",
         "side. Weights are fetched once and cached (verified against `karume.json`'s `size` /",
         "`sha256`).",
+        *settings_query("Pipeline"),
     ]
 
 

@@ -42,6 +42,7 @@ from karume.modelcard import (
     quotation,
     render,
     require_pipeline,
+    settings_query,
     upstream_cards,
 )
 from moss.sources import SOURCE, TEXT_ENCODER_ORIGIN, VAE_ORIGINS
@@ -260,6 +261,7 @@ def _usage(manifest: Mapping[str, Any], repo: str) -> list[str]:
         "",
         "Weights are fetched once and cached (verified against `karume.json`'s `size` / `sha256`).",
         "Concurrent `generate` calls are queued.",
+        *settings_query("Pipeline"),
     ]
 
 

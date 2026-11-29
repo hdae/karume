@@ -41,6 +41,7 @@ from karume.modelcard import (
     quants,
     render,
     require_pipeline,
+    settings_query,
     upstream_cards,
 )
 
@@ -223,6 +224,7 @@ def _siglip2_usage(manifest: Mapping[str, Any], repo: str) -> list[str]:
         "It keeps one GPU session alive for the lifetime of the pipeline, so embedding many images",
         "uploads the weights once; concurrent calls are queued rather than run side by side.",
         "Weights are fetched once and cached (verified against `karume.json`'s `size` / `sha256`).",
+        *settings_query("Pipeline"),
     ]
 
 
