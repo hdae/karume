@@ -180,9 +180,9 @@ measurements in `docs/research/`.
   names the preset, its declaration and the receiving Sessions, and for each setting but `numerics` and each value of
   the runtime's vocabulary the verdict of the declaration with that one setting set — accepted, or refused with the text
   admission gives —, the places per Session, the settings a value is judged with (`attentionScoreStorage: "none"` with
-  `attentionCompute: "a8"`; the packed activations with linear at `reorder`), and the device features it requires
-  (`shader-f16`). `numerics` has no verdict (a
-  level admits strategies and demands none); a device's switches are not reported.
+  `attentionCompute: "a8"`; the packed activations with linear at `reorder`), and the device features a load given it
+  requires (`shader-f16`, the declaration's included). `numerics` has no verdict (a level admits strategies and demands
+  none); a device's switches are not reported.
 
   ```ts
   const choices = await gemma.Pipeline.sessionSettingChoices(gemma.SOURCES["gemma4-qat"], {

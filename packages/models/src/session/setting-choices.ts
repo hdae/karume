@@ -85,7 +85,12 @@ export type SessionSettingVerdict = {
    * `linearCompute: "f32"`). Empty when it needs none.
    */
   readonly judgedWith: SessionSettings;
-  /** Device features a Session needs for the value (`"shader-f16"` for an f16 compute). */
+  /**
+   * The device features a load given the value requires: those its composed settings — the
+   * preset's declaration with the value and {@link SessionSettingVerdict.judgedWith} — need
+   * (`"shader-f16"` for an f16 compute, a declared one included). Empty for a value refused before
+   * a composition exists (a broken combination).
+   */
   readonly requiresFeatures: readonly GpuFeatureName[];
 };
 
@@ -251,7 +256,6 @@ const verdictOf = (
   const judged =
     verdict.judged ??
     (verdict.effective === undefined ? undefined : judge(judgement.receivers, verdict.effective));
-  const settings: SessionOptions = explicit;
   // The family's rule comes first, as on a load; the value's places and features stay those of
   // its composition.
   const familyRefusal = judgement.familyRefusal?.(explicit);
@@ -263,7 +267,8 @@ const verdictOf = (
     ...(refusal === undefined ? {} : { refusal }),
     places: reference || judged === undefined ? [] : placesOf(judged, key),
     judgedWith: candidate.with,
-    requiresFeatures: requiredGpuFeatures(settings),
+    // What the load given the value would request of the device: its composition's needs.
+    requiresFeatures: verdict.effective === undefined ? [] : requiredGpuFeatures(verdict.effective),
   };
 };
 

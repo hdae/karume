@@ -216,9 +216,21 @@ describe("sessionSettingChoicesOf", () => {
     assertEquals(verdictOf(choices, "attentionScoreStorage", "f16").judgedWith, {});
   });
 
-  it("names the device features a value requires", () => {
+  /**
+   * The features are those of the composition a load given the value runs: the declaration's f16
+   * attention needs shader-f16 beside any value that keeps it. Fault: read the features off the
+   * value alone — `linearCompute: "f32"` requires none.
+   */
+  it("names the device features a load given the value requires, from its composition", () => {
     assertEquals(verdictOf(choices, "linearCompute", "f16").requiresFeatures, ["shader-f16"]);
     assertEquals(verdictOf(choices, "attentionCompute", "f16").requiresFeatures, ["shader-f16"]);
+    assertEquals(verdictOf(choices, "linearCompute", "f32").requiresFeatures, ["shader-f16"]);
+    assertEquals(verdictOf(choices, "convCompute", "a8").requiresFeatures, ["shader-f16"]);
+    // The value that replaces the declared f16 attention needs none.
+    assertEquals(verdictOf(choices, "attentionCompute", "f32").requiresFeatures, []);
+    assertEquals(verdictOf(choices, "attentionCompute", "a8").requiresFeatures, []);
+    // A value refused before a composition exists (a broken combination) has none.
+    assertEquals(verdictOf(choices, "attentionScoreStorage", "f16").accepted, false);
     assertEquals(verdictOf(choices, "attentionScoreStorage", "f16").requiresFeatures, []);
   });
 
