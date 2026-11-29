@@ -250,7 +250,7 @@ describe.skipIf(!GPU_AVAILABLE)(
             continue;
           }
           for (const shape of LINEAR_SHAPES) {
-            const weight = encodeLinearWeight(storage, shape.n, shape.k, "irregular");
+            const weight = encodeLinearWeight(storage, shape.n, shape.k);
             const where = `linear ${storageLabel(storage)} ${compute} ${shape.m}×${shape.n}×${shape.k}`;
             await assertSameWordsUnderRule(
               gpu,
