@@ -248,14 +248,17 @@ export type GemmGridDerivation = {
    * plain ladder.
    */
   readonly pairs: readonly GemmGridPairVerdict[];
-  /** The ladder's steps, each with the form it takes (the field's ladder when one is written). */
-  readonly ladder: readonly GemmGridStepVerdict[];
+  /**
+   * The verdict on each step of the ladder: the form it takes, if any (the field's `ladder`, the
+   * geometries, carries them when it is written over the ladder with the steps' forms).
+   */
+  readonly steps: readonly GemmGridStepVerdict[];
   readonly records: readonly GemmGridRecord[];
   readonly rule: {
     readonly margin: number;
     readonly minSpeedup: number;
-    /** The code's ladder tiles, largest first, without the forms the steps take. */
-    readonly ladder: readonly string[];
+    /** The names of the code's ladder tiles, largest first, without the forms the steps take. */
+    readonly tiles: readonly string[];
     readonly minK: number;
     readonly maxPadding: number;
   };
@@ -928,12 +931,12 @@ export const deriveGemmGrid = (
     ...(chosen === undefined ? {} : { writtenWithForms: chosen.withForms }),
     ...(shown === undefined ? {} : { shown }),
     pairs,
-    ladder: steps,
+    steps,
     records,
     rule: {
       margin,
       minSpeedup,
-      ladder: GEMM_GRID_LADDER.map((geometry) => gemmCandidate(geometry).name),
+      tiles: GEMM_GRID_LADDER.map((geometry) => gemmCandidate(geometry).name),
       minK: GEMM_GRID_MIN_K,
       maxPadding: GEMM_GRID_MAX_PADDING,
     },

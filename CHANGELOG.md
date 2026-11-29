@@ -159,7 +159,7 @@ measurements in `docs/research/`.
   census-weighted total; none qualifying, the table carries no field. Each step of the ladder first takes the
   skeleton form that, on every case whose kernel takes it, is identical to the default and not slower than the plain
   tile in any reading, with the largest geometric-mean gain of at least the same ×1.05, or stays plain; the derivation states each
-  step's verdict (`ladder`, types `GemmGridStepVerdict` and `GemmGridFormVerdict`); the pairs are weighed over that
+  step's verdict (`steps`, types `GemmGridStepVerdict` and `GemmGridFormVerdict`); the pairs are weighed over that
   ladder and over the plain ladder, which is always a candidate, and the field is written over the one whose best
   qualifying pair has the lower weighted time (the plain one on a tie — `writtenWithForms` says which). A tile is named as the case's kernel runs it (a form where the kernel takes none names the plain tile), so a
   table with forms or a tile off the ladder is derived from grid records that time its tiles. The generator takes the

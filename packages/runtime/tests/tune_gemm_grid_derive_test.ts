@@ -181,7 +181,7 @@ describe("a ladder with the skeleton forms, and tables with forms or a tile off 
 
   it("leaves every step plain on records without the forms' rows (the five tiles alone), saying why", () => {
     const derivation = deriveGemmGrid([input()], { table: TABLE });
-    assert(derivation.ladder.every((step) => step.form === undefined));
+    assert(derivation.steps.every((step) => step.form === undefined));
     assertEquals(derivation.gemmGrid?.ladder, GEMM_GRID_LADDER);
     assertStringIncludes(
       derivation.verdicts.join("\n"),
@@ -202,7 +202,7 @@ describe("a ladder with the skeleton forms, and tables with forms or a tile off 
           : 1;
     const derivation = deriveGemmGrid([grid({ formFactor })], { table: TABLE });
     assertEquals(
-      derivation.ladder.map((step) => step.form),
+      derivation.steps.map((step) => step.form),
       [undefined, "tb-un", undefined, "tas-tb-un", undefined],
     );
     assertEquals(derivation.gemmGrid?.ladder, ladderWith({ 1: "tb-un", 3: "tas-tb-un" }));
@@ -246,17 +246,17 @@ describe("a ladder with the skeleton forms, and tables with forms or a tile off 
         { table: TABLE },
       );
     const below = at(1.01);
-    assertEquals(below.ladder[2].form, undefined);
-    assertEquals(below.ladder[2].forms[0].gain?.toFixed(3), "1.010");
+    assertEquals(below.steps[2].form, undefined);
+    assertEquals(below.steps[2].forms[0].gain?.toFixed(3), "1.010");
     assertStringIncludes(
-      below.ladder[2].forms[0].refused ?? "",
+      below.steps[2].forms[0].refused ?? "",
       "the geometric mean of its gains over the plain tile on 30 cases is below ×1.050",
     );
     assertEquals(below.gemmGrid?.ladder, GEMM_GRID_LADDER);
     const atBar = at(1.05);
-    assertEquals(atBar.ladder[2].forms[0].gain, 1.05);
-    assertEquals(atBar.ladder[2].form, "tb-un");
-    assertEquals(atBar.ladder[2].forms[0].refused, undefined);
+    assertEquals(atBar.steps[2].forms[0].gain, 1.05);
+    assertEquals(atBar.steps[2].form, "tb-un");
+    assertEquals(atBar.steps[2].forms[0].refused, undefined);
   });
 
   it("writes the plain ladder when a form within its bar against the plain tile, on a case where the plain tile is within its bar against today's, refuses every pair over the ladder with the form", () => {
@@ -277,7 +277,7 @@ describe("a ladder with the skeleton forms, and tables with forms or a tile off 
       ],
       { table: TABLE },
     );
-    assertEquals(derivation.ladder[1].form, "tb-un");
+    assertEquals(derivation.steps[1].form, "tb-un");
     const withForms = derivation.pairs.filter((pair) => pair.withForms);
     assertEquals(withForms.length, 35);
     for (const pair of withForms) {
@@ -318,7 +318,7 @@ describe("a ladder with the skeleton forms, and tables with forms or a tile off 
       ],
       { table: TABLE },
     );
-    const [, step1] = derivation.ladder;
+    const [, step1] = derivation.steps;
     assertEquals(step1.form, undefined);
     assertStringIncludes(
       step1.forms[0].refused ?? "",
@@ -338,9 +338,9 @@ describe("a ladder with the skeleton forms, and tables with forms or a tile off 
       ],
       { table: TABLE },
     );
-    assertEquals(derivation.ladder[2].form, undefined);
+    assertEquals(derivation.steps[2].form, undefined);
     assertStringIncludes(
-      derivation.ladder[2].forms[1].refused ?? "",
+      derivation.steps[2].forms[1].refused ?? "",
       `reg64x32r4x4w8:tas-tb-un is not identical to the default in grid-a.json (${caseId})`,
     );
   });

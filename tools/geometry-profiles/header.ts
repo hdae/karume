@@ -336,7 +336,7 @@ export const profileHeader = (input: HeaderInput): string => {
       : [
           "",
           "Grid-fill rule: the ladder's tiles (largest first)",
-          `${grid.rule.ladder.join(", ")},`,
+          `${grid.rule.tiles.join(", ")},`,
           `the K floor ${grid.rule.minK} and the padding bound ${grid.rule.maxPadding} are the code's. A step takes the skeleton form`,
           "that, on every case whose kernel takes it, wrote the default's words and is not slower than the",
           "plain tile in any reading (the bar below), with the largest geometric-mean gain over it of at",

@@ -198,7 +198,7 @@ describe("replaying the RTX 3080 Ti grid records of 2026-11-28", () => {
       assertEquals(derivation.gemmGrid?.keepLargest.minWorkgroups, 256);
       assertEquals(derivation.gemmGrid?.minWorkgroups, 48);
       // The records time no form: every step stays plain
-      assert(derivation.ladder.every((step) => step.form === undefined));
+      assert(derivation.steps.every((step) => step.form === undefined));
       assert(derivation.gemmGrid?.ladder.every((tile) => tile.form === undefined));
     },
   );
