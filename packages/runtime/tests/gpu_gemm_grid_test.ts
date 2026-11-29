@@ -12,17 +12,27 @@
 //    word for word, the output of the default profile's Session (the M-bucket tile). Equal words
 //    alone would also pass if the rule were ignored, so the key that ran must name the rule's tile,
 //    and on these shapes it differs from the bucket's.
+// 2. A ladder whose steps carry the skeleton forms (`tb-un` and `tas-tb-un`, as a derivation may
+//    write it): for every weight storage under f32 compute and for matmul and bmm, on the same
+//    shapes, the output equals, word for word, the plain ladder's. The key that ran names the step's
+//    form where the kernel takes it (vec4 I/O) and no form on the scalar shape (N not a multiple of
+//    4), where codegen drops it.
 //
 // Fault injection (recorded 2026-11-28 on an RTX 3080 Ti, Dawn / Vulkan): with the linear GEMM's
 // dispatch x axis taken from the M-bucket tile instead of the rule's (the key and WGSL kept), part 1
 // turns red at the first storage, f32, on the 65 × 40 shape: the rule's 16 × 16 tile needs three
 // column tiles where the bucket's 64 × 32 gives two, so columns 32 to 39 stay unwritten. (On the
 // four shapes before it the bucket's tile is at most as wide, and the extra workgroups write nothing.)
+// With the k-major A tile of `tas-tb-un` filled with its rows swapped in pairs (`saBase0` of
+// gemm.ts writing row `ar ^ 1`), part 2 turns red at the first storage, f32, on the 100 × 520 shape
+// (step 1, the first step that carries `tas-tb-un`): its words are not the plain ladder's
+// (2026-11-29, same machine).
 
 import { platformObject } from "@karume/test-support/webgpu";
 import { assert, assertEquals } from "@std/assert";
 import { describe, it } from "vite-plus/test";
 import { acquireGpu, GpuContext } from "../src/gpu/device.ts";
+import { gemmUsesVec4 } from "../src/kernels/gemm.ts";
 import { gemmGeometryTileKeyPart, type GemmGeometry } from "../src/kernels/gemm-geometry.ts";
 import {
   DEFAULT_GEOMETRY_PROFILE,
@@ -79,6 +89,16 @@ const GRID_PROFILE: GeometryProfile = {
   gemmGrid: RULE,
 };
 
+/** The same rule over the ladder with a skeleton form on every step, the two forms in turn. */
+const FORMS_PROFILE: GeometryProfile = {
+  ...DEFAULT_GEOMETRY_PROFILE,
+  id: "grid-forms-test",
+  gemmGrid: {
+    ...RULE,
+    ladder: LADDER.map((tile, step) => ({ ...tile, form: step % 2 === 0 ? "tb-un" : "tas-tb-un" })),
+  },
+};
+
 /**
  * One linear shape per step of the ladder, M and N off the tiles where the padding bound allows it
  * (M ≥ 65, so the integer storages take the GEMM rather than the GEMV family), and one scalar shape
@@ -91,6 +111,14 @@ const LINEAR_SHAPES: readonly GemmShape[] = [
   { m: 70, n: 272, k: 96, batch: 1 },
   { m: 65, n: 40, k: 64, batch: 1 },
   { m: 136, n: 98, k: 64, batch: 1 },
+];
+
+/** The bmm shapes: the batch on the grid's z axis, a short K among them. */
+const BMM_SHAPES: readonly GemmShape[] = [
+  { m: 64, n: 64, k: 128, batch: 16 },
+  { m: 96, n: 72, k: 40, batch: 6 },
+  { m: 300, n: 136, k: 64, batch: 2 },
+  { m: 130, n: 100, k: 64, batch: 3 },
 ];
 
 /** A storage of the weight and the GEMM's compute. */
@@ -222,6 +250,39 @@ const assertSameWordsUnderRule = async (
   assertEquals(actual.words, expected.words, `${where}: words differ from the M-bucket tile's`);
 };
 
+/**
+ * Runs one case with the plain ladder and with the ladder that carries the forms, and checks the
+ * words and that the forms' Session ran the step's tile with its form where the kernel takes it
+ * (vec4 I/O) and with no form elsewhere.
+ */
+const assertSameWordsWithForms = async (
+  gpu: GpuContext,
+  where: string,
+  prefix: string,
+  shape: GemmShape,
+  model: () => ReturnType<typeof openGraphModel>,
+  inputs: Readonly<Record<string, Tensor>>,
+): Promise<void> => {
+  const expected = await runSession(contextWith(gpu, GRID_PROFILE), model, inputs, {});
+  const actual = await runSession(contextWith(gpu, FORMS_PROFILE), model, inputs, {});
+  const geometry = gemmShapeGeometry(FORMS_PROFILE, shape);
+  const tile = gemmGeometryTileKeyPart(geometry);
+  const ran = actual.keys.filter((key) => key.startsWith(prefix));
+  if (gemmUsesVec4(shape.k, shape.n)) {
+    const part = `${tile}v4:${geometry.form ?? ""}`;
+    assert(
+      ran.some((key) => key.includes(part)),
+      `${where}: did not run a ${prefix}…${part} key (${ran.join(" / ")})`,
+    );
+  } else {
+    assert(
+      ran.some((key) => key.includes(tile)) && ran.every((key) => !/:(tas-)?tb-un/.test(key)),
+      `${where}: the scalar kernel must run ${tile} without a form (${ran.join(" / ")})`,
+    );
+  }
+  assertEquals(actual.words, expected.words, `${where}: words differ from the plain ladder's`);
+};
+
 describe("the shapes of the GPU checks", () => {
   it("reach every step of the ladder, with tiles the M bucket would not give", () => {
     const steps = LINEAR_SHAPES.map((shape) => gemmGridStep(RULE, shape));
@@ -235,6 +296,17 @@ describe("the shapes of the GPU checks", () => {
       differing.length >= 4,
       `only ${differing.length} shapes take another tile than the bucket's`,
     );
+  });
+
+  it("meet both skeleton forms on the vec4 kernel and the scalar kernel once", () => {
+    const vec4 = LINEAR_SHAPES.filter((shape) => gemmUsesVec4(shape.k, shape.n));
+    assertEquals(
+      new Set(
+        vec4.map((shape): string | undefined => gemmShapeGeometry(FORMS_PROFILE, shape).form),
+      ),
+      new Set(["tb-un", "tas-tb-un"]),
+    );
+    assertEquals(LINEAR_SHAPES.length - vec4.length, 1);
   });
 });
 
@@ -298,14 +370,85 @@ describe.skipIf(!GPU_AVAILABLE)(
             { x0: fill([m, k], SIGNED), x1: fill([k, n], WEIGHT) },
           );
         }
-        for (const shape of [
-          { m: 64, n: 64, k: 128, batch: 16 },
-          { m: 96, n: 72, k: 40, batch: 6 },
-          { m: 300, n: 136, k: 64, batch: 2 },
-          { m: 130, n: 100, k: 64, batch: 3 },
-        ]) {
+        for (const shape of BMM_SHAPES) {
           const { m, n, k, batch } = shape;
           await assertSameWordsUnderRule(
+            gpu,
+            `bmm ${batch}×${m}×${n}×${k}`,
+            "bmm:",
+            shape,
+            async () =>
+              await openGraphModel(
+                singleOpDeclaration(
+                  "bmm",
+                  [
+                    [batch, m, k],
+                    [batch, k, n],
+                  ],
+                  [[batch, m, n]],
+                ),
+              ),
+            { x0: fill([batch, m, k], SIGNED), x1: fill([batch, k, n], WEIGHT) },
+          );
+        }
+      } finally {
+        gpu.destroy();
+      }
+    });
+  },
+);
+
+describe.skipIf(!GPU_AVAILABLE)(
+  "a ladder with the skeleton forms writes the plain ladder's words (real GPU)",
+  () => {
+    it("linear, every storage under f32 compute, matmul and bmm, every step of the ladder", async () => {
+      const gpu = await acquireGpu();
+      try {
+        for (const { weight: storage, compute } of STORAGES) {
+          // The f16 compute kernel takes no form (it keeps the original one)
+          if (compute !== "f32") continue;
+          for (const shape of LINEAR_SHAPES) {
+            const weight = encodeLinearWeight(storage, shape.n, shape.k);
+            await assertSameWordsWithForms(
+              gpu,
+              `linear ${storageLabel(storage)} ${shape.m}×${shape.n}×${shape.k}`,
+              "linear:",
+              shape,
+              linearModel(shape, weight),
+              {
+                x0: {
+                  dtype: "f32",
+                  shape: [shape.m, shape.k],
+                  data: activations(shape.m, shape.k),
+                },
+              },
+            );
+          }
+        }
+        for (const shape of LINEAR_SHAPES) {
+          const { m, n, k } = shape;
+          await assertSameWordsWithForms(
+            gpu,
+            `matmul ${m}×${n}×${k}`,
+            "matmul:",
+            shape,
+            async () =>
+              await openGraphModel(
+                singleOpDeclaration(
+                  "matmul",
+                  [
+                    [m, k],
+                    [k, n],
+                  ],
+                  [[m, n]],
+                ),
+              ),
+            { x0: fill([m, k], SIGNED), x1: fill([k, n], WEIGHT) },
+          );
+        }
+        for (const shape of BMM_SHAPES) {
+          const { m, n, k, batch } = shape;
+          await assertSameWordsWithForms(
             gpu,
             `bmm ${batch}×${m}×${n}×${k}`,
             "bmm:",
