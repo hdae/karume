@@ -103,7 +103,15 @@
         "kind": "typeAlias"
       },
       {
+        "name": "DeviceFeatureUse",
+        "kind": "typeAlias"
+      },
+      {
         "name": "DeviceLostHandler",
+        "kind": "typeAlias"
+      },
+      {
+        "name": "DeviceReport",
         "kind": "typeAlias"
       },
       {
@@ -283,6 +291,10 @@
         "kind": "typeAlias"
       },
       {
+        "name": "OnlineAttentionRun",
+        "kind": "typeAlias"
+      },
+      {
         "name": "OpContractError",
         "kind": "class"
       },
@@ -456,6 +468,10 @@
       },
       {
         "name": "deviceFacts",
+        "kind": "function"
+      },
+      {
+        "name": "deviceReport",
         "kind": "function"
       },
       {

@@ -180,7 +180,34 @@ tiles and scratch fit. Which form ran shows only in the pipeline keys (`:sg32` /
 The decision, and its reason, is `decideAttentionRoute` (`packages/runtime/src/runtime/attention-route.ts`). The
 Session tells the device's fallback when it first builds such an attention; the memory estimate, the fusion pass, the
 tune benches and the applicability check read the same route and tell nothing. `deviceSwitches` does not report it: it
-depends on the graph's head depths, not on the options alone.
+depends on the graph's head depths, not on the options alone; the device report below does.
+
+### The device report
+
+`deviceReport(graph, options, device)` (`@karume/runtime`, `packages/runtime/src/runtime/device-report.ts`) says what a
+Session given `options` on `graph` runs on a device with the facts `device` (`DeviceFacts`), as far as the device
+decides it, from those facts and the graph's declaration alone — no GPU, no weight:
+
+- **`options` and `switches`**: the options the Session runs and the switches that made them, each with its key and
+  warning — `deviceSwitches(options, device)`.
+- **`onlineAttention`**: per head depth, the graph's fused attentions that take the online kernel's shape at some
+  binding under the options run, and what runs there: `"sg32"`, `"wg"` (identical words) or `"three-dispatch"` with the
+  warning a Session gives for it — `decideAttentionRoute` on the device's facts, over the graph's static attention
+  sites (a symbolic dimension read at the values the applicability check reads it at).
+- **`features`**: the device features the Session's kernels use where the device has them, each with whether this
+  device has it; without one they run another form of the same numbers: `"subgroups"` where some online attention
+  runs the subgroup form on the same device with usable subgroups (the route on the facts with subgroups added),
+  `"packed_4x8_integer_dot_product"` where a value is `"a8"` (the emulation row's own reading). Neither changes what is
+  requested.
+- **`attentionCanary`**: whether the attention canary decides part of the Session's a8 attention — the condition
+  Session construction runs it under (`attentionCanaryRuns` in `packages/runtime/src/gpu/attention-dp4a-canary.ts`:
+  a8 attention requested on a device that lists the dp4a built-in). Its verdict is a measurement at the first such
+  Session on the device and is not part of the report.
+
+Every part is a function Session construction or its first run's recipe derivation calls, on the same facts: a
+Session built on a device with those facts gives exactly the warnings the report names. The choices of the geometry
+profile are not reported (forms of identical numbers, chosen from the adapter). Facts built by hand can claim what no
+device measured.
 
 ## Fusions
 

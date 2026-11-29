@@ -96,6 +96,13 @@ measurements in `docs/research/`.
   `subgroups: "available"`; f16 compute on such a device runs as `"f32"` with the device switch's warning.
   `shaderF16: true`, `false` and an omitted `shaderF16` behave as before; a value outside the type (a JavaScript
   caller's typo) now fails with a `GpuFeatureError` instead of meaning "not requested".
+- `@karume/runtime`: `deviceReport(graph, options, device)` says what a Session given `options` on `graph` runs on a
+  device with the facts `device`, from those facts and the graph's declaration alone (no GPU, no weight): the options
+  it runs and their switches, how each online attention runs (`"sg32"`, `"wg"`, or `"three-dispatch"` with the warning
+  a Session gives), the device features its kernels use where the device has them (`"subgroups"`,
+  `"packed_4x8_integer_dot_product"`) and whether the attention canary decides part of its a8 attention (types
+  `DeviceReport`, `OnlineAttentionRun`, `DeviceFeatureUse`). Every part is the function Session construction calls on
+  the same facts.
 - `@karume/runtime/tune`: the GEMV sweep times the device table's choices too (the profile its device resolves to, at
   `exact` and at `reorder`), in every candidate set and whatever a narrowing, the quick look or the case's M = 1 group
   says, and every reference once more after the rounds (a reference row's `retimedPerDispatch`, or `retimingUnread` —

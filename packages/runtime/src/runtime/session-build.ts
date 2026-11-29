@@ -20,6 +20,7 @@ import { reorderConv3dWeightTapMajor } from "../kernels/conv3d-i8a8.ts";
 import type { IrDtype, IrGraph } from "../format/ir.ts";
 import { RunArena } from "../gpu/arena.ts";
 import {
+  attentionCanaryRuns,
   type AttentionI8a8Verdict,
   decideAttentionI8a8Dot,
   formatAttentionI8a8Decision,
@@ -398,7 +399,7 @@ const attentionCanaryVerdict = async (
   dp4a: boolean,
   profile: GeometryProfile,
 ): Promise<AttentionI8a8Verdict | undefined> => {
-  if (forced !== undefined || !dp4a || attentionCompute !== "a8") return undefined;
+  if (!attentionCanaryRuns(forced, attentionCompute, dp4a)) return undefined;
   const decision = await gpu[RUNTIME_INTERNAL].attentionI8a8Dot(() =>
     decideAttentionI8a8Dot(gpu, {
       qk: profile.i8a8.attentionQk,

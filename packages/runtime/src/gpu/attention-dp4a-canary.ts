@@ -960,6 +960,18 @@ const armsBitIdentical = (a: CanaryProbe, b: CanaryProbe): boolean =>
   });
 
 /**
+ * Whether a Session runs this canary: a8 attention requested (`attentionCompute`, the Session's
+ * value with its default filled in), the WGSL dp4a built-in listed (`dp4a`), and no test-only
+ * `I8A8_DOT` forcing the variant (`forced`). Session construction (`session-build.ts`) and the
+ * device report (`runtime/device-report.ts`) read the same condition.
+ */
+export const attentionCanaryRuns = (
+  forced: I8a8Dot | undefined,
+  attentionCompute: string,
+  dp4a: boolean,
+): boolean => forced === undefined && dp4a && attentionCompute === "a8";
+
+/**
  * Decides the integer-dot-product variant of fused attention by **running on this device** (once
  * per device — memoization is on the {@link GpuContext} side). The procedure is exactly steps 1 to
  * 4 of §Decision rule v2 at the top of the module:

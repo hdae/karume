@@ -267,6 +267,20 @@ export type { AttentionDeviceFacts } from "./src/runtime/attention-route.ts";
 export { applyDeviceSwitches, deviceFacts, deviceSwitches } from "./src/runtime/device-switches.ts";
 export type { DeviceFacts, DeviceSwitch, DeviceSwitches } from "./src/runtime/device-switches.ts";
 /**
+ * The device report: what a Session given some options on one graph runs on a device, as far as the
+ * device decides it, from `DeviceFacts` and the graph's declaration alone (no GPU, no weight) — the
+ * options it runs and their switches, how each online attention runs (its subgroup form, its
+ * workgroup-memory form, or the three dispatches where the device holds neither), the device
+ * features its kernels use where the device has them, and whether the attention canary decides part
+ * of its a8 attention. Every part is a function Session construction calls on the same facts.
+ */
+export { deviceReport } from "./src/runtime/device-report.ts";
+export type {
+  DeviceFeatureUse,
+  DeviceReport,
+  OnlineAttentionRun,
+} from "./src/runtime/device-report.ts";
+/**
  * The weight residency plan — a pure function determined by the graph alone, and the second
  * argument of {@link estimateGraphMemory}.
  *

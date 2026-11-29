@@ -123,8 +123,11 @@ const SYMBOLIC_SAMPLES = 128;
 const staticDim = (dim: IrDim | undefined): number | undefined =>
   typeof dim === "number" ? dim : undefined;
 
-/** The values a declared dimension takes at some binding: itself, or the samples. */
-const dimValues = (dim: IrDim | undefined): readonly number[] =>
+/**
+ * The values a declared dimension takes at some binding: itself, or the samples (the device report
+ * of device-report.ts reads a symbolic dimension the same way).
+ */
+export const dimValues = (dim: IrDim | undefined): readonly number[] =>
   typeof dim === "number"
     ? [dim]
     : Array.from({ length: SYMBOLIC_SAMPLES }, (_, index) => index + 1);
@@ -169,7 +172,7 @@ type LinearSite = {
 };
 
 /** One attention node as the rules read it. */
-type AttentionSite = {
+export type AttentionSite = {
   readonly where: string;
   readonly form: "fused" | "states" | "readonly";
   readonly heads: IrDim | undefined;
@@ -179,6 +182,51 @@ type AttentionSite = {
   readonly mask: boolean;
   readonly band: boolean;
 };
+
+/** A value `graph` declares (an input, or a value of the graph): its dtype and shape. */
+const declaredOf = (
+  graph: IrGraph,
+  name: string,
+): { readonly dtype: IrDtype; readonly shape: readonly IrDim[] } => {
+  const input = graph.inputs.find((spec) => spec.name === name);
+  return input ?? graph.values[name];
+};
+
+/** A declared value's shape as the refusals name it (`[1,M,256]`). */
+const shapeTextOf = (graph: IrGraph, name: string): string =>
+  `[${declaredOf(graph, name).shape.join(",")}]`;
+
+/**
+ * The attention nodes of `graph` as the rules read them, in graph order, from the declaration
+ * alone: the form (fused, states or readonly), the head counts, the head depth D, the key length N
+ * of a fused one, its mask and band. The applicability judgements below and the device report
+ * (device-report.ts) read the same sites.
+ */
+export const attentionSites = (graph: IrGraph): readonly AttentionSite[] =>
+  graph.nodes
+    .filter((node) => node.op === ATTENTION_OP)
+    .map((node) => {
+      const where = `nodes (${node.op})`;
+      const shapeText = (name: string): string => shapeTextOf(graph, name);
+      const fused = Object.keys(node.states).length === 0;
+      const q = declaredOf(graph, node.ins[0]).shape;
+      const k = fused ? declaredOf(graph, node.ins[1]).shape : undefined;
+      const readonly = !fused && stateReadonly(node.attrs, where);
+      return {
+        where: fused
+          ? `attention ${node.ins.slice(0, 3).map(shapeText).join(" × ")}`
+          : readonly
+            ? `attention (readonly) ${shapeText(node.ins[0])}`
+            : `attention (states) ${shapeText(node.ins[0])} × ${shapeText(node.ins[1])}`,
+        form: fused ? "fused" : readonly ? "readonly" : "states",
+        heads: q[1],
+        kvHeads: k?.[1],
+        depth: q[3],
+        cols: k?.[2],
+        mask: fused && node.ins.length >= 4,
+        band: fused && attentionBand(node.attrs, where) !== undefined,
+      };
+    });
 
 /** The graph facts every judgement reads, gathered once. */
 type GraphFacts = {
@@ -198,12 +246,7 @@ const graphFacts = (
   residency: ReadonlyMap<string, WeightResidency>,
   lender: IrGraph | undefined,
 ): GraphFacts => {
-  const declared = (
-    name: string,
-  ): { readonly dtype: IrDtype; readonly shape: readonly IrDim[] } => {
-    const input = graph.inputs.find((spec) => spec.name === name);
-    return input ?? graph.values[name];
-  };
+  const declared = (name: string) => declaredOf(graph, name);
   const classes = withLenderClasses(
     residency,
     lender === undefined ? undefined : planWeightResidency(lender),
@@ -218,14 +261,13 @@ const graphFacts = (
     const weight = resident.get(name);
     return weight?.storage === "i4" ? weight.groupSize : undefined;
   };
-  const shapeText = (name: string): string => `[${declared(name).shape.join(",")}]`;
+  const shapeText = (name: string): string => shapeTextOf(graph, name);
   // A borrowed weight is in the w8a8 layout when its lender's upload reordered it.
   const lent = lender === undefined ? new Set<string>() : conv3dTapMajorInitializers(lender);
   const own = conv3dTapMajorInitializers(graph);
   const tapMajor = (name: string): boolean =>
     residency.get(name)?.seat === "shared" ? lent.has(name) : own.has(name);
   const linears: LinearSite[] = [];
-  const attentions: AttentionSite[] = [];
   let conv3dW8a8 = 0;
   for (const node of graph.nodes) {
     if (node.op === LINEAR_OP) {
@@ -234,32 +276,19 @@ const graphFacts = (
         operands: `${shapeText(node.ins[0])} × ${shapeText(node.ins[1])}`,
         weight: { weightStorage: storageOf(node.ins[1]), groupSize: groupOf(node.ins[1]), n, k },
       });
-    } else if (node.op === ATTENTION_OP) {
-      const where = `nodes (${node.op})`;
-      const fused = Object.keys(node.states).length === 0;
-      const q = declared(node.ins[0]).shape;
-      const k = fused ? declared(node.ins[1]).shape : undefined;
-      const readonly = !fused && stateReadonly(node.attrs, where);
-      attentions.push({
-        where: fused
-          ? `attention ${node.ins.slice(0, 3).map(shapeText).join(" × ")}`
-          : readonly
-            ? `attention (readonly) ${shapeText(node.ins[0])}`
-            : `attention (states) ${shapeText(node.ins[0])} × ${shapeText(node.ins[1])}`,
-        form: fused ? "fused" : readonly ? "readonly" : "states",
-        heads: q[1],
-        kvHeads: k?.[1],
-        depth: q[3],
-        cols: k?.[2],
-        mask: fused && node.ins.length >= 4,
-        band: fused && attentionBand(node.attrs, where) !== undefined,
-      });
     } else if (node.op === CONV3D_OP) {
       const weight = node.ins[1];
       if (tapMajor(weight) && storageOf(weight) === "i8") conv3dW8a8 += 1;
     }
   }
-  return { graph, residency, classes, linears, attentions, conv3dW8a8 };
+  return {
+    graph,
+    residency,
+    classes,
+    linears,
+    attentions: attentionSites(graph),
+    conv3dW8a8,
+  };
 };
 
 /** The first refusal of a list (sites in graph order). */
