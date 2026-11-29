@@ -45,6 +45,7 @@ import {
   SHA,
 } from "./helpers/container-loading-fixture.ts";
 import { MemoryCacheStorage } from "./helpers/memory-cache.ts";
+import { onceReadSession } from "./helpers/once-read-session.ts";
 
 /** The fake repo components are replaced from. */
 const OTHER_REPO = "karume-test/replacement";
@@ -787,9 +788,12 @@ test("admitIrodori: an explicit numeric requirement is accepted (a level demands
   );
 });
 
-test("fromPretrained: an explicit numeric requirement reaches admission (an invalid level is a ModelInputError before any weight part is fetched)", async () => {
-  // The 9 graphs pass every check, so the only way to this refusal is the explicit value reaching
-  // admission; were it dropped on the way, the load would go on to the tokenizer and fail otherwise.
+/**
+ * The 9 graphs, each passing every check, on the fake HF; the manifest declares a tokenizer asset
+ * the repository does not hold. Returns the fetch layer and the paths of the descriptors (part 0 of
+ * each component, and the manifest).
+ */
+const servedNineGraphs = async () => {
   const specs = graphSpecs();
   let weights: Record<string, unknown> = {};
   let files: (readonly [string, Uint8Array<ArrayBuffer>])[] = [];
@@ -823,6 +827,13 @@ test("fromPretrained: an explicit numeric requirement reaches admission (an inva
       files,
     },
   ]);
+  return { mock, descriptors };
+};
+
+test("fromPretrained: an explicit numeric requirement reaches admission (an invalid level is a ModelInputError before any weight part is fetched)", async () => {
+  // The 9 graphs pass every check, so the only way to this refusal is the explicit value reaching
+  // admission; were it dropped on the way, the load would go on to the tokenizer and fail otherwise.
+  const { mock, descriptors } = await servedNineGraphs();
   await assertRejects(
     () =>
       Pipeline.fromPretrained(
@@ -860,6 +871,53 @@ test("admitIrodori: an explicit f16 the shared GPU does not support fails by nam
     Error,
     "shader-f16",
   );
+});
+
+/**
+ * The caller's `session` is read once, at the entry, into the copy every later step reads: given a
+ * `session` getter and a setting getter that answers otherwise from its second read on, the later
+ * step receives the first answer and each getter runs once. Faults: hand the caller's `session` on
+ * in place of the copy (either entry), or in `fromAssets` spread the options before copying it — a
+ * getter runs twice and the step after the entry reads the later answer (an unset setting, which
+ * passes it).
+ */
+test("fromAssets reads the caller's session once: the shared GPU's feature check receives the first linearCompute", async () => {
+  const { options, reads } = onceReadSession(
+    { gpu: fakeGpuContext(fakeDevice()) },
+    "linearCompute",
+    "f16",
+    undefined,
+  );
+  await assertRejects(
+    async () =>
+      await Pipeline.fromAssets(
+        {
+          manifest: parseManifest(manifestText()),
+          // `dit` on an f32 weight: a place for `"f16"` (the judgement on the graphs).
+          assets: await assetsWith({}, { dit: "f32" }),
+        },
+        options,
+      ),
+    Error,
+    "shader-f16",
+  );
+  assertEquals(reads, { session: 1, setting: 1 });
+});
+
+test("fromPretrained reads the caller's session once: admission receives the first numerics", async () => {
+  const { mock } = await servedNineGraphs();
+  const { options, reads } = onceReadSession(
+    { fetch: mock.fetch, caches: new MemoryCacheStorage() },
+    "numerics",
+    { level: "fastest" },
+    undefined,
+  );
+  await assertRejects(
+    () => Pipeline.fromPretrained({ repo: REPO, revision: SHA, hubUrl: HUB_URL }, options),
+    ModelInputError,
+    "options.numerics.level",
+  );
+  assertEquals(reads, { session: 1, setting: 1 });
 });
 
 // --- MeanFlow (ADR 0150): the step takes the interval embedding too ----------------------

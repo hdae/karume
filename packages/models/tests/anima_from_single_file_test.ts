@@ -53,6 +53,7 @@ import type {
   ModelInput,
 } from "../../runtime/tests/helpers/container-write.ts";
 import { parseIrDeclarationValue } from "./helpers/container-fixture.ts";
+import { onceReadSession } from "./helpers/once-read-session.ts";
 import {
   fileRef,
   HUB_URL,
@@ -1376,18 +1377,20 @@ describe("fromSingleFile with retainConverted", () => {
 
 // ---- ⑤ An explicit execution setting on the distribution's load paths -----------------------
 
+/** The two load paths that read the distribution, each on the served repository. */
+const DISTRIBUTION_LOADS: readonly (readonly [
+  string,
+  (ref: HubRepoRef, options: FromPretrainedOptions) => Promise<Pipeline>,
+])[] = [
+  ["fromPretrained", (ref, options) => Pipeline.fromPretrained(ref, options)],
+  [
+    "fromSingleFile",
+    (ref, options) => Pipeline.fromSingleFile(fileOf(singleFileTensors()).file, ref, options),
+  ],
+];
+
 describe("an explicit numerics reaches the transformer's Session", () => {
-  const loads: readonly (readonly [
-    string,
-    (ref: HubRepoRef, options: FromPretrainedOptions) => Promise<Pipeline>,
-  ])[] = [
-    ["fromPretrained", (ref, options) => Pipeline.fromPretrained(ref, options)],
-    [
-      "fromSingleFile",
-      (ref, options) => Pipeline.fromSingleFile(fileOf(singleFileTensors()).file, ref, options),
-    ],
-  ];
-  for (const [path, load] of loads) {
+  for (const [path, load] of DISTRIBUTION_LOADS) {
     it(`through ${path}, composed with the quant's (empty) declaration`, async () => {
       const { ref, options } = await serve();
       await using pipeline = await load(ref, {
@@ -1397,6 +1400,32 @@ describe("an explicit numerics reaches the transformer's Session", () => {
       assertEquals((await stageSessionOptions(pipeline)).transformer, {
         numerics: { level: "reorder" },
       });
+    });
+  }
+});
+
+/**
+ * The caller's `session` is read once, at the entry: the composition, the judgement on the graphs
+ * and the build all read the copy. The `session` getter and the `numerics` getter count their
+ * reads; `numerics` answers `{ level: "exact" }` from its second read on. Fault: hand the build
+ * the caller's `session` in place of the copy — both getters run twice and the transformer's
+ * Session gets the later answer.
+ */
+describe("the distribution's load paths read the caller's session once", () => {
+  for (const [path, load] of DISTRIBUTION_LOADS) {
+    it(`through ${path}: the transformer's Session gets what the first read gave`, async () => {
+      const served = await serve();
+      const { options, reads } = onceReadSession(
+        served.options,
+        "numerics",
+        { level: "reorder" },
+        { level: "exact" },
+      );
+      await using pipeline = await load(served.ref, options);
+      assertEquals((await stageSessionOptions(pipeline)).transformer, {
+        numerics: { level: "reorder" },
+      });
+      assertEquals(reads, { session: 1, setting: 1 });
     });
   }
 });
