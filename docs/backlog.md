@@ -27,7 +27,7 @@ after this release is the `later` item "The model cards and notices across repos
     BiRefNet repositories, the four Irodori repositories, `karume-sbv2-jvnv` and `karume-gemma4`. Left: the package
     pins still name the revisions before these uploads, and move at the next release. The generators now write an
     Irodori `NOTICE.md` per repository of the MIT line, with the rest of the wording that differed between families
-    (not uploaded — the `later` item "The model cards and notices across repositories").
+    (uploaded on 2026-11-29 — the `later` item "The model cards and notices across repositories").
 - **Regular Gemma 4 `bf16-fast`** (perf-ledger K-110; published with `karume-gemma4` on 2026-11-20): the sha256 rows
   `e2b/bf16-fast` and `e4b/bf16-fast` of an environment other than the RTX 3080 Ti's, which has them (written only on
   the maintainer's OK). E2B's speculative decode is in the first item of `later`.
@@ -405,7 +405,7 @@ maintainer's ruling of 2026-11-06).
   release)**. How a distribution repository's `README.md`, `NOTICE.md` and `LICENSE.md` are written is the spec
   [distribution-cards](spec/distribution-cards.md); the rules every published repository satisfies are checked by
   `tools/export-recipes/tests/test_dist_driver.py`.
-  - **Built on the maintainer's twelve rulings of 2026-11-27, not uploaded**: the generators of all nineteen
+  - **Built on the maintainer's twelve rulings of 2026-11-27**: the generators of all nineteen
     repositories follow the spec — license names, full-commit pins, the Gemma license link, the fenced primary text,
     the upstream-card bullet, repository IDs in the notices, the publishers' spelling, one section order, the runtime
     sentence, the `base_model` of fetched components, verbatim quotations of the upstream cards, and dated measurement
@@ -417,14 +417,18 @@ maintainer's ruling of 2026-11-06).
     `outputs/misc/cards-gemma4-2026-11-28/`, untracked). After that material was drawn, both Gemma 4 QAT cards came
     to name each tokenizer pin's glitch-token fix by its commit title, pull request and date, attributed to no one
     (ruling of 2026-11-28; `karume-gemma4-qat` for E2B, E4B and 12B, not 26B).
-  - **Uploads**: each of the nineteen repositories needs one re-upload carrying every change, among them the usage
-    section's line on the per-preset query (`karume.modelcard.settings_query`, written by every generator since
-    2026-11-29 — no published card has it yet). Where a preset
-    description moved into a note, the manifest changes too (`karume-irodori-v4-small`, `karume-irodori-v4.1-small`,
-    `karume-irodori-v4.1-small-mf`, `karume-sbv2-jvnv`, `karume-wan2.2` and the three Gemma 4 repositories), so those
-    mirrors are rebuilt first; `karume-gemma4-qat`'s rebuild, which also brings 26B's drafter (item 1 of `next`), is
-    the local mirror since 2026-11-28 (its weight parts unchanged, `26b/drafter/` and the four root files added from
-    the staged build at `outputs/misc/local-dist/karume-gemma4-qat`). The package pins move at the next release.
+  - **Uploads**: eighteen of the nineteen repositories were re-uploaded on 2026-11-29 on the maintainer's approval,
+    each with `README.md`, `NOTICE.md` and `LICENSE.md` only, plus `karume.json` where a preset description moved
+    into a note (`karume-irodori-v4-small`, `karume-irodori-v4.1-small`, `karume-irodori-v4.1-small-mf`,
+    `karume-sbv2-jvnv`, `karume-wan2.2`, `karume-gemma4` and `karume-gemma4-qat-mobile`). Those seven manifests
+    were not rebuilt: only each preset's `label` and `description` were replaced with what the recipe writes now,
+    every other byte kept (their `generator` and reference revisions are the earlier build's), and no weight part was
+    sent — each repository's file tree before and after differs in the uploaded paths alone (review material
+    `outputs/misc/cards-upload-2026-11-29/`, untracked). The cards carry the usage section's line on the per-preset
+    query, which names a method the released 0.24.0 packages do not have yet. Left: `karume-gemma4-qat`, whose
+    manifest cannot go up without 26B's drafter parts (item 1 of `next`); its local mirror is the staged build of
+    2026-11-28 with the current card. The package pins move at the next release, and the release's rebuild rewrites
+    the seven patched manifests.
   - **Needs a ruling** (left as it was; each has legal weight or rests on a fact not read):
     - Upstream statements left in the recipe's words, because their source at the pinned commit is not the Hub card:
       `karume-depth-anything-v2`'s line that upstream licenses Base and Large **cc-by-nc-4.0** (their cards were not
