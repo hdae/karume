@@ -368,8 +368,9 @@ const wanLoad = (
 };
 
 /**
- * The body of the class's `sessionSettingChoices` (the doc of `Ti2vPipeline.sessionSettingChoices`):
- * the route is decided before the manifest is fetched, as in {@link loadWanFromPretrained}.
+ * The body of the class's `sessionSettingChoices` (the doc of
+ * `Ti2vPipeline.sessionSettingChoices`): the route is decided before the manifest is fetched, as in
+ * {@link loadWanFromPretrained}.
  */
 export const wanSettingChoices = async (
   spec: WanFamilySpec,

@@ -63,8 +63,8 @@ const valuesOf = <V extends string>(accepted: Readonly<Record<V, true>>): readon
  * The values each string-valued named approximation of {@link SessionOptions} accepts, the
  * reference value (the runtime default an omitted field reads as) first: a read-only view of the
  * accepted sets {@link sessionOptionsViolation} checks, for upper layers that check or list them.
- * The two boolean options (`packedStaticQuantize`, `integerGemv`) take `false` (the reference value)
- * and `true`.
+ * The two boolean options (`packedStaticQuantize`, `integerGemv`) take `false` (the reference
+ * value) and `true`.
  *
  * MUST: derived from the accepted sets, never written as a second list — a value the runtime gains
  * reaches every layer that reads this view.

@@ -36,7 +36,9 @@ import {
   settingCandidates,
 } from "../src/session/setting-choices.ts";
 
-/** One linear `[M, 64] × [64, 64]` and one fused attention `[1, 4, M, 16]`, the weight as `codec`. */
+/**
+ * One linear `[M, 64] × [64, 64]` and one fused attention `[1, 4, M, 16]`, the weight as `codec`.
+ */
 const declaration = (shared: boolean): DeclarationJson => ({
   format: "karume-ir",
   version: 2,
@@ -63,7 +65,9 @@ const I8 = mergeGraph(declaration(false), { w: "int8-sym" });
 const F32 = mergeGraph(declaration(false), { w: "f32" });
 const BORROWER = mergeGraph(declaration(true));
 
-/** A load whose Sessions are an i8 model, a borrower of its weights, and a VAE taking conv alone. */
+/**
+ * A load whose Sessions are an i8 model, a borrower of its weights, and a VAE taking conv alone.
+ */
 const RECEIVERS: readonly ReceivingSession[] = [
   { role: "model", graph: I8, receives: "all" },
   { role: "skip", graph: BORROWER, receives: "all", lender: { role: "model", graph: I8 } },
@@ -355,7 +359,9 @@ describe("the candidates and the runtime's rules", () => {
   });
 });
 
-/** The query of each of the twelve classes, called with options a caller outside the types gives. */
+/**
+ * The query of each of the twelve classes, called with options a caller outside the types gives.
+ */
 const QUERIES: readonly (readonly [
   string,
   (options: Record<string, unknown>) => Promise<unknown>,
@@ -422,7 +428,9 @@ describe("every class's query refuses a caller's settings, before any request", 
   it("covers the twelve classes", () => assertEquals(QUERIES.length, 12));
 });
 
-/** Writes into every object and array reachable from `value`: each field replaced, one key added. */
+/**
+ * Writes into every object and array reachable from `value`: each field replaced, one key added.
+ */
 const mutateEverything = (value: unknown): void => {
   if (typeof value !== "object" || value === null) return;
   for (const key of Object.keys(value)) {

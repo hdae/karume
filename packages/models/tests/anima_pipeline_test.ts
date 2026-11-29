@@ -389,8 +389,8 @@ test("fromAssets: when combining the explicit choice and the quant declaration g
 });
 
 /**
- * A setting given as an option of its own beside `session` is refused, not ignored. Fault: drop the check from `fromAssets` — the load goes on and fails on the
- * missing component instead.
+ * A setting given as an option of its own beside `session` is refused, not ignored. Fault: drop the
+ * check from `fromAssets` — the load goes on and fails on the missing component instead.
  */
 test("fromAssets: a setting beside session gives a ModelInputError naming session.<key>, before touching the assets", async () => {
   await assertRejects(

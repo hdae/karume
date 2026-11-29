@@ -11,10 +11,10 @@
  * classification of the thrown type are not written per family.
  *
  * MUST: not exported from the barrel, except the type of the settings ({@link SessionSettings}, the
- * `session` option of the pipelines that take one). This is an internal mechanism that translates the
- * distribution's declarations into runtime knobs, not a surface the user touches (`export` exists so
- * the package's tests can exercise the mapping itself — a gap in the mapping sits where it would not
- * show without running the GPU).
+ * `session` option of the pipelines that take one). This is an internal mechanism that translates
+ * the distribution's declarations into runtime knobs, not a surface the user touches (`export`
+ * exists so the package's tests can exercise the mapping itself — a gap in the mapping sits where
+ * it would not show without running the GPU).
  *
  * NOTE: this used to be duplicated byte for byte into the `pipeline.ts` of 7 families. With
  * duplication, "renaming a spelling" is caught by type checking, but "adding a key to
@@ -262,8 +262,9 @@ const copiedNumerics = (numerics: SessionSettings["numerics"]): SessionSettings[
  *   (a misspelt setting would otherwise run as if it were not given);
  * - the settings are returned as a fresh plain object of data values: each own setting is read once
  *   (a getter runs once), a key inherited from the prototype chain of `session` is not a setting,
- *   and `numerics` with its `ops` is copied one level down, as the runtime's check reads them. Every later step — the composition, the judgement on the graphs, the build — reads this
- *   copy and never the caller's object, so the value checked is the value used.
+ *   and `numerics` with its `ops` is copied one level down, as the runtime's check reads them.
+ *   Every later step — the composition, the judgement on the graphs, the build — reads this copy
+ *   and never the caller's object, so the value checked is the value used.
  *
  * The values themselves are checked where they are composed ({@link composeSessionOptions}).
  *
@@ -481,8 +482,8 @@ export const sessionJudgements = (
   }));
 
 /**
- * Why settings cannot be accepted on the receiving Sessions (`judged` — {@link sessionJudgements}), or
- * `undefined` when they can — the
+ * Why settings cannot be accepted on the receiving Sessions (`judged` — {@link sessionJudgements}),
+ * or `undefined` when they can — the
  * derived applicability check (ADR 0147 decision 7), per (key, value) that is not the runtime's
  * reference value and that `judges` selects, under the union rule:
  *
@@ -545,7 +546,9 @@ const applicabilityRefusal = (
  */
 export type SettingsOrigin = "declaration" | "caller";
 
-/** A refusal of settings: its message (without the subject) and where the refused value comes from. */
+/**
+ * A refusal of settings: its message (without the subject) and where the refused value comes from.
+ */
 export type SettingsRefusal = { readonly origin: SettingsOrigin; readonly message: string };
 
 /** A refusal thrown with `where` as its subject, its type by origin. */

@@ -190,8 +190,8 @@ describe("sessionOptionsViolation", () => {
 describe("SESSION_OPTION_VALUES", () => {
   /**
    * The view is the accepted sets themselves: every value it lists passes, a value it leaves out is
-   * refused, and the first one is what an omitted field reads as. Fault: list a value the check does
-   * not accept, or put a non-reference value first — the case goes red.
+   * refused, and the first one is what an omitted field reads as. Fault: list a value the check
+   * does not accept, or put a non-reference value first — the case goes red.
    */
   it("lists exactly the values sessionOptionsViolation accepts, the reference value first", () => {
     const defaults = executionKnobDefaults({});

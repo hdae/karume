@@ -477,12 +477,12 @@ export type PipelineOptions = {
    */
   readonly onRunDiagnostics?: (diagnostics: SessionDiagnostics, phase: RunPhase) => void;
   /**
-   * The numerics settings of the language-model Sessions (the runtime's `SessionOptions` of the same
-   * names are the source of truth for their meanings), composed key by key over the selected quant's
-   * `session`: the explicit value, else the quant's, else the runtime default (fromAssets has no
-   * quant, so an unset key is the runtime default). `numerics` composes per field one level down, so
-   * an explicit `{ numerics: { ops: { attention: "exact" } } }` keeps the levels the quant declares
-   * for the rest. The family keeps no code default. Passed to both target and drafter, and
+   * The numerics settings of the language-model Sessions (the runtime's `SessionOptions` of the
+   * same names are the source of truth for their meanings), composed key by key over the selected
+   * quant's `session`: the explicit value, else the quant's, else the runtime default (fromAssets
+   * has no quant, so an unset key is the runtime default). `numerics` composes per field one level
+   * down, so an explicit `{ numerics: { ops: { attention: "exact" } } }` keeps the levels the quant
+   * declares for the rest. The family keeps no code default. Passed to both target and drafter, and
    * {@link Pipeline.estimateSessionMemory} and {@link Pipeline.fitCapacity} read the same values.
    *
    * Judged at admission on the graphs of the Sessions this load builds (the target, and the drafter
@@ -510,14 +510,15 @@ export type PipelineOptions = {
    *   shapes — ADR 0140) on the integer GEMV. Refused unless the effective `packedStaticQuantize`
    *   is `true`; only the mobile QAT graphs have linears at those shapes.
    * - `fullStateStorage`: the storage of the full state slots (`"f16"` halves them; default
-   *   `"f32"`), with no re-export or GPU feature needed. No quant declares it: only an explicit value
-   *   turns it on, and {@link Pipeline.estimateSessionMemory} and {@link Pipeline.fitCapacity} count
-   *   the smaller slots. It changes the numbers: earlier runs are read rounded to f16 (the first run
-   *   is unchanged). On a pipeline with a drafter, a turn MUST say `speculative: "always"` or
-   *   `false` (the self-tuning gate is refused, see {@link speculativeSetup}), so
-   *   `speculative.gate` is refused with it. An invalid value is refused before anything is fetched,
-   *   and a value the graphs cannot take (a full slot of odd static depth under `"f16"`) before any
-   *   weight part is fetched (DECIDED: docs/decisions/0143-f16-full-state-storage.md).
+   *   `"f32"`), with no re-export or GPU feature needed. No quant declares it: only an explicit
+   *   value turns it on, and {@link Pipeline.estimateSessionMemory} and
+   *   {@link Pipeline.fitCapacity} count the smaller slots. It changes the numbers: earlier runs
+   *   are read rounded to f16 (the first run is unchanged). On a pipeline with a drafter, a turn
+   *   MUST say `speculative: "always"` or `false` (the self-tuning gate is refused, see
+   *   {@link speculativeSetup}), so `speculative.gate` is refused with it. An invalid value is
+   *   refused before anything is fetched, and a value the graphs cannot take (a full slot of odd
+   *   static depth under `"f16"`) before any weight part is fetched
+   *   (DECIDED: docs/decisions/0143-f16-full-state-storage.md).
    *
    * A setting given as an option of its own beside `session` (refused naming `session.<key>`), a
    * `session` that is not a plain object, and a key of it that is not a setting are refused as a
@@ -744,9 +745,9 @@ export type SequenceOptions = {
    * clock**, but the e2e test (`e2e_gemma4_speculative_test.ts`) pins their identity (u32 match of
    * the logits, and sequence match between gated and always) with a check per device, so the
    * wall-clock choice does not change the output (ADR 0096 addendum 2026-09-26).
-   * `"always"` and `session: { numerics: { ops: { attention: "exact" } } }` remain as options for A/B and acceptance (on a
-   * device where the check is red the difference is real, so choose these two there —
-   * `docs/limitations.md`).
+   * `"always"` and `session: { numerics: { ops: { attention: "exact" } } }` remain as options for
+   * A/B and acceptance (on a device where the check is red the difference is real, so choose these
+   * two there — `docs/limitations.md`).
    */
   readonly speculative?: boolean | "always";
 };
@@ -1641,7 +1642,10 @@ const gemmaSourcesExample = (family: GemmaFamily): string =>
     ? 'SOURCES["gemma4"] (@karume/models/gemma)'
     : 'SOURCES["gemma4-qat-mobile"] (@karume/models/gemma4-qat-mobile)';
 
-/** The checks of a load that read a device: a shared GPU's features, and the adapter's limits or the shared GPU's. */
+/**
+ * The checks of a load that read a device: a shared GPU's features, and the adapter's limits or the
+ * shared GPU's.
+ */
 type Gemma4DeviceCheck = (check: {
   readonly gpuFeatures: GpuFeaturesSpec | undefined;
   readonly requiredLimits: RequiredLimitsSpec | undefined;
@@ -3108,12 +3112,13 @@ export class Pipeline extends GemmaPipeline {
    * Which values of each Session setting the preset `options` names accepts on the Sessions a load
    * with the same `speculative` / `vision` builds (the target, and the drafter under
    * `speculative`) — answered without a GPU, from the manifest, part 0 of those components and the
-   * PLE index (the asset admission reads), with the same admission as {@link Pipeline.fromPretrained}
-   * (no weight part is fetched; no adapter is read). Each value's verdict is that of the preset's
-   * declaration with that one setting set to it, as `fromPretrained(ref, { quant, session: { [key]:
-   * value } })` would judge it ({@link PipelineOptions.session}) — on a float target,
-   * `linearCompute: "a8"` is accepted only with `speculative` (the int8 drafter takes it); with
-   * `speculative.gate`, `fullStateStorage: "f16"` is refused with the text the load throws.
+   * PLE index (the asset admission reads), with the same admission as
+   * {@link Pipeline.fromPretrained} (no weight part is fetched; no adapter is read). Each value's
+   * verdict is that of the preset's declaration with that one setting set to it, as
+   * `fromPretrained(ref, { quant, session: { [key]: value } })` would judge it
+   * ({@link PipelineOptions.session}) — on a float target, `linearCompute: "a8"` is accepted only
+   * with `speculative` (the int8 drafter takes it); with `speculative.gate`,
+   * `fullStateStorage: "f16"` is refused with the text the load throws.
    *
    * SPEC: docs/spec/numerics.md#the-per-preset-query
    */

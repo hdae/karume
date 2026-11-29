@@ -76,7 +76,10 @@ describe("SessionSettings", () => {
     assertEquals(Object.keys(sessionSpecOptions(EVERY_SETTING)).sort(), settings);
   });
 
-  /** Fault: leave `fullStateStorage` out of the value gates — an explicit `null` passes as the default. */
+  /**
+   * Fault: leave `fullStateStorage` out of the value gates — an explicit `null` passes as the
+   * default.
+   */
   it("checks the value of every key, so a null never reads as the default", () => {
     for (const key of Object.keys(EVERY_SETTING)) {
       const error = assertThrows(
@@ -162,9 +165,10 @@ describe("sessionSettingsOf", () => {
   });
 
   /**
-   * A key the session inherits is not a setting: with `Object.prototype.linearCompute` set, the copy
-   * holds only the session's own fields. The prototype is restored before anything is asserted.
-   * Fault: hand `writeOptions` the session itself — its destructuring reads the inherited key.
+   * A key the session inherits is not a setting: with `Object.prototype.linearCompute` set, the
+   * copy holds only the session's own fields. The prototype is restored before anything is
+   * asserted. Fault: hand `writeOptions` the session itself — its destructuring reads the inherited
+   * key.
    */
   it("holds the session's own fields only, never a key its prototype chain gives", () => {
     Object.defineProperty(Object.prototype, "linearCompute", {

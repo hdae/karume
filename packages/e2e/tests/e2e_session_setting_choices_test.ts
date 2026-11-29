@@ -8,8 +8,8 @@
 //
 // Fault (checked 2026-11-29): hand the query the load's admission with its limits check
 // (`assertRequiredLimitsBeforeDownload` reads the adapter) — the swapped GPU's refusal surfaces.
-// Fault: run the query on `loadContainerComponents` instead of its first half — the weight parts are
-// read and the case names them.
+// Fault: run the query on `loadContainerComponents` instead of its first half — the weight parts
+// are read and the case names them.
 //
 // On a machine without a mirror its case SKIPs explicitly (the shape with no mirror at all is
 // FAILed by `runtime/tests/distribution_gate_test.ts`).
@@ -313,7 +313,9 @@ describe("the query and a load agree on Gemma's gate rule", () => {
   );
 });
 
-/** Writes into every object and array reachable from `value`: each field replaced, one key added. */
+/**
+ * Writes into every object and array reachable from `value`: each field replaced, one key added.
+ */
 const mutateEverything = (value: unknown): void => {
   if (typeof value !== "object" || value === null) return;
   for (const key of Object.keys(value)) {
@@ -327,8 +329,8 @@ const mutateEverything = (value: unknown): void => {
 
 /**
  * An answer shares nothing with the family's module state: Wan's VAE decoders receive the settings
- * through a route of their own (`["convCompute"]`), and editing an answer leaves the next query's as
- * it was. Fault: hand out the route itself — the second answer lists the edited route.
+ * through a route of their own (`["convCompute"]`), and editing an answer leaves the next query's
+ * as it was. Fault: hand out the route itself — the second answer lists the edited route.
  */
 describe("an answer edited by the caller changes no later answer", () => {
   const mirror = "karume-wan2.2";

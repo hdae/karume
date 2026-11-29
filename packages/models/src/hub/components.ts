@@ -183,7 +183,9 @@ export type FamilyAdmission<Admitted> = (open: ComponentOpener) => Admitted | Pr
  * ({@link fetchContainerComponents}) fetches.
  */
 export type AdmittedComponents<Admitted> = {
-  /** Opener for the weights components (anything outside the given `componentKeys` fails loudly). */
+  /**
+   * Opener for the weights components (anything outside the given `componentKeys` fails loudly).
+   */
   readonly open: ComponentOpener;
   /** The material that family admission ({@link FamilyAdmission}) settled. */
   readonly admitted: Admitted;

@@ -453,8 +453,9 @@ type PlannedBinding =
 
 /**
  * What judgements of the same graphs share: per graph, its plans at the pairing bindings (they read
- * the graph alone — {@link pairingBindings}); and per graph, residency plan, lender and fusion knobs,
- * the packed pairing (all it reads). Keyed by identity, held by the caller — never module state.
+ * the graph alone — {@link pairingBindings}); and per graph, residency plan, lender and fusion
+ * knobs, the packed pairing (all it reads). Keyed by identity, held by the caller — never module
+ * state.
  */
 type ApplicabilityMemo = {
   readonly plans: WeakMap<IrGraph, Map<number, PlannedBinding>>;
@@ -668,9 +669,9 @@ const optionApplicability = (
  * The applicability of every named option `options` sets to a value other than its reference value,
  * on one graph (module doc).
  *
- * MUST: `options` has passed `sessionOptionsViolation` (the values are read as checked ones, and the
- * combinations it refuses are not restated here). The judgement of one option reads the others only
- * where its kernels do: the packed pairing reads `integerGemv` and the linear level.
+ * MUST: `options` has passed `sessionOptionsViolation` (the values are read as checked ones, and
+ * the combinations it refuses are not restated here). The judgement of one option reads the others
+ * only where its kernels do: the packed pairing reads `integerGemv` and the linear level.
  *
  * @param residency The graph's weight residency plan (`planWeightResidency`).
  * @param lender The graph that lends this graph's borrowed (`shared`) initializers (a borrowed

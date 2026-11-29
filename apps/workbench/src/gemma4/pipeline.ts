@@ -29,7 +29,9 @@ export type GemmaLoad = {
   readonly mount: GemmaMount;
   readonly model: string;
   readonly quant: string;
-  /** Store the full-layer KV in f16 (`session.fullStateStorage` of `fromPretrained`); absent = f32. */
+  /**
+   * Store the full-layer KV in f16 (`session.fullStateStorage` of `fromPretrained`); absent = f32.
+   */
   readonly fullStateStorage?: "f16";
   /**
    * Build the model's MTP drafter too (`speculative` of `fromPretrained`, at the drafter's own

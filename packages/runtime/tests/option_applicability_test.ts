@@ -785,7 +785,10 @@ describe("memoizedOptionApplicability", () => {
     });
     return mergeGraph(declaration, { w0: { codec: "int4-sym-g", groupSize: group } });
   };
-  /** The activation `[1, H]` takes the first reader's k, and the second reader cannot be planned on it. */
+  /**
+   * The activation `[1, H]` takes the first reader's k, and the second reader cannot be planned on
+   * it.
+   */
   const unplannable = (): IrGraph =>
     mergeGraph({
       format: "karume-ir",

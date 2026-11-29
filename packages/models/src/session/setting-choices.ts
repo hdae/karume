@@ -71,10 +71,10 @@ export type SessionSettingVerdict = {
   readonly value: string | boolean;
   /**
    * Whether the preset's graphs take the value: the verdict of the preset's declaration with this
-   * setting set to this value (and with {@link SessionSettingVerdict.judgedWith}) on the Sessions of
-   * the load, as admission gives it. On a class with a `session` option (Gemma 4, Anima, Irodori) it
-   * is what a load given that setting would do; the other classes have no option to pass a setting
-   * through, so no load of theirs is given one.
+   * setting set to this value (and with {@link SessionSettingVerdict.judgedWith}) on the Sessions
+   * of the load, as admission gives it. On a class with a `session` option (Gemma 4, Anima,
+   * Irodori) it is what a load given that setting would do; the other classes have no option to
+   * pass a setting through, so no load of theirs is given one.
    */
   readonly accepted: boolean;
   /** Why it is refused — the text admission gives, without its subject. Absent when accepted. */
@@ -117,8 +117,9 @@ export type SessionSettingChoices = {
   readonly model: string;
   readonly quant: string;
   /**
-   * The preset's declaration (the manifest's `session`), as settings. Its `numerics` is the declared
-   * level; no setting of `numerics` has a verdict (a level admits strategies and demands none).
+   * The preset's declaration (the manifest's `session`), as settings. Its `numerics` is the
+   * declared level; no setting of `numerics` has a verdict (a level admits strategies and demands
+   * none).
    */
   readonly declared: SessionSettings;
   /** The Sessions of this load that receive settings. */
@@ -137,7 +138,9 @@ type Candidate = {
   readonly with: SessionSettings;
 };
 
-/** What the packed activations need (the runtime's combination rule — `sessionOptionsViolation`). */
+/**
+ * What the packed activations need (the runtime's combination rule — `sessionOptionsViolation`).
+ */
 const PACKED_NEEDS: SessionSettings = {
   numerics: { ops: { linear: "reorder" } },
   linearCompute: "f32",
@@ -243,8 +246,8 @@ type Judge = (
  *   for the query) and the settings, so a remembered one is the one admission computes.
  * - The graphs are judged by the runtime's `memoizedOptionApplicability`: the plans of the packed
  *   pairing are planned once per graph (they read the graph alone), and the pairing once per graph
- *   and set of fusion knobs (what it reads) — the candidates of one query take one or two such sets.
- *   Its judgements are those of `sessionOptionApplicability`, which a load calls.
+ *   and set of fusion knobs (what it reads) — the candidates of one query take one or two such
+ *   sets. Its judgements are those of `sessionOptionApplicability`, which a load calls.
  * - Each graph's residency plan is planned once (it reads the graph alone), so the memo sees the
  *   same plan on every call.
  */
@@ -305,10 +308,10 @@ const verdictOf = (
  * judged (`judgement`). Plain data: every field is a string, a number, a boolean or an array or
  * object of them.
  *
- * MUST: the answer shares no object with anything else. Its parts are read from the family's routing
- * table (`receives`), the candidates' companions and the manifest's declaration, so a caller that
- * edited an answer would otherwise edit what later queries and loads read; the answer is a deep copy
- * (`structuredClone`).
+ * MUST: the answer shares no object with anything else. Its parts are read from the family's
+ * routing table (`receives`), the candidates' companions and the manifest's declaration, so a
+ * caller that edited an answer would otherwise edit what later queries and loads read; the answer
+ * is a deep copy (`structuredClone`).
  */
 export const sessionSettingChoicesOf = (
   preset: { readonly model: string; readonly quant: string },

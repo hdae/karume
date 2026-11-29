@@ -728,8 +728,8 @@ const sessionWith = (key: string, value: unknown): PipelineOptions => {
 };
 
 /**
- * A setting given as an option of its own beside `session` is refused, not ignored. Fault: drop the check from `fromAssets` — the load opens the containers
- * and goes on.
+ * A setting given as an option of its own beside `session` is refused, not ignored. Fault: drop the
+ * check from `fromAssets` — the load opens the containers and goes on.
  */
 test("fromAssets: a setting beside session is a ModelInputError naming session.<key>, before any container is opened", async () => {
   const options: PipelineOptions = {};
@@ -832,7 +832,8 @@ const servedNineGraphs = async () => {
 
 test("fromPretrained: an explicit numeric requirement reaches admission (an invalid level is a ModelInputError before any weight part is fetched)", async () => {
   // The 9 graphs pass every check, so the only way to this refusal is the explicit value reaching
-  // admission; were it dropped on the way, the load would go on to the tokenizer and fail otherwise.
+  // admission; were it dropped on the way, the load would go on to the tokenizer and fail
+  // otherwise.
   const { mock, descriptors } = await servedNineGraphs();
   await assertRejects(
     () =>

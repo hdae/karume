@@ -32,8 +32,8 @@
 //   `resolveSessionOptions` on the gate's own receivers exactly when the query says so, a refusal
 //   carries the same text, and an accepted value has the places the runtime gives; its Sessions are
 //   the gate's receivers of the same load (a load shape that starts opening a component by default
-//   — a drafter, a tower — turns red here, as the table does not open it); and Gemma 4's query with `speculative` and without counts `linearCompute` as
-//   the two loads' rows pin.
+//   — a drafter, a tower — turns red here, as the table does not open it); and Gemma 4's query with
+//   `speculative` and without counts `linearCompute` as the two loads' rows pin.
 //
 // `numerics` is not judged (a level admits strategies and demands none), so `numerics: "reorder"`
 // is accepted by every family, where the tables accepted it for Gemma 4 only.
@@ -76,8 +76,8 @@ const BORROWER_OPTIONS: Readonly<Record<string, "linearCompute" | "convCompute">
 
 /**
  * The option cases: each sets one option at a value other than its reference value, with what that
- * value requires. `fullStateStorage` is outside the manifest vocabulary — only a caller sets it — and
- * is judged like the others (it is a key of the settings every family's admission judges).
+ * value requires. `fullStateStorage` is outside the manifest vocabulary — only a caller sets it —
+ * and is judged like the others (it is a key of the settings every family's admission judges).
  */
 const CASES: Readonly<Record<string, SessionOptions>> = {
   "linearCompute=a8": { linearCompute: "a8" },

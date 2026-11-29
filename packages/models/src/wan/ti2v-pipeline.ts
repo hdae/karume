@@ -250,11 +250,11 @@ export class Ti2vPipeline {
    * and the VAE decoders (which receive `convCompute` alone) — answered without a GPU, from the
    * manifest and part 0 of the components a load with the same `textEncoder` route opens (and the
    * RoPE base table admission reads), with the same admission as
-   * {@link Ti2vPipeline.fromPretrained} (no weight part is fetched; no adapter is read). Each value's
-   * verdict is whether the preset's graphs take it: the verdict of the preset's declaration with
-   * that one setting set to it. This class has no option to pass a setting through (no `session`
-   * option), so no load of it is given one: the answer describes what its presets run and what
-   * their graphs could take.
+   * {@link Ti2vPipeline.fromPretrained} (no weight part is fetched; no adapter is read). Each
+   * value's verdict is whether the preset's graphs take it: the verdict of the preset's declaration
+   * with that one setting set to it. This class has no option to pass a setting through (no
+   * `session` option), so no load of it is given one: the answer describes what its presets run and
+   * what their graphs could take.
    *
    * SPEC: docs/spec/numerics.md#the-per-preset-query
    */

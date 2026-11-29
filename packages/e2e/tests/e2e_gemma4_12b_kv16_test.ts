@@ -1,6 +1,6 @@
 /**
- * `PipelineOptions.session.fullStateStorage` on the real 12B: a short greedy chat runs on f16 full slots, and
- * the estimate reports those slots halved.
+ * `PipelineOptions.session.fullStateStorage` on the real 12B: a short greedy chat runs on f16 full
+ * slots, and the estimate reports those slots halved.
  *
  * This is a smoke check of the wiring on real weights, not a quality measurement: the numbers on the
  * small graphs are pinned word for word by `gpu_full_state_storage_test.ts`, and the kernels by

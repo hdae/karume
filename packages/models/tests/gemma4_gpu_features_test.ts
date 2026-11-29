@@ -125,9 +125,9 @@ const gemmaComponent = (): ModelInput => {
 };
 
 /**
- * Puts a distribution on a mock HF — each model of `pipelines` (its name → the pipeline it declares;
- * the fixture's default model is `test`) on the same container, only the `quant` field swapped —
- * and returns the fetch options that reach it.
+ * Puts a distribution on a mock HF — each model of `pipelines` (its name → the pipeline it
+ * declares; the fixture's default model is `test`) on the same container, only the `quant` field
+ * swapped — and returns the fetch options that reach it.
  */
 const serveGemma = async (
   quant: Record<string, unknown>,
@@ -189,11 +189,11 @@ describe("gemma.Pipeline.fromPretrained gpuFeatures (shared GPU)", () => {
 /**
  * The caller's `session` is read once, at the entry, into the copy every later step reads: given a
  * `session` getter and a `linearCompute` getter that answers `"f16"` on its first read only, the
- * judgement of the settings on the graph receives `"f16"` and refuses it (the fixture's graph has no
- * linear), and each getter runs once. Later answers leave `linearCompute` unset, so a step that read
- * the caller's object again would pass it and fail otherwise. Faults (each entry): hand the caller's
- * options on in place of the copy, or spread them before copying `session` — a getter runs twice.
- * `fromAssets` reads no distribution, so its first later step is the composition of the
+ * judgement of the settings on the graph receives `"f16"` and refuses it (the fixture's graph has
+ * no linear), and each getter runs once. Later answers leave `linearCompute` unset, so a step that
+ * read the caller's object again would pass it and fail otherwise. Faults (each entry): hand the
+ * caller's options on in place of the copy, or spread them before copying `session` — a getter runs
+ * twice. `fromAssets` reads no distribution, so its first later step is the composition of the
  * settings, which refuses a `null` before the assets are read (they are `{}` here: reading them
  * would fail otherwise).
  */

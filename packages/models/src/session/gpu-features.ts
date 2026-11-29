@@ -73,7 +73,9 @@ const FEATURES = {
   },
 } as const satisfies { readonly [K in keyof Required<GpuFeaturesSpec>]: GpuFeatureEntry };
 
-/** The WebGPU names of the device features settings can require (the labels of {@link FEATURES}). */
+/**
+ * The WebGPU names of the device features settings can require (the labels of {@link FEATURES}).
+ */
 export type GpuFeatureName = (typeof FEATURES)[keyof typeof FEATURES]["label"];
 
 /**
