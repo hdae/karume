@@ -517,7 +517,7 @@ export type { NanPolicy, WordIdentity, WordMismatch } from "./src/tune/word-iden
  * {@link deriveGemmGrid} derives the field for a table from that device's grid records: each step
  * of the ladder takes the skeleton form that, on every case whose kernel takes it, is identical to
  * the default and not slower than the plain tile in any reading, with the largest geometric-mean
- * gain above ×1 (else it stays plain); over that ladder, a pair qualifies when on every case of the
+ * gain of at least `minSpeedup` (else it stays plain); over that ladder, a pair qualifies when on every case of the
  * set its tile is identical to the default, measured against the table's tile (a steady record
  * alone, any other beside a second one) and not slower than it in any reading beyond the bar
  * `1 ÷ (margin × the two rows' gaps)` (margin ×1.065 by default), and when the census-weighted GEMM

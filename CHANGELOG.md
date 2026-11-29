@@ -158,7 +158,7 @@ measurements in `docs/research/`.
   gaps)` in any reading (a steady record alone, any other beside a second), and gains at least ×1.05 on the
   census-weighted total; none qualifying, the table carries no field. Each step of the ladder first takes the
   skeleton form that, on every case whose kernel takes it, is identical to the default and not slower than the plain
-  tile in any reading, with the largest geometric-mean gain above ×1, or stays plain; the derivation states each
+  tile in any reading, with the largest geometric-mean gain of at least the same ×1.05, or stays plain; the derivation states each
   step's verdict (`ladder`, types `GemmGridStepVerdict` and `GemmGridFormVerdict`) and writes that ladder into the
   field. A tile is named as the case's kernel runs it (a form where the kernel takes none names the plain tile), so a
   table with forms or a tile off the ladder is derived from grid records that time its tiles. The generator takes the

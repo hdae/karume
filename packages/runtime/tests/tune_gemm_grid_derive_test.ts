@@ -9,7 +9,8 @@
 //    steady is no evidence, two are.
 // 3. A ladder step takes a skeleton form only where the records time it on every case whose kernel
 //    takes it, it wrote the default's words, is slower than the plain tile in no reading and has
-//    the largest geometric-mean gain above ×1; records of the five tiles alone leave every step
+//    the largest geometric-mean gain of at least the total's threshold (×1.05 — a form at ×1.01 is
+//    not taken, one at the bar is); records of the five tiles alone leave every step
 //    plain. A table's tile is read as the case's kernel runs it (with its form, or plain on the
 //    scalar bmm), and a tile off the ladder from its own row.
 // 4. Records that do not stand for the current runtime or for the table's device are refused.
@@ -182,11 +183,17 @@ describe("a ladder with the skeleton forms, and tables with forms or a tile off 
     );
   });
 
-  it("gives a step the qualifying form of the largest geometric-mean gain above ×1, writes it into the ladder, and weighs the pairs over it", () => {
-    // 64 × 64 runs ×0.95 of its time with tb-un and ×0.98 with tas-tb-un; 32 × 32 ×0.97 with
-    // tas-tb-un; every other form takes its tile's time (a gain of ×1, not above it)
+  it("gives a step the qualifying form of the largest geometric-mean gain of at least ×1.05, writes it into the ladder, and weighs the pairs over it", () => {
+    // 64 × 64 runs ×0.94 of its time with tb-un and ×0.945 with tas-tb-un; 32 × 32 ×0.95 with
+    // tas-tb-un; every other form takes its tile's time (a gain of ×1, below the bar)
     const formFactor = (_caseId: string, step: number, form: string): number =>
-      step === 1 ? (form === "tb-un" ? 0.95 : 0.98) : step === 3 && form === "tas-tb-un" ? 0.97 : 1;
+      step === 1
+        ? form === "tb-un"
+          ? 0.94
+          : 0.945
+        : step === 3 && form === "tas-tb-un"
+          ? 0.95
+          : 1;
     const derivation = deriveGemmGrid([grid({ formFactor })], { table: TABLE });
     assertEquals(
       derivation.ladder.map((step) => step.form),
@@ -196,11 +203,11 @@ describe("a ladder with the skeleton forms, and tables with forms or a tile off 
     const verdicts = derivation.verdicts.join("\n");
     assertStringIncludes(
       verdicts,
-      "  - step 1 reg64x64r4x4w16 takes tb-un — tb-un ×1.053; tas-tb-un ×1.020 (qualifies, a smaller gain)",
+      "  - step 1 reg64x64r4x4w16 takes tb-un — tb-un ×1.064; tas-tb-un ×1.058 (qualifies, a smaller gain)",
     );
     assertStringIncludes(
       verdicts,
-      "  - step 0 reg128x128r8x8w16 stays plain — tb-un ×1.000: the geometric mean of its gains over the plain tile on 30 cases is not above ×1",
+      "  - step 0 reg128x128r8x8w16 stays plain — tb-un ×1.000: the geometric mean of its gains over the plain tile on 30 cases is below ×1.050",
     );
     // A case the pair sends to 64 × 64 runs its tb-un row, and its gain counts the form's
     const entry = derivation.shown?.cases.find(
@@ -213,6 +220,32 @@ describe("a ladder with the skeleton forms, and tables with forms or a tile off 
       (derivation.shown?.weightedTime ?? 1) < (plain.shown?.weightedTime ?? 1),
       "the forms lower the weighted time",
     );
+  });
+
+  it("does not take a form whose geometric-mean gain is ×1.01, below the bar, and takes one at the bar", () => {
+    // 64 × 32 with tb-un: ×1.01 faster than the plain tile on every case, then ×1.05 (the bar is
+    // `minSpeedup`, ×1.05 by default; these round factors give a geometric mean of exactly ×1.05)
+    const at = (gain: number) =>
+      deriveGemmGrid(
+        [
+          grid({
+            formFactor: (_id, step, form) => (step === 2 && form === "tb-un" ? 1 / gain : 1),
+          }),
+        ],
+        { table: TABLE },
+      );
+    const below = at(1.01);
+    assertEquals(below.ladder[2].form, undefined);
+    assertEquals(below.ladder[2].forms[0].gain?.toFixed(3), "1.010");
+    assertStringIncludes(
+      below.ladder[2].forms[0].refused ?? "",
+      "the geometric mean of its gains over the plain tile on 30 cases is below ×1.050",
+    );
+    assertEquals(below.gemmGrid?.ladder, GEMM_GRID_LADDER);
+    const atBar = at(1.05);
+    assertEquals(atBar.ladder[2].forms[0].gain, 1.05);
+    assertEquals(atBar.ladder[2].form, "tb-un");
+    assertEquals(atBar.ladder[2].forms[0].refused, undefined);
   });
 
   it("refuses a form slower than the plain tile in one reading of one case, though faster on the geometric mean", () => {

@@ -24,9 +24,11 @@
  * - **A ladder step's skeleton form**, chosen per step and apart from the integers: a form is taken
  *   at a step only if, on every case whose kernel takes it, the step's tile with the form wrote the
  *   default's words and did not fail in any record that timed it, is read against the plain tile by
- *   evidence (as above) and is not slower than it in any such reading (the same bar); among those
- *   forms, the one whose geometric mean of the cases' gains over the plain tile is the largest,
- *   above 1. Otherwise the step stays plain. A record without the forms' rows (the five tiles
+ *   evidence (as above) and is not slower than it in any such reading (the same bar), and the
+ *   geometric mean over those cases of each case's gain over the plain tile reaches the total's
+ *   threshold (`minSpeedup`, below — a form moves the pipeline keys of every case it runs on, so a
+ *   gain within noise is no reason to take it); among those forms, the one of the largest such gain.
+ *   Otherwise the step stays plain. A record without the forms' rows (the five tiles
  *   alone, as the set timed them until 2026-11-29) leaves every step plain.
  *
  * What stays the tile derivation's ×1.05 (`DEFAULT_MIN_SPEEDUP` of derive.ts, the `minSpeedup`
@@ -584,12 +586,13 @@ const caseOutcome = (
 /**
  * The form ladder step `step` takes (the rule of the module doc): each form against the step's
  * plain tile on every case whose kernel takes it, the qualifying form of the largest
- * geometric-mean gain above 1, or none.
+ * geometric-mean gain of at least `minSpeedup`, or none.
  */
 const stepVerdict = (
   step: number,
   sources: readonly GridSource[],
   margin: number,
+  minSpeedup: number,
 ): GemmGridStepVerdict => {
   const plain = GEMM_GRID_LADDER[step];
   const tile = gemmCandidate(plain).name;
@@ -613,12 +616,12 @@ const stepVerdict = (
     }
     if (gains.length === 0) return { form, refused: "no case's kernel takes it" };
     const gain = geometricMean(gains);
-    return gain > 1
+    return gain >= minSpeedup
       ? { form, gain }
       : {
           form,
           gain,
-          refused: `the geometric mean of its gains over the plain tile on ${gains.length} cases is not above ×1`,
+          refused: `the geometric mean of its gains over the plain tile on ${gains.length} cases is below ${ratio(minSpeedup)}`,
         };
   });
   const [best] = forms
@@ -776,7 +779,9 @@ export const deriveGemmGrid = (
   if (!(Number.isFinite(minSpeedup) && minSpeedup >= 1)) {
     throw new Error(`minSpeedup must be a finite number of at least 1 (${minSpeedup})`);
   }
-  const steps = GEMM_GRID_LADDER.map((_tile, step) => stepVerdict(step, sources, margin));
+  const steps = GEMM_GRID_LADDER.map((_tile, step) =>
+    stepVerdict(step, sources, margin, minSpeedup),
+  );
   const ladder = GEMM_GRID_LADDER.map((tile, step): GemmGeometry => {
     const { form } = steps[step];
     return form === undefined ? tile : { ...tile, form };
@@ -816,7 +821,7 @@ export const deriveGemmGrid = (
     chosen === undefined
       ? `- ${head}: carries no field (no pair qualifies${shown === undefined ? "" : `; the lowest weighted time ${ratio(shown.weightedTime ?? 1)} is ${pairName(shown)}: ${shown.reason ?? ""}`})`
       : `- ${head}: adopted ${pairName(chosen)} — weighted GEMM time ${ratio(chosen.weightedTime ?? 1)} of today's (gain ${ratio(1 / (chosen.weightedTime ?? 1))} ≥ ${ratio(minSpeedup)})`,
-    `  - the ladder: ${ladder.map((tile) => gemmCandidate(tile).name).join(", ")} (a step takes the skeleton form that, on every case whose kernel takes it, wrote the default's words and is not slower than the plain tile in any reading, with the largest geometric-mean gain over it above ×1; else it stays plain)`,
+    `  - the ladder: ${ladder.map((tile) => gemmCandidate(tile).name).join(", ")} (a step takes the skeleton form that, on every case whose kernel takes it, wrote the default's words and is not slower than the plain tile in any reading, with the largest geometric-mean gain over it of at least ${ratio(minSpeedup)}; else it stays plain)`,
     ...steps.map(stepLine),
     ...pairs.map(
       (pair) =>

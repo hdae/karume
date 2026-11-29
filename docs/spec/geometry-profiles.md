@@ -173,9 +173,11 @@ generator's `--grid-records`, [below](#the-command)).
 - **A step's skeleton form**, chosen per step before the pairs and apart from them: a form is taken at a step only if,
   on every case whose kernel takes it, the step's tile with the form wrote the default's words and did not fail in any
   record that timed it, has readings that are evidence against the plain tile (the reading above, the plain tile in
-  place of today's) and is not slower than it in any of them; among those forms, the one whose geometric mean over
-  the cases of each case's gain over the plain tile (the geometric mean of its readings) is the largest, above 1.
-  Otherwise the step stays plain. A record without the forms' rows leaves every step plain.
+  place of today's) and is not slower than it in any of them, and the geometric mean over the cases of each case's
+  gain over the plain tile (the geometric mean of its readings) is at least `minSpeedup` (the pairs' threshold
+  below, ×1.05 by default): a form moves the pipeline keys of every case it runs on, so a gain within noise does not
+  take it. Among those forms, the one of the largest such gain; otherwise the step stays plain. A record without the
+  forms' rows leaves every step plain.
 - **A pair qualifies** when, on every case of the grid set, its tile — the step's tile of that ladder, with the step's
   form — wrote the default's words and did not fail in any record that timed it, has readings that are evidence
   against today's tile, and is not slower than today in any of them (a case where the pair takes today's tile has a
