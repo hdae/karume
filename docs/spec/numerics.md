@@ -111,6 +111,14 @@ A combination that breaks a requirement fails at Session construction. The strin
 
 - Order of precedence: an explicit option, then the preset's declaration, then the runtime's default (`exact`, no
   approximation).
+- A pipeline that takes explicit options takes them as one nested option, `session`, of the type `SessionSettings`
+  (`@karume/models`): the eight numerics options of `SessionOptions` — `numerics`, `linearCompute`, `convCompute`,
+  `attentionCompute`, `attentionScoreStorage`, `fullStateStorage`, `packedStaticQuantize`, `integerGemv`. The type is
+  the same for every family, not narrowed to the keys its graphs take (a revision of a distribution can change a
+  graph). Gemma 4 (`gemma.Pipeline` and `gemma4QatMobile.Pipeline`), Anima and Irodori take it; the other families take
+  no explicit option. On those three, a key of `SessionSettings` given as an option of its own beside `session` is
+  refused with a `ModelInputError` naming `session.<key>`, before anything is fetched.
+- `fullStateStorage` is not in the manifest vocabulary: only a caller sets it.
 - A preset declares its requirement in the manifest: `session.numerics` of a quant, with the same shape as the Session
   option, beside the approximation options it names. A `session` key outside the vocabulary rejects the manifest
   (`packages/hub/src/manifest.ts`).
@@ -130,9 +138,7 @@ receives them, before any weight part is fetched (`resolveSessionOptions` in
 
 - **What is judged.** Each named approximation set to a value other than its reference value:
   `linearCompute`, `convCompute`, `attentionCompute`, `attentionScoreStorage`, `packedStaticQuantize`,
-  `integerGemv` (and `fullStateStorage`, which the runtime function judges; it is not in the manifest
-  vocabulary — Gemma 4 judges its explicit `fullStateStorage` on the same receiving Sessions by the
-  same rules, and refuses it as a `ModelInputError`). `numerics` is not judged: a level admits strategies and demands none. A reference
+  `integerGemv` and `fullStateStorage`. `numerics` is not judged: a level admits strategies and demands none. A reference
   value (`"f32"`, `false`) selects nothing and is accepted.
 - **Per Session, per (key, value).** From static facts only — op kinds, weight storage (from
   `planWeightResidency`), n / k / group, and the dimensions the declaration fixes — a value has

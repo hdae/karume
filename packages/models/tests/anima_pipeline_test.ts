@@ -58,6 +58,7 @@ import {
 } from "../src/anima/pipeline.ts";
 import { Randn } from "../src/anima/random.ts";
 import { ModelInputError } from "../src/errors.ts";
+import type { SessionSettings } from "../src/session/options.ts";
 import { assertAcceptableSeed } from "../src/request-gates.ts";
 import {
   declaredContainer,
@@ -365,6 +366,13 @@ const optionsWith = (key: string, value: unknown): PipelineOptions => {
   return options;
 };
 
+/** The same for one setting under `session`. */
+const sessionWith = (key: string, value: unknown): PipelineOptions => {
+  const session: SessionSettings = {};
+  Object.defineProperty(session, key, { value, enumerable: true });
+  return { session };
+};
+
 test("fromAssets: when combining the explicit choice and the quant declaration gives a combination the runtime does not accept, a ModelInputError before touching the assets", async () => {
   // The declaration is s16 only (it passes on its own). Only together with the explicit c16 does it
   // become a shape the runtime does not accept, so the remedy is "fix the choice" = input-caused.
@@ -373,10 +381,27 @@ test("fromAssets: when combining the explicit choice and the quant declaration g
     () =>
       Pipeline.fromAssets(
         { manifest: manifestWithSession({ attentionScoreStorage: "f16" }), assets: emptyAssets },
-        { attentionCompute: "f16" },
+        { session: { attentionCompute: "f16" } },
       ),
     ModelInputError,
     "cannot be given together",
+  );
+});
+
+/**
+ * A setting given as an option of its own (the form before the settings moved under `session`) is
+ * refused, not ignored. Fault: drop the check from `fromAssets` — the load goes on and fails on the
+ * missing component instead.
+ */
+test("fromAssets: a setting beside session gives a ModelInputError naming session.<key>, before touching the assets", async () => {
+  await assertRejects(
+    () =>
+      Pipeline.fromAssets(
+        { manifest: parseManifest(manifestText()), assets: emptyAssets },
+        optionsWith("attentionCompute", "a8"),
+      ),
+    ModelInputError,
+    "anima.Pipeline.fromAssets: attentionCompute is not an option of its own (pass session.attentionCompute)",
   );
 });
 
@@ -385,7 +410,7 @@ test("fromAssets: an invalid explicit value gives a ModelInputError before touch
   // null falls back neither to the quant declaration nor to the runtime default.
   await assertRejects(
     () =>
-      Pipeline.fromAssets({ manifest, assets: emptyAssets }, optionsWith("linearCompute", null)),
+      Pipeline.fromAssets({ manifest, assets: emptyAssets }, sessionWith("linearCompute", null)),
     ModelInputError,
     "linearCompute is invalid",
   );
@@ -398,7 +423,7 @@ test("fromAssets: an explicit numeric requirement is accepted (a level demands n
     () =>
       Pipeline.fromAssets(
         { manifest: parseManifest(manifestText()), assets: COMPONENTS },
-        { numerics: { level: "reorder" } },
+        { session: { numerics: { level: "reorder" } } },
       ),
     Error,
     "asset 'tokenizer' is missing",
@@ -411,10 +436,7 @@ test("fromAssets: an accepted explicit choice passes admission and gets to the a
     () =>
       Pipeline.fromAssets(
         { manifest, assets: PLACED_COMPONENTS },
-        {
-          linearCompute: "f16",
-          attentionScoreStorage: "f16",
-        },
+        { session: { linearCompute: "f16", attentionScoreStorage: "f16" } },
       ),
     Error,
     "asset 'tokenizer' is missing",
@@ -430,10 +452,7 @@ test("fromAssets: when the shared GPU lacks the explicit f16 compute, it fails b
     () =>
       Pipeline.fromAssets(
         { manifest, assets: emptyAssets },
-        {
-          gpu: fakeGpuContext(fakeDevice()),
-          linearCompute: "f16",
-        },
+        { gpu: fakeGpuContext(fakeDevice()), session: { linearCompute: "f16" } },
       ),
     Error,
     "shader-f16",

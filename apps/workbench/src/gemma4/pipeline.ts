@@ -29,7 +29,7 @@ export type GemmaLoad = {
   readonly mount: GemmaMount;
   readonly model: string;
   readonly quant: string;
-  /** Store the full-layer KV in f16 (`fullStateStorage` of `fromPretrained`); absent = f32. */
+  /** Store the full-layer KV in f16 (`session.fullStateStorage` of `fromPretrained`); absent = f32. */
   readonly fullStateStorage?: "f16";
   /**
    * Build the model's MTP drafter too (`speculative` of `fromPretrained`, at the drafter's own
@@ -59,11 +59,15 @@ export type GemmaLoad = {
  */
 export type DiagnosticsSink = (diagnostics: SessionDiagnostics, phase: RunPhase) => void;
 
-/** The explicit Session options a build may pass (the pipeline resolves them over the preset's). */
+/**
+ * The explicit Session options a build may pass: settings the pipeline resolves over the preset's
+ * (its `session`), and the experimental fusion rules.
+ */
 export type GemmaSessionOptions = Pick<
-  FromPretrainedOptions,
-  "integerGemv" | "packedStaticQuantize" | "numerics" | "fusionRules"
->;
+  NonNullable<FromPretrainedOptions["session"]>,
+  "integerGemv" | "packedStaticQuantize" | "numerics"
+> &
+  Pick<FromPretrainedOptions, "fusionRules">;
 
 /** The pipeline options a build may pass as they are. */
 export type GemmaPipelineOptions = Pick<FromPretrainedOptions, "pleResidency" | "decodeAhead">;
@@ -107,12 +111,17 @@ export const buildGemmaPipelineWith = async <Regular, Mobile>(
 ): Promise<Regular | Mobile> => {
   const { ref, gpu, load, signal, onRunDiagnostics, onProgress, sessionOptions, pipelineOptions } =
     input;
+  const { fusionRules, ...settings } = sessionOptions ?? {};
+  const session = {
+    ...settings,
+    ...(load.fullStateStorage === undefined ? {} : { fullStateStorage: load.fullStateStorage }),
+  };
   const common = {
-    ...sessionOptions,
+    ...(Object.keys(session).length === 0 ? {} : { session }),
+    ...(fusionRules === undefined ? {} : { fusionRules }),
     ...pipelineOptions,
     gpu,
     quant: load.quant,
-    ...(load.fullStateStorage === undefined ? {} : { fullStateStorage: load.fullStateStorage }),
     // Both entry points take it; the pipeline itself refuses a graph without experts.
     ...(load.expertCache === undefined ? {} : { expertCache: load.expertCache }),
     signal,

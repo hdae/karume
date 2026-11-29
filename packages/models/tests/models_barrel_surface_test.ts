@@ -1,7 +1,7 @@
 // The named gate of the barrel (`mod.ts`) and the subpaths. Needs neither a GPU nor real assets.
 //
 // The barrel exports two kinds of thing: the shared surface, flat (`SHARED_VALUES` +
-// the five shared types), and one namespace per family that **is** the subpath's module
+// the six shared types), and one namespace per family that **is** the subpath's module
 // (`export * as sbv2 from "./sbv2.ts"`). The gate holds the shape:
 //
 // ① every `exports` key of `package.json` other than `.` has a namespace in the barrel, named by
@@ -32,6 +32,7 @@ import type {
   FromPretrainedHubOptions,
   gemma,
   Rgb8Image,
+  SessionSettings,
 } from "../mod.ts";
 import type { FromPretrainedOptions as SubpathFromPretrained } from "../gemma.ts";
 
@@ -109,8 +110,8 @@ test("barrel: its own values are exactly the shared values plus the family names
   );
 });
 
-// The five shared types (`ComponentSource`, `DecodedWav`, `FromPretrainedComponentOptions`,
-// `FromPretrainedHubOptions`, `Rgb8Image`) cannot be observed at run time. The gate is the
+// The six shared types (`ComponentSource`, `DecodedWav`, `FromPretrainedComponentOptions`,
+// `FromPretrainedHubOptions`, `Rgb8Image`, `SessionSettings`) cannot be observed at run time. The gate is the
 // annotations below — a missing flat export is a type error in `vp check` (its type check covers
 // `tests/`; `vp test` does not type-check) — and the snapshot gate holds the exact set; the
 // asserts only keep the bindings from reading as unused locals.
@@ -120,6 +121,10 @@ test("barrel: the shared types are exported flat", () => {
   const components: FromPretrainedComponentOptions = { components: { model: source } };
   const image: Rgb8Image = { data: new Uint8Array(3), width: 1, height: 1 };
   const wav: DecodedWav = { data: new Float32Array(1), sampleRate: 16_000 };
+  // The `session` option of a family that takes one is this type.
+  const settings: SessionSettings = { linearCompute: "a8" };
+  const gemmaSession: gemma.PipelineOptions["session"] = settings;
+  assertEquals(gemmaSession, { linearCompute: "a8" });
   assertEquals(Object.keys(hub), []);
   assertEquals(components.components?.["model"], source);
   assertEquals([image.width, wav.sampleRate], [1, 16_000]);

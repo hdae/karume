@@ -840,7 +840,7 @@ describe("fromSingleFile builds an Anima pipeline from a single file and a distr
       [{ quant: "bf16-c16" }, { linearCompute: "f16", attentionCompute: "f16" }],
       // An explicit `linearCompute` sets the linear layers' compute alone (quant `bf16` declares
       // none, so attention stays in the runtime's default).
-      [{ quant: "bf16", linearCompute: "f16" }, { linearCompute: "f16" }],
+      [{ quant: "bf16", session: { linearCompute: "f16" } }, { linearCompute: "f16" }],
     ] as const) {
       const { mock, ref, options } = await serve();
       vi.mocked(openConvertingSource).mockClear();
@@ -1390,7 +1390,10 @@ describe("an explicit numerics reaches the transformer's Session", () => {
   for (const [path, load] of loads) {
     it(`through ${path}, composed with the quant's (empty) declaration`, async () => {
       const { ref, options } = await serve();
-      await using pipeline = await load(ref, { ...options, numerics: { level: "reorder" } });
+      await using pipeline = await load(ref, {
+        ...options,
+        session: { numerics: { level: "reorder" } },
+      });
       assertEquals((await stageSessionOptions(pipeline)).transformer, {
         numerics: { level: "reorder" },
       });

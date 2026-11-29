@@ -31,7 +31,7 @@ export const MODEL_CHOICES: readonly Choice<IrodoriMount>[] = [
 ];
 
 /**
- * `linearCompute` of `fromPretrained` (the linears of `dit` / `dit_context` only): `preset` leaves it
+ * `session.linearCompute` of `fromPretrained` (the linears of `dit` / `dit_context` only): `preset` leaves it
  * to the preset's `session` declaration. `"f16"` is not offered: it needs a device acquired with
  * `shaderF16: true`, which this page does not request.
  */

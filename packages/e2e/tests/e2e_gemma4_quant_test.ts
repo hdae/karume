@@ -25,7 +25,7 @@ import {
   FUSION_SIGNATURES,
   mergeCensus,
 } from "../../runtime/tests/helpers/pipeline-census.ts";
-import type { SessionOverrides } from "../../models/src/session/options.ts";
+import type { SessionSettings } from "../../models/src/session/options.ts";
 import {
   assertRowCensus,
   censusRowOf,
@@ -143,7 +143,7 @@ for (const family of ["gemma4", "gemma4-qat"] as const) {
             },
             {
               name: "explicit-fast",
-              options: { quant: "i4", ...fastSession },
+              options: { quant: "i4", session: fastSession },
               parallel: true,
               srq: family === "gemma4-qat",
               packed: family === "gemma4-qat",
@@ -152,7 +152,7 @@ for (const family of ["gemma4", "gemma4-qat"] as const) {
               // An explicit level for another op kind keeps the level the quant declares for
               // linear (numerics composes per field).
               name: "explicit-other-kind",
-              options: { numerics: { ops: { attention: "exact" } } },
+              options: { session: { numerics: { ops: { attention: "exact" } } } },
               parallel: true,
               srq: family === "gemma4-qat",
               packed: family === "gemma4-qat",
@@ -171,8 +171,7 @@ for (const family of ["gemma4", "gemma4-qat"] as const) {
               // linear at reorder). RMS→add still applies.
               name: "override",
               options: {
-                numerics: { ops: { linear: "exact" } },
-                packedStaticQuantize: false,
+                session: { numerics: { ops: { linear: "exact" } }, packedStaticQuantize: false },
               },
               parallel: false,
               srq: false,
@@ -187,12 +186,15 @@ for (const family of ["gemma4", "gemma4-qat"] as const) {
             // passed through the family's merge).
             const {
               quant = "i4-fast",
-              ...overrides
-            }: { readonly quant?: keyof typeof quantSessions } & SessionOverrides = mode.options;
+              session = {},
+            }: {
+              readonly quant?: keyof typeof quantSessions;
+              readonly session?: SessionSettings;
+            } = mode.options;
             const row = censusRowOf(
               family,
               "e2b",
-              effectiveSessionOptions(family, quantSessions[quant], overrides, mode.name),
+              effectiveSessionOptions(family, quantSessions[quant], session, mode.name),
               MIRRORS[family],
             );
             const gpu = await acquireGpu();
@@ -282,7 +284,7 @@ for (const family of ["gemma4", "gemma4-qat"] as const) {
                 // docs/limitations.md). At reorder the QK reduction order differs in decode and
                 // verify, and argmax can split on tokens with close values, so this switches to the
                 // setting whose agreement the check relies on.
-                numerics: { ops: { attention: "exact" } },
+                session: { numerics: { ops: { attention: "exact" } } },
                 onRunDiagnostics: (d, phase) => {
                   const phaseRuns = phaseCensus.get(phase.kind) ?? [];
                   phaseRuns.push(d.lastRunPipelines);
@@ -411,7 +413,7 @@ for (const family of ["gemma4", "gemma4-qat"] as const) {
             await assertRejects(
               () =>
                 gemma4QatMobile.Pipeline.fromPretrained(noWeightsSource, {
-                  numerics: { ops: { linear: "exact" } },
+                  session: { numerics: { ops: { linear: "exact" } } },
                 }),
               Error,
               'packedStaticQuantize needs linear at the level "reorder" (numerics) with linearCompute "f32"',
@@ -452,7 +454,7 @@ for (const family of ["gemma4", "gemma4-qat"] as const) {
                 model: "e2b",
                 chunkLength: 32,
                 maxResidentPleBytes: 0,
-                packedStaticQuantize,
+                session: { packedStaticQuantize },
                 onRunDiagnostics: (d: SessionDiagnostics, phase) => {
                   (phases[phase.kind] ??= []).push(d.lastRunFusions?.packedStaticQuantize ?? -1);
                 },

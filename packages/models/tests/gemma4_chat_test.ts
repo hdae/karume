@@ -869,31 +869,37 @@ describe("fullStateStorage: the check before anything is fetched", () => {
   };
 
   it("refuses an invalid spelling, and null, which the Session would read as the default", async () => {
-    await load({ fullStateStorage: "F16" as "f16" }, 'fullStateStorage "F16"');
-    await load({ fullStateStorage: null as unknown as "f16" }, "fullStateStorage object");
+    await load({ session: { fullStateStorage: "F16" as "f16" } }, 'fullStateStorage "F16"');
+    await load(
+      { session: { fullStateStorage: null as unknown as "f16" } },
+      "fullStateStorage object",
+    );
   });
 
   it("refuses gate knobs under f16: every gate turn is refused, so nothing would read them", async () => {
     await load(
-      { fullStateStorage: "f16", speculative: { gate: { burstMin: 8 } } },
+      { session: { fullStateStorage: "f16" }, speculative: { gate: { burstMin: 8 } } },
       "speculative.gate has no effect",
     );
   });
 
   it("lets the values through, with a drafter too", () => {
     assertGemma4FullStateStorage("T", {});
-    assertGemma4FullStateStorage("T", { fullStateStorage: "f32" });
-    assertGemma4FullStateStorage("T", { fullStateStorage: "f16" });
-    assertGemma4FullStateStorage("T", { fullStateStorage: "f16", speculative: {} });
+    assertGemma4FullStateStorage("T", { session: { fullStateStorage: "f32" } });
+    assertGemma4FullStateStorage("T", { session: { fullStateStorage: "f16" } });
+    assertGemma4FullStateStorage("T", { session: { fullStateStorage: "f16" }, speculative: {} });
     assertGemma4FullStateStorage("T", {
-      fullStateStorage: "f32",
+      session: { fullStateStorage: "f32" },
       speculative: { gate: { burstMin: 8 } },
     });
   });
 
   it("refuses an invalid spelling on fromAssets too", () => {
     assertThrows(
-      () => assertGemma4FullStateStorage("gemma.fromAssets", { fullStateStorage: "f8" as "f16" }),
+      () =>
+        assertGemma4FullStateStorage("gemma.fromAssets", {
+          session: { fullStateStorage: "f8" as "f16" },
+        }),
       ModelInputError,
       "gemma.fromAssets: fullStateStorage",
     );

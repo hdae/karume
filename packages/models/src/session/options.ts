@@ -10,7 +10,8 @@
  * ({@link SessionRouting}). Precedence, value ranges, combinations, acceptance and the
  * classification of the thrown type are not written per family.
  *
- * MUST: not exported from the barrel. This is an internal mechanism that translates the
+ * MUST: not exported from the barrel, except the type of the settings ({@link SessionSettings}, the
+ * `session` option of the pipelines that take one). This is an internal mechanism that translates the
  * distribution's declarations into runtime knobs, not a surface the user touches (`export` exists so
  * the package's tests can exercise the mapping itself — a gap in the mapping sits where it would not
  * show without running the GPU).
@@ -24,6 +25,7 @@
 
 import type { SessionSpec } from "@karume/hub";
 import {
+  type ApplicabilityKey,
   type OptionApplicability,
   planWeightResidency,
   SESSION_OPTION_VALUES,
@@ -36,13 +38,20 @@ import { ModelInputError } from "../errors.ts";
 import type { GraphOwner } from "../hub/components.ts";
 
 /**
- * The type of the fields the user can override explicitly (the same key set as the manifest
- * vocabulary; the values take the runtime's value range).
+ * The numerics settings a caller gives a pipeline's Sessions (its `session` option): every numerics
+ * option of `SessionOptions` — the numeric requirement (`numerics`) and the named approximations
+ * the runtime judges on a graph (`ApplicabilityKey`). A pipeline composes them over its preset's
+ * `session`, key by key, and judges the result on the Sessions that receive it
+ * ({@link resolveSessionOptions}).
  *
- * NOTE: the value range is the runtime's rather than `SessionSpec`'s (the two vocabularies are kept
- * equal by {@link WRITERS}; the runtime's is the one a Session checks).
+ * The type is the same for every family, not narrowed to the keys its graphs take: a revision of a
+ * distribution can change a graph, and which keys and values a preset accepts is answered by its
+ * family's `sessionSettingChoices`. It is wider than the manifest's vocabulary (`SessionSpec`):
+ * `fullStateStorage` is a setting only a caller gives.
+ *
+ * NOTE: the value ranges are the runtime's (`SessionOptions`), the ones a Session checks.
  */
-export type SessionOverrides = Partial<Pick<SessionOptions, keyof SessionSpec>>;
+export type SessionSettings = Partial<Pick<SessionOptions, ApplicabilityKey | "numerics">>;
 
 /**
  * What one component's Session is handed of the effective settings, and where its borrowed weights
@@ -50,7 +59,7 @@ export type SessionOverrides = Partial<Pick<SessionOptions, keyof SessionSpec>>;
  */
 export type SessionRoute = {
   /** Every key (`"all"`), or the keys listed. */
-  readonly receives: "all" | readonly (keyof SessionSpec)[];
+  readonly receives: "all" | readonly (keyof SessionSettings)[];
   /**
    * The component whose Session lends this one its shared initializers (a borrower runs with its
    * lender's weights, so it is judged with its lender's graph). Absent: it borrows none.
@@ -75,8 +84,8 @@ export type ReceivingSession = {
   /** Part 0's graph declaration. */
   readonly graph: GraphOwner["graph"];
   readonly receives: SessionRoute["receives"];
-  /** The lender's graph, for a component that borrows weights. */
-  readonly lender?: GraphOwner["graph"];
+  /** The lender's role and graph, for a component that borrows weights. */
+  readonly lender?: { readonly role: string; readonly graph: GraphOwner["graph"] };
 };
 
 /**
@@ -100,7 +109,9 @@ export const receivingSessions = (
         role,
         graph: open(role).graph,
         receives: route.receives,
-        ...(route.lender === undefined ? {} : { lender: open(route.lender).graph }),
+        ...(route.lender === undefined
+          ? {}
+          : { lender: { role: route.lender, graph: open(route.lender).graph } }),
       },
     ];
   });
@@ -117,14 +128,16 @@ export const routedSessionOptions = (
 };
 
 /** The mapping of one key — builds the `SessionOptions` field only when the `source` field is set. */
-type SpecWriter = (source: SessionOverrides) => SessionOptions;
+type SpecWriter = (source: SessionSettings) => SessionOptions;
 
 /**
- * The table that maps each manifest-owned key onto a `SessionOptions` field.
+ * The table that maps each setting onto a `SessionOptions` field.
  *
- * MUST: the key set **covers** `Required<SessionSpec>` — when a knob is added to `SessionSpec`,
- * this declaration fails type checking, so the mapping cannot fall behind (= a silent degradation
- * where a knob the distribution declared never reaches the runtime).
+ * MUST: the key set **covers** `Required<SessionSettings>` and `Required<SessionSpec>` — when a
+ * numerics option is added to the runtime (`ApplicabilityKey`) or a knob to `SessionSpec`, this
+ * declaration fails type checking (a manifest key that is not a setting has no field to read here),
+ * so the mapping cannot fall behind (= a silent degradation where a knob the distribution declared
+ * or a caller set never reaches the runtime).
  *
  * MUST: no writer hands everything over with a spread (ADR 0038 §3 — with a pass-through, the moment
  * a spelling changes the runtime silently ignores the unknown key; with an explicit mapping, type
@@ -135,7 +148,9 @@ type SpecWriter = (source: SessionOverrides) => SessionOptions;
  * object, so a getter must not be able to swap the value that was checked for the value that is
  * copied.
  */
-const WRITERS: { readonly [K in keyof Required<SessionSpec>]: SpecWriter } = {
+const WRITERS: {
+  readonly [K in keyof Required<SessionSettings> | keyof Required<SessionSpec>]: SpecWriter;
+} = {
   numerics: ({ numerics }) => (numerics === undefined ? {} : { numerics }),
   linearCompute: ({ linearCompute }) => (linearCompute === undefined ? {} : { linearCompute }),
   convCompute: ({ convCompute }) => (convCompute === undefined ? {} : { convCompute }),
@@ -143,13 +158,15 @@ const WRITERS: { readonly [K in keyof Required<SessionSpec>]: SpecWriter } = {
     attentionCompute === undefined ? {} : { attentionCompute },
   attentionScoreStorage: ({ attentionScoreStorage }) =>
     attentionScoreStorage === undefined ? {} : { attentionScoreStorage },
+  fullStateStorage: ({ fullStateStorage }) =>
+    fullStateStorage === undefined ? {} : { fullStateStorage },
   packedStaticQuantize: ({ packedStaticQuantize }) =>
     packedStaticQuantize === undefined ? {} : { packedStaticQuantize },
   integerGemv: ({ integerGemv }) => (integerGemv === undefined ? {} : { integerGemv }),
 };
 
 /** Builds `SessionOptions` holding only the set fields (an unset key gets no field at all). */
-const writeOptions = (source: SessionOverrides): SessionOptions => {
+const writeOptions = (source: SessionSettings): SessionOptions => {
   let options: SessionOptions = {};
   for (const write of Object.values(WRITERS)) options = { ...options, ...write(source) };
   return options;
@@ -159,14 +176,30 @@ const writeOptions = (source: SessionOverrides): SessionOptions => {
 export const toSessionOptions = (spec: SessionSpec): SessionOptions => writeOptions(spec);
 
 /**
- * The fields of the manifest vocabulary that `source` sets, as `SessionOptions` (each read once; an
- * unset key gets no field). A family that hands its resolved settings to a Session through an
- * options object of its own picks them with this, so a key the vocabulary gains reaches the
- * Session without the family listing it ({@link WRITERS}) — a key accepted at admission and dropped
- * on the way would be a setting that silently does nothing.
+ * The settings `source` sets, as `SessionOptions` (each read once; an unset key gets no field). A
+ * family that hands its resolved settings to a Session through an options object of its own picks
+ * them with this, so a key the settings gain reaches the Session without the family listing it
+ * ({@link WRITERS}) — a key accepted at admission and dropped on the way would be a setting that
+ * silently does nothing.
  */
-export const sessionSpecOptions = (source: SessionOverrides): SessionOptions =>
-  writeOptions(source);
+export const sessionSpecOptions = (source: SessionSettings): SessionOptions => writeOptions(source);
+
+/**
+ * Refuses settings given as options of their own beside `session` (`{ linearCompute: "a8" }` in
+ * place of `{ session: { linearCompute: "a8" } }`), the form they had before they moved under
+ * `session`. Typed callers cannot write it; a JavaScript caller that kept it would otherwise run
+ * with the setting silently not applied. Every key of {@link SessionSettings} is refused, whatever
+ * its value (an option the family no longer reads is never ignored).
+ *
+ * @param where Subject of the diagnostic (`"anima.Pipeline.fromPretrained"`).
+ */
+export const assertNoFlatSessionSettings = (options: object, where: string): void => {
+  const flat = Object.keys(WRITERS).filter((key) => Object.hasOwn(options, key));
+  if (flat.length === 0) return;
+  throw new ModelInputError(
+    `${where}: ${flat.join(" / ")} ${flat.length === 1 ? "is not an option of its own" : "are not options of their own"} (pass ${flat.map((key) => `session.${key}`).join(" / ")})`,
+  );
+};
 
 /**
  * Whether `value` is one of `accepted` — the runtime's accepted values of the option
@@ -187,7 +220,7 @@ const isOneOf = (accepted: readonly string[], value: unknown): boolean =>
  * the field name, never the value.
  */
 const VALUE_GATES: {
-  readonly [K in keyof Required<SessionSpec>]: (options: SessionOptions) => string | undefined;
+  readonly [K in keyof Required<SessionSettings>]: (options: SessionOptions) => string | undefined;
 } = {
   // The runtime's `sessionOptionsViolation` checks the declaration first and in full, `null`
   // included (only `undefined` is "not given" there), so no range is repeated here.
@@ -210,6 +243,11 @@ const VALUE_GATES: {
     isOneOf(SESSION_OPTION_VALUES.attentionScoreStorage, attentionScoreStorage)
       ? undefined
       : "attentionScoreStorage is invalid",
+  fullStateStorage: ({ fullStateStorage }) =>
+    fullStateStorage === undefined ||
+    isOneOf(SESSION_OPTION_VALUES.fullStateStorage, fullStateStorage)
+      ? undefined
+      : "fullStateStorage is invalid",
   packedStaticQuantize: ({ packedStaticQuantize }) =>
     packedStaticQuantize === undefined || typeof packedStaticQuantize === "boolean"
       ? undefined
@@ -312,7 +350,7 @@ const applicabilityRefusal = (
       receiver.graph,
       planWeightResidency(receiver.graph),
       options,
-      receiver.lender,
+      receiver.lender?.graph,
     ),
   }));
   // The keys judged are those the settings set to a value other than the reference value, whatever
@@ -421,7 +459,7 @@ const declarationContext = (
  */
 export const composeSessionOptions = (
   declared: SessionSpec,
-  overrides: SessionOverrides,
+  overrides: SessionSettings,
   where: string,
 ): SessionOptions =>
   // So that a getter cannot swap the value that was checked for the value used in the merge, the
@@ -457,7 +495,7 @@ export const composeSessionOptions = (
 export const resolveSessionOptions = (
   receivers: readonly ReceivingSession[],
   declared: SessionSpec,
-  overrides: SessionOverrides,
+  overrides: SessionSettings,
   where: string,
 ): SessionOptions => {
   if (receivers.length === 0) {
@@ -488,22 +526,4 @@ export const resolveSessionOptions = (
     throw Object.hasOwn(explicit, refusal.key) ? new ModelInputError(message) : new Error(message);
   }
   return effective;
-};
-
-/**
- * Judges explicit Session options outside the manifest vocabulary (Gemma's `fullStateStorage`) on
- * the receiving Sessions, under the same union rule as {@link resolveSessionOptions}. Only a caller
- * sets them, so a refusal is a `ModelInputError`.
- *
- * MUST: called where {@link resolveSessionOptions} is (part 0 of every receiving component open,
- * before any weight part is fetched), after the option's value range is checked — the runtime's
- * judgement reads a checked value.
- */
-export const assertExplicitOptionsApplicable = (
-  receivers: readonly ReceivingSession[],
-  options: Pick<SessionOptions, "fullStateStorage">,
-  where: string,
-): void => {
-  const refusal = applicabilityRefusal(receivers, options, () => true);
-  if (refusal !== undefined) throw new ModelInputError(`${where}: ${refusal.message}`);
 };

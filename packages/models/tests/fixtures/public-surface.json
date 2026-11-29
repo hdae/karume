@@ -31,6 +31,10 @@
         "kind": "typeAlias"
       },
       {
+        "name": "SessionSettings",
+        "kind": "typeAlias"
+      },
+      {
         "name": "anima",
         "kind": "namespace"
       },

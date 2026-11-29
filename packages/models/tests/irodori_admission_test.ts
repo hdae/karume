@@ -23,6 +23,7 @@ import { parseManifest } from "@karume/hub";
 import { admitIrodori, assetOpener } from "../src/irodori/admission.ts";
 import { Pipeline, type PipelineOptions } from "../src/irodori/pipeline.ts";
 import { ModelInputError } from "../src/errors.ts";
+import type { SessionSettings } from "../src/session/options.ts";
 import { fakeDevice, fakeGpuContext } from "../../runtime/tests/helpers/fake-gpu.ts";
 import type { ModelInput } from "../../runtime/tests/helpers/container-write.ts";
 import {
@@ -718,12 +719,27 @@ test("fromPretrained: a dit replaced through components with a wrong dimension f
 // ---- Explicit execution knobs (explicit > quant declaration > runtime default — ADR 0058 addendum
 // 2026-09-26) ----------
 
-/** Reproduces the build options of callers that come from outside the types (JS consumers). */
-const optionsWith = (key: string, value: unknown): PipelineOptions => {
-  const options: PipelineOptions = {};
-  Object.defineProperty(options, key, { value, enumerable: true });
-  return options;
+/** Reproduces the settings of callers that come from outside the types (JS consumers). */
+const sessionWith = (key: string, value: unknown): PipelineOptions => {
+  const session: SessionSettings = {};
+  Object.defineProperty(session, key, { value, enumerable: true });
+  return { session };
 };
+
+/**
+ * A setting given as an option of its own (the form before the settings moved under `session`) is
+ * refused, not ignored. Fault: drop the check from `fromAssets` — the load opens the containers
+ * and goes on.
+ */
+test("fromAssets: a setting beside session is a ModelInputError naming session.<key>, before any container is opened", async () => {
+  const options: PipelineOptions = {};
+  Object.defineProperty(options, "numerics", { value: { level: "reorder" }, enumerable: true });
+  await assertRejects(
+    () => Pipeline.fromAssets({ manifest: parseManifest(manifestText()), assets: {} }, options),
+    ModelInputError,
+    "irodori.Pipeline.fromAssets: numerics is not an option of its own (pass session.numerics)",
+  );
+});
 
 test("admitIrodori: invalid explicit values and attention knobs are a ModelInputError before the graph check", async () => {
   // dit's declaration has one axis broken — if the merge came after the graph check, it would fail
@@ -731,14 +747,14 @@ test("admitIrodori: invalid explicit values and attention knobs are a ModelInput
   const manifest = parseManifest(manifestText());
   const broken = await assetsWith(breakInput("dit", "x_t", 2, CONFIG.latentDim + 1));
   await assertRejects(
-    () => Pipeline.fromAssets({ manifest, assets: broken }, optionsWith("linearCompute", null)),
+    () => Pipeline.fromAssets({ manifest, assets: broken }, sessionWith("linearCompute", null)),
     ModelInputError,
     "linearCompute is invalid",
   );
   // dit's attention is not covered by the fused-attention contract (the decomposed path), so there
   // is no place for it to act on.
   await assertRejects(
-    () => Pipeline.fromAssets({ manifest, assets: broken }, optionsWith("attentionCompute", "f16")),
+    () => Pipeline.fromAssets({ manifest, assets: broken }, sessionWith("attentionCompute", "f16")),
     ModelInputError,
     "attentionCompute \"f16\" has no effect: no op of 'dit' / 'dit_context' takes it at any input shape",
   );
@@ -753,7 +769,7 @@ test("admitIrodori: an accepted explicit linearCompute passes the checks and pro
           // `dit` on an int8 weight: a place for `"a8"` (the judgement on the graphs).
           assets: await assetsWith({}, { dit: "int8-sym" }),
         },
-        { linearCompute: "a8" },
+        { session: { linearCompute: "a8" } },
       ),
     Error,
     "irodori: asset 'tokenizer' is missing",
@@ -765,7 +781,7 @@ test("admitIrodori: an explicit numeric requirement is accepted (a level demands
     async () =>
       await Pipeline.fromAssets(
         { manifest: parseManifest(manifestText()), assets: await assetsWith({}) },
-        { numerics: { level: "reorder" } },
+        { session: { numerics: { level: "reorder" } } },
       ),
     Error,
     "irodori: asset 'tokenizer' is missing",
@@ -815,7 +831,7 @@ test("fromPretrained: an explicit numeric requirement reaches admission (an inva
         {
           fetch: mock.fetch,
           caches: new MemoryCacheStorage(),
-          ...optionsWith("numerics", { level: "fastest" }),
+          ...sessionWith("numerics", { level: "fastest" }),
         },
       ),
     ModelInputError,
@@ -840,7 +856,7 @@ test("admitIrodori: an explicit f16 the shared GPU does not support fails by nam
           // `dit` on an f32 weight: a place for `"f16"` (the judgement on the graphs).
           assets: await assetsWith({}, { dit: "f32" }),
         },
-        { gpu: fakeGpuContext(fakeDevice()), linearCompute: "f16" },
+        { gpu: fakeGpuContext(fakeDevice()), session: { linearCompute: "f16" } },
       ),
     Error,
     "shader-f16",

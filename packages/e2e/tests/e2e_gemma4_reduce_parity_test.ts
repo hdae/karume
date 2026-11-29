@@ -146,7 +146,7 @@ describe.skipIf(!AVAILABLE || !GPU_AVAILABLE)(
         const pipeline = await Pipeline.fromPretrained(nodeDirectory(MIRROR_DIR), {
           ...INT4_SEAT,
           maxResidentPleBytes,
-          numerics: { ops: { attention: reduce } },
+          session: { numerics: { ops: { attention: reduce } } },
         });
         try {
           const collected: Run[] = [];

@@ -62,6 +62,7 @@ import {
   type GpuContext,
   planWeightResidency,
   type ResidentTensor,
+  SESSION_OPTION_VALUES,
   type Session,
   type SessionDiagnostics,
   type SessionOptions,
@@ -74,7 +75,6 @@ import {
   type HubRepoRef,
   loadManifest,
   resolveSelection,
-  type SessionSpec,
 } from "@karume/hub";
 
 import { createOperationChain } from "../concurrency/serial.ts";
@@ -94,13 +94,12 @@ import { readAssetBuffer } from "../hub/asset-readers.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
 import {
-  assertExplicitOptionsApplicable,
+  assertNoFlatSessionSettings,
   composeSessionOptions,
-  type ReceivingSession,
   receivingSessions,
   resolveSessionOptions,
-  type SessionOverrides,
   type SessionRouting,
+  type SessionSettings,
   sessionSpecOptions,
 } from "../session/options.ts";
 import { settleReleasedMemory } from "../session/settle-released-memory.ts";
@@ -473,69 +472,52 @@ export type PipelineOptions = {
    */
   readonly onRunDiagnostics?: (diagnostics: SessionDiagnostics, phase: RunPhase) => void;
   /**
-   * The numeric requirement of the language-model Sessions: how far each kind of op may stand from
-   * its reference kernel (`exact` or `reorder`, for the whole model and per op kind — the runtime's
-   * `SessionOptions.numerics` is the source of truth for its meaning). Resolved per field in the
-   * order explicit value → the selected quant's session → `exact`, so an explicit
-   * `{ ops: { attention: "exact" } }` keeps the levels the quant declares for the rest. fromAssets
-   * has no quant, so every op kind is `exact` when unspecified. The family keeps no code default.
-   * Passed to both target and drafter.
+   * The numerics settings of the language-model Sessions (the runtime's `SessionOptions` of the same
+   * names are the source of truth for their meanings), composed key by key over the selected quant's
+   * `session`: the explicit value, else the quant's, else the runtime default (fromAssets has no
+   * quant, so an unset key is the runtime default). `numerics` composes per field one level down, so
+   * an explicit `{ numerics: { ops: { attention: "exact" } } }` keeps the levels the quant declares
+   * for the rest. The family keeps no code default. Passed to both target and drafter, and
+   * {@link Pipeline.estimateSessionMemory} and {@link Pipeline.fitCapacity} read the same values.
    *
-   * At `reorder` the decode and verification plans run the parallel GEMV on the quantized linears
-   * and the parallel reductions of states-form attention (16 lanes over the KV length, removing
-   * decode attention's growth in proportion to it: 82 → 41 ms/token at P=16K — perf-ledger K-12).
-   * The summation order differs, so the logits are not bit-identical to `exact`; gemma4's greedy /
-   * chat goldens are identical under both (ADR 0058 decision 6, ADR 0067 addendum 2026-09-03), and
-   * on the mobile QAT line (its activations are re-quantized) the generated sequence may change.
-   * `exact` is the way back for parity comparisons or when suspecting an order-dependent difference.
-   */
-  readonly numerics?: SessionOptions["numerics"];
-  /**
-   * The execution form of the linears. The runtime setting of the same name is the source of truth
-   * for its meaning. Resolved in the order explicit value → the selected quant's session → the
-   * runtime default, and passed to both target and drafter. Judged at admission on the graphs of the
-   * Sessions this load builds (the target, and the drafter under {@link PipelineOptions.speculative}),
-   * before any weight part is fetched: `"a8"` needs an int-stored linear in one of them (an int4
-   * target's, or the int8 drafter's — on a float target, only under `speculative`), and `"f16"`
-   * is refused when one of them stores a linear as an integer (an int4 target's, or the int8
-   * drafter's under `speculative`); int2 storage (the mobile QAT line's) runs neither. A refusal
-   * of an explicit value is a `ModelInputError`. `"f16"` needs the device's shader-f16;
-   * a GPU acquired by the pipeline gets the requirement added, and a shared GPU (`gpu`) without it
-   * fails before the weights are fetched.
-   */
-  readonly linearCompute?: SessionOptions["linearCompute"];
-  /**
-   * Passes the fixed-SRQ activations to the parallel GEMV as packed int8. The runtime setting of the
-   * same name is the source of truth for its meaning and scope (ADR 0105). Rejected unless linear
-   * runs at `reorder`. Resolved in the order explicit value → the selected quant's session → the
-   * runtime default, and passed to both target and drafter.
-   */
-  readonly packedStaticQuantize?: SessionOptions["packedStaticQuantize"];
-  /**
-   * Runs the eligible decode linears (i2 and i4 at the measured mobile QAT E2B shapes — ADR 0140) on
-   * the integer GEMV. The runtime setting of the same name is
-   * the source of truth for its meaning and scope. Rejected unless the effective
-   * `packedStaticQuantize` is `true`. Resolved in the order explicit value → the selected quant's
-   * session → the runtime default, and passed to both target and drafter. Only the mobile QAT graphs
-   * have linears at those shapes; fromAssets has no quant, so it is the runtime default when
-   * unspecified.
-   */
-  readonly integerGemv?: SessionOptions["integerGemv"];
-  /**
-   * The storage of the full state slots (`"f16"` halves them; default `"f32"`). The runtime setting
-   * of the same name is the source of truth for its meaning, and it needs no re-export or GPU feature.
-   * Not a quant setting: only this explicit value turns it on. Passed to both target and drafter, and
-   * {@link Pipeline.estimateSessionMemory} and {@link Pipeline.fitCapacity} count the smaller slots.
+   * Judged at admission on the graphs of the Sessions this load builds (the target, and the drafter
+   * under {@link PipelineOptions.speculative}), before any weight part is fetched: a value none of
+   * them can run, or none has a place for, is refused (a `ModelInputError` for an explicit value).
+   * Which values a preset accepts is answered by `Pipeline.sessionSettingChoices` without a GPU.
    *
-   * It changes the numbers: earlier runs are read rounded to f16 (the first run is unchanged). On a
-   * pipeline with a drafter, a turn MUST say `speculative: "always"` or `false` (the self-tuning gate
-   * is refused, see {@link speculativeSetup}), so `speculative.gate` is refused here too.
-   * An invalid value is refused before anything is fetched, and a value the graphs cannot take (a
-   * full slot of odd static depth under `"f16"`) before any weight part is fetched.
+   * - `numerics`: at `reorder` the decode and verification plans run the parallel GEMV on the
+   *   quantized linears and the parallel reductions of states-form attention (16 lanes over the KV
+   *   length, removing decode attention's growth in proportion to it: 82 → 41 ms/token at P=16K —
+   *   perf-ledger K-12). The summation order differs, so the logits are not bit-identical to
+   *   `exact`; gemma4's greedy / chat goldens are identical under both (ADR 0058 decision 6, ADR
+   *   0067 addendum 2026-09-03), and on the mobile QAT line (its activations are re-quantized) the
+   *   generated sequence may change. `exact` is the way back for parity comparisons or when
+   *   suspecting an order-dependent difference.
+   * - `linearCompute`: `"a8"` needs an int-stored linear in one of the Sessions (an int4 target's,
+   *   or the int8 drafter's — on a float target, only under `speculative`), and `"f16"` is refused
+   *   when one of them stores a linear as an integer (an int4 target's, or the int8 drafter's under
+   *   `speculative`); int2 storage (the mobile QAT line's) runs neither. `"f16"` needs the device's
+   *   shader-f16; a GPU acquired by the pipeline gets the requirement added, and a shared GPU
+   *   (`gpu`) without it fails before the weights are fetched.
+   * - `packedStaticQuantize`: passes the fixed-SRQ activations to the parallel GEMV as packed int8
+   *   (ADR 0105). Refused unless linear runs at `reorder`.
+   * - `integerGemv`: runs the eligible decode linears (i2 and i4 at the measured mobile QAT E2B
+   *   shapes — ADR 0140) on the integer GEMV. Refused unless the effective `packedStaticQuantize`
+   *   is `true`; only the mobile QAT graphs have linears at those shapes.
+   * - `fullStateStorage`: the storage of the full state slots (`"f16"` halves them; default
+   *   `"f32"`), with no re-export or GPU feature needed. No quant declares it: only an explicit value
+   *   turns it on, and {@link Pipeline.estimateSessionMemory} and {@link Pipeline.fitCapacity} count
+   *   the smaller slots. It changes the numbers: earlier runs are read rounded to f16 (the first run
+   *   is unchanged). On a pipeline with a drafter, a turn MUST say `speculative: "always"` or
+   *   `false` (the self-tuning gate is refused, see {@link speculativeSetup}), so
+   *   `speculative.gate` is refused with it. An invalid value is refused before anything is fetched,
+   *   and a value the graphs cannot take (a full slot of odd static depth under `"f16"`) before any
+   *   weight part is fetched (DECIDED: docs/decisions/0143-f16-full-state-storage.md).
    *
-   * DECIDED: docs/decisions/0143-f16-full-state-storage.md
+   * A setting given as an option of its own beside `session` (the form before they moved under it)
+   * is refused as a `ModelInputError` naming `session.<key>`.
    */
-  readonly fullStateStorage?: SessionOptions["fullStateStorage"];
+  readonly session?: SessionSettings;
   /**
    * The GPU submission policy. The same value goes to target / drafter; when omitted,
    * {@link gemmaSubmitPolicy} (the runtime default with at most 128 dispatches per submit — H-40).
@@ -743,7 +725,7 @@ export type SequenceOptions = {
    * clock**, but the e2e test (`e2e_gemma4_speculative_test.ts`) pins their identity (u32 match of
    * the logits, and sequence match between gated and always) with a check per device, so the
    * wall-clock choice does not change the output (ADR 0096 addendum 2026-09-26).
-   * `"always"` and `numerics: { ops: { attention: "exact" } }` remain as options for A/B and acceptance (on a
+   * `"always"` and `session: { numerics: { ops: { attention: "exact" } } }` remain as options for A/B and acceptance (on a
    * device where the check is red the difference is real, so choose these two there —
    * `docs/limitations.md`).
    */
@@ -1210,12 +1192,13 @@ const assertGemma4DecodeAheadOptions = (where: string, options: PipelineOptions)
 };
 
 /**
- * The check of {@link PipelineOptions.fullStateStorage}, run **before reading a single byte of the
- * assets**.
+ * The check of an explicit `fullStateStorage` ({@link PipelineOptions.session}), run **before
+ * reading a single byte of the assets**.
  *
- * The option is not on the manifest's session vocabulary, so `resolveSessionOptions` never sees it,
- * and without this it would first fail at Session construction, after the GB-scale load (and `null`
- * would silently read as the default there).
+ * No quant declares the setting, so a wrong value is the caller's alone and is refused before the
+ * manifest is read (`resolveSessionOptions` refuses it too, but only at admission, after the
+ * descriptors are fetched); whether the graphs take a valid value is judged there with the other
+ * settings.
  *
  * The gate's knobs are refused here because every gate turn is refused under f16
  * ({@link speculativeSetup}), so they could never be read (the option is not a value to be silently
@@ -1226,13 +1209,14 @@ const assertGemma4DecodeAheadOptions = (where: string, options: PipelineOptions)
  * subpath surface — ADR 0008).
  */
 export const assertGemma4FullStateStorage = (where: string, options: PipelineOptions): void => {
-  const storage = options.fullStateStorage;
+  const storage = options.session?.fullStateStorage;
   if (storage === undefined) return;
-  if (storage !== "f32" && storage !== "f16") {
+  const accepted: readonly string[] = SESSION_OPTION_VALUES.fullStateStorage;
+  if (typeof storage !== "string" || !accepted.includes(storage)) {
     throw new ModelInputError(
       `${where}: fullStateStorage ${
         typeof storage === "string" ? JSON.stringify(storage) : typeof storage
-      } is not supported (accepted: 'f32' / 'f16')`,
+      } is not supported (accepted: ${accepted.map((value) => `'${value}'`).join(" / ")})`,
     );
   }
   if (storage === "f16" && options.speculative?.gate !== undefined) {
@@ -1240,26 +1224,6 @@ export const assertGemma4FullStateStorage = (where: string, options: PipelineOpt
       `${where}: speculative.gate has no effect with fullStateStorage: "f16"` +
         ` (the self-tuning gate is refused there; turns run with speculative: "always" or false)`,
     );
-  }
-};
-
-/**
- * The judgement of an explicit {@link PipelineOptions.fullStateStorage} on the graphs of the
- * Sessions that receive it (`receivers` — the runtime's judgement under the union rule of the
- * manifest's keys: a full slot whose static depth f16 storage cannot hold is refused, and so is a
- * value no slot takes). Called at admission once part 0 is open, after
- * {@link assertGemma4FullStateStorage} checked the value, so it fails before any weight part is
- * fetched instead of at Session construction. Only the caller sets the option: a refusal is a
- * `ModelInputError`.
- */
-const assertGemma4FullStateStorageApplicable = (
-  where: string,
-  receivers: readonly ReceivingSession[],
-  options: PipelineOptions,
-): void => {
-  const storage = options.fullStateStorage;
-  if (storage !== undefined) {
-    assertExplicitOptionsApplicable(receivers, { fullStateStorage: storage }, where);
   }
 };
 
@@ -1435,27 +1399,26 @@ export const gemma4EstimateGenerations = (
 
 /**
  * The options of the language-model Sessions (the target and the drafter) that the runtime's fusion
- * pass reads: the resolved quant settings (every key of the manifest vocabulary — the numeric
- * requirement, the compute forms, the int8 forms of the GEMV), the row-block budget and the
- * experimental rules.
+ * pass reads: the resolved settings (every key of {@link SessionSettings} but the full slots'
+ * storage — the numeric requirement, the compute forms, the int8 forms of the GEMV), the row-block
+ * budget and the experimental rules.
  */
 type GemmaFusionOptions = Pick<
   SessionOptions,
-  keyof SessionSpec | "attentionRowBlockMaxBytes" | "fusionRules"
+  Exclude<keyof SessionSettings, "fullStateStorage"> | "attentionRowBlockMaxBytes" | "fusionRules"
 >;
 
 /**
- * The options `#build` reads: the pipeline options with the resolved quant settings (explicit >
- * quant declaration — `resolveSessionOptions` over {@link GEMMA_SESSION_ROUTING}) in place of the
- * explicit ones.
+ * The options `#build` reads: the pipeline options with the resolved settings (explicit > quant
+ * declaration — `resolveSessionOptions` over {@link GEMMA_SESSION_ROUTING}) as their `session`.
  */
-type GemmaBuildOptions = PipelineOptions & SessionOverrides;
+type GemmaBuildOptions = Omit<PipelineOptions, "session"> & { readonly session: SessionSettings };
 
 /**
  * The fusion-relevant options of the target and drafter Sessions, from the resolved pipeline options
  * (explicit > quant declaration; an unspecified one is not passed at all, so the runtime default
- * applies on both sides). The quant settings are taken key by key of the manifest vocabulary
- * (`sessionSpecOptions`), so a setting admission accepted always reaches both Sessions.
+ * applies on both sides). The settings are taken key by key (`sessionSpecOptions`), so a setting
+ * admission accepted always reaches both Sessions.
  *
  * MUST: the one derivation of these options. `#build` spreads it into the options both Sessions are
  * built with and keeps it in the state, and {@link Pipeline.estimateSessionMemory} passes the kept
@@ -1469,14 +1432,19 @@ type GemmaBuildOptions = PipelineOptions & SessionOverrides;
  * NOTE: `export` is for the host test that holds every key of the vocabulary to reaching the
  * Sessions (not on `mod.ts` / the subpath surface — ADR 0008).
  */
-export const gemmaFusionOptions = (options: GemmaBuildOptions): GemmaFusionOptions => ({
-  ...sessionSpecOptions(options),
-  ...(options.attentionRowBlockMaxBytes === undefined
-    ? {}
-    : { attentionRowBlockMaxBytes: options.attentionRowBlockMaxBytes }),
-  // Experimental (a measurement opt-in): the target and the drafter get the same rules.
-  ...(options.fusionRules === undefined ? {} : { fusionRules: options.fusionRules }),
-});
+export const gemmaFusionOptions = (options: GemmaBuildOptions): GemmaFusionOptions => {
+  // The fusion pass does not read the full slots' storage: the Sessions get it beside these options
+  // (`#build`), and the target's estimate from the state.
+  const { fullStateStorage: _fullStateStorage, ...settings } = sessionSpecOptions(options.session);
+  return {
+    ...settings,
+    ...(options.attentionRowBlockMaxBytes === undefined
+      ? {}
+      : { attentionRowBlockMaxBytes: options.attentionRowBlockMaxBytes }),
+    // Experimental (a measurement opt-in): the target and the drafter get the same rules.
+    ...(options.fusionRules === undefined ? {} : { fusionRules: options.fusionRules }),
+  };
+};
 
 /** The soft inputs a product graph declares ({@link GenerationProgramSpec.softInputs}). */
 const softInputsOf = (
@@ -1687,6 +1655,7 @@ export class GemmaPipeline {
     }
     // MUST: the placement option is checked **before reading a single byte of the assets** (`#build`
     // goes through the same function too, but that is after the GB-scale load).
+    assertNoFlatSessionSettings(options, where);
     resolveGemma4PleResidency(where, options);
     assertGemma4DecodeAheadOptions(where, options);
     assertGemma4FullStateStorage(where, options);
@@ -1743,10 +1712,9 @@ export class GemmaPipeline {
         const quantSession = resolveSessionOptions(
           receivers,
           quant.session,
-          options,
+          options.session ?? {},
           `${where}: quant '${quantName}'`,
         );
-        assertGemma4FullStateStorageApplicable(where, receivers, options);
         const quantWhere = `${entry}: quant '${quantName}'`;
         const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, quantSession);
         const visionAdmission = vision
@@ -1822,10 +1790,7 @@ export class GemmaPipeline {
         tokenizer: assetBytes(where, assets, TOKENIZER_ASSET),
         ...(admitted.pleIndex === undefined ? {} : { pleIndex: admitted.pleIndex }),
       },
-      {
-        ...options,
-        ...admitted.quantSession,
-      },
+      { ...options, session: admitted.quantSession },
     );
   }
 
@@ -1854,6 +1819,7 @@ export class GemmaPipeline {
     }
     // The placement option is checked before opening a single byte of the assets (the same position
     // as in `loadPretrained`).
+    assertNoFlatSessionSettings(options, where);
     resolveGemma4PleResidency(where, options);
     assertGemma4DecodeAheadOptions(where, options);
     assertGemma4FullStateStorage(where, options);
@@ -1864,7 +1830,7 @@ export class GemmaPipeline {
     // once it is open, below. Without this the same mistaken option would travel down to Session
     // construction and turn into the runtime's `ExecutionError` = the classification would split per
     // entry point (ADR 0107 decision 2).
-    composeSessionOptions({}, options, where);
+    composeSessionOptions({}, options.session ?? {}, where);
     const config = parsePipelineConfig(input.config);
     if (input.model.length === 0) {
       throw new Error(
@@ -1883,8 +1849,7 @@ export class GemmaPipeline {
     // The explicit knobs judged on the model's part 0, before any Session (the same function as the
     // fetch surface, with no declaration).
     const receivers = receivingSessions(GEMMA_SESSION_ROUTING, open, [MODEL]);
-    const quantSession = resolveSessionOptions(receivers, {}, options, where);
-    assertGemma4FullStateStorageApplicable(where, receivers, options);
+    const quantSession = resolveSessionOptions(receivers, {}, options.session ?? {}, where);
     // NOTE: this surface has no `requiredLimits` check — {@link Assets} has no manifest (only
     // bytes and `config`), so the declaration itself cannot be reached. The check against actual sizes
     // is done by `assertWeightsWithinLimits` at Session construction (ADR 0089 decision 1).
@@ -1912,7 +1877,7 @@ export class GemmaPipeline {
         tokenizer: input.tokenizer,
         ...(pleIndex === undefined ? {} : { pleIndex }),
       },
-      { ...options, ...quantSession },
+      { ...options, session: quantSession },
     );
   }
 
@@ -1989,9 +1954,9 @@ export class GemmaPipeline {
     const fusionOptions = gemmaFusionOptions(options);
     const sessionOptions = {
       ...fusionOptions,
-      ...(options.fullStateStorage === undefined
+      ...(options.session.fullStateStorage === undefined
         ? {}
-        : { fullStateStorage: options.fullStateStorage }),
+        : { fullStateStorage: options.session.fullStateStorage }),
       submitPolicy: gemmaSubmitPolicy(options.submitPolicy),
       ...(options.planBackingBudgetBytes === undefined
         ? {}

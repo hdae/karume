@@ -33,7 +33,7 @@ import {
   composeSessionOptions,
   receivingSessions,
   resolveSessionOptions,
-  type SessionOverrides,
+  type SessionSettings,
   sessionSpecOptions,
 } from "../src/session/options.ts";
 import {
@@ -58,7 +58,7 @@ const REGULAR = "karume-gemma4";
  * vocabulary, and the level of `numerics` its resolved seats come from (linear and attention at
  * `reorder` where their reduction is parallel). A row names no other resolved seat.
  */
-const rowSettings = (seats: CensusSeats): SessionOverrides => {
+const rowSettings = (seats: CensusSeats): SessionSettings => {
   const { linearGemvReduce, stateAttentionReduce, linearGemvPlanes, rmsNormReduce, ...options } =
     seats;
   assert(linearGemvPlanes === undefined && rmsNormReduce === undefined, bundleKey(seats));

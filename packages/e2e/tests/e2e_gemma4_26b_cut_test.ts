@@ -2243,7 +2243,11 @@ describe.skipIf(!AVAILABLE || !GPU_AVAILABLE)(
       // Without the cache, with the same options at the chunk rows the cache settles; one large
       // container at a time.
       const withoutCache = new Map<string, Map<string, string>>();
-      const resident = await Pipeline.fromAssets(assets, { gpu, chunkLength, ...PARALLEL_FORMS });
+      const resident = await Pipeline.fromAssets(assets, {
+        gpu,
+        chunkLength,
+        session: PARALLEL_FORMS,
+      });
       try {
         for (const [label, sampler] of SPECULATION_SAMPLERS) {
           withoutCache.set(label, (await generate(resident, sampler)).tokens);
@@ -2265,7 +2269,7 @@ describe.skipIf(!AVAILABLE || !GPU_AVAILABLE)(
       }[] = [];
       const cached = await Pipeline.fromAssets(assets, {
         gpu,
-        ...PARALLEL_FORMS,
+        session: PARALLEL_FORMS,
         expertCache: { slots, depth, hostBytes: Number.MAX_SAFE_INTEGER },
         onRunDiagnostics: (diagnostics, phase) => {
           if (phase.kind !== "verify") return;

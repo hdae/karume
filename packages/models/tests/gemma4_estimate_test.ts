@@ -498,7 +498,7 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
     /** The explicit linearCompute is resolved like the quant's keys and handed to both Sessions. */
     it("an explicit linearCompute reaches the target Session and the drafter Session", async () => {
       // The packed branch's int4 linear is the place "a8" has (the drafter has no linear).
-      await load({ speculative: {}, linearCompute: "a8" }, {}, targetComponent(true));
+      await load({ speculative: {}, session: { linearCompute: "a8" } }, {}, targetComponent(true));
       assertEquals(
         sessionOptions.map((options) => options.linearCompute),
         ["a8", "a8"],
@@ -564,14 +564,14 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
      */
     it("refuses an explicit f16 full-state storage on a slot of odd depth, as an input error", async () => {
       const error = await assertRejects(
-        () => load({ fullStateStorage: "f16" }, {}, targetComponent(false, 31)),
+        () => load({ session: { fullStateStorage: "f16" } }, {}, targetComponent(false, 31)),
         ModelInputError,
-        "gemma.Pipeline.fromPretrained: fullStateStorage \"f16\" cannot run on 'model': state 'kslot':",
+        "gemma.Pipeline.fromPretrained: quant 'f32': fullStateStorage \"f16\" cannot run on 'model': state 'kslot':",
       );
       assert(error.message.includes("(D = 31)"), error.message);
       // The control: the same graph loads at f32, and an even depth loads at f16.
-      await load({ fullStateStorage: "f32" }, {}, targetComponent(false, 31));
-      await load({ fullStateStorage: "f16" });
+      await load({ session: { fullStateStorage: "f32" } }, {}, targetComponent(false, 31));
+      await load({ session: { fullStateStorage: "f16" } });
     });
   });
 
@@ -581,7 +581,7 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
     const FULL_SLOTS_F32 = 2 * (8 * CAPACITY * 32 * 4);
 
     it("the target Session and the drafter Session both get the value", async () => {
-      await load({ speculative: {}, fullStateStorage: "f16" });
+      await load({ speculative: {}, session: { fullStateStorage: "f16" } });
       assertEquals(
         sessionOptions.map((options) => options.fullStateStorage),
         ["f16", "f16"],
@@ -598,7 +598,9 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
     it("estimateSessionMemory reports the full slots halved, with and without a drafter", async () => {
       for (const options of [{}, { speculative: {} }]) {
         const f32 = (await load(options)).estimateSessionMemory();
-        const f16 = (await load({ ...options, fullStateStorage: "f16" })).estimateSessionMemory();
+        const f16 = (
+          await load({ ...options, session: { fullStateStorage: "f16" } })
+        ).estimateSessionMemory();
         assertEquals(f32.resident.stateBytes - f16.resident.stateBytes, FULL_SLOTS_F32 / 2);
         // What `fitCapacity` reads: the peak less the weights moves by the same bytes.
         assertEquals(f32.peakAccountedBytes - f16.peakAccountedBytes, FULL_SLOTS_F32 / 2);
@@ -607,7 +609,7 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
 
     it("the report is the runtime's own estimate, with the option passed down", async () => {
       assertEquals(
-        (await load({ fullStateStorage: "f32" })).estimateSessionMemory(),
+        (await load({ session: { fullStateStorage: "f32" } })).estimateSessionMemory(),
         (await load({})).estimateSessionMemory(),
       );
     });
@@ -751,7 +753,7 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
     it("explicit knobs instead of a declaration reach both estimates the same way", async () => {
       const pipeline = await load({
         speculative: {},
-        numerics: { ops: { linear: "reorder" } },
+        session: { numerics: { ops: { linear: "reorder" } } },
       });
       const calls = estimateCalls(() => pipeline.estimateSessionMemory());
       assertEquals(calls.length, 2);

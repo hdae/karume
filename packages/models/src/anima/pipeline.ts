@@ -130,10 +130,12 @@ import {
   withFusionRules,
 } from "../session/fusion-rules.ts";
 import {
+  assertNoFlatSessionSettings,
   composeSessionOptions,
   receivingSessions,
   resolveSessionOptions,
   type SessionRouting,
+  type SessionSettings,
 } from "../session/options.ts";
 import { vaeDecoderFusionRules } from "../vae/fusion-rules.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
@@ -458,36 +460,27 @@ export type PipelineOptions = {
    */
   readonly signal?: AbortSignal;
   /**
-   * Execution form of linear, taking precedence over the quant's declaration (when omitted: the
-   * quant's `session` declaration → the runtime default — ADR 0058 addendum 2026-09-26). It applies
-   * **only to the DiT (transformer) Session**; the text stages and the VAE run as the quant
-   * declares (f32) (the same scope as the quant preset's `session`). `"f16"` needs the device's
-   * shader-f16; a GPU acquired internally gets the request added. If a shared GPU (`gpu`) lacks it,
-   * this fails before the weights are fetched. Invalid values / combinations give `ModelInputError`
-   * (ADR 0107).
+   * The numerics settings of the DiT (transformer) Session, composed key by key over the quant's
+   * `session` declaration: the explicit value, else the declared one, else the runtime default (ADR
+   * 0058 addendum 2026-09-26); `numerics` composes per field one level down (the explicit `level`
+   * if given, else the declared one; per op kind likewise). The runtime's `SessionOptions` of the
+   * same names are the source of truth for their meanings. They apply **only to the DiT Session**;
+   * the text stages and the VAE run as the quant declares (f32) (the same scope as the quant
+   * preset's `session`).
+   *
+   * Judged at admission on the transformer's graph, before the weight parts are fetched: a value it
+   * cannot run (`linearCompute: "f16"` on its int8 weights), or one with no place in it, is
+   * refused; invalid values and combinations (`attentionCompute: "f16"` with
+   * `attentionScoreStorage: "f16"`) too, each as a `ModelInputError` (ADR 0107). Which values a
+   * preset accepts is answered by {@link Pipeline.sessionSettingChoices} without a GPU. An f16
+   * compute (`linearCompute` / `attentionCompute: "f16"`) needs the device's shader-f16; a GPU
+   * acquired internally gets the request added, and a shared GPU (`gpu`) without it fails before
+   * the weights are fetched.
+   *
+   * A setting given as an option of its own beside `session` (the form before they moved under it)
+   * is refused as a `ModelInputError` naming `session.<key>`.
    */
-  readonly linearCompute?: SessionOptions["linearCompute"];
-  /**
-   * The numeric requirement (the level per op kind), composed with the quant's declaration per
-   * field: the explicit `level` if given, else the declared one; per op kind the explicit level if
-   * given, else the declared one (when omitted: the quant's `session` declaration → the runtime
-   * default `exact`). The runtime setting of the same name is the source of truth for its meaning.
-   * It applies **only to the DiT (transformer) Session**, as {@link PipelineOptions.linearCompute}
-   * does. An invalid value is a `ModelInputError` (ADR 0107).
-   */
-  readonly numerics?: SessionOptions["numerics"];
-  /**
-   * Execution form of fused attention, taking precedence over the quant's declaration (precedence
-   * and shader-f16 handling as in {@link PipelineOptions.linearCompute}). Combined with
-   * `attentionScoreStorage: "f16"` it is a combination the runtime does not accept, so
-   * `ModelInputError`.
-   */
-  readonly attentionCompute?: SessionOptions["attentionCompute"];
-  /**
-   * Storage form of fused attention's S, taking precedence over the quant's declaration (precedence
-   * as in {@link PipelineOptions.linearCompute}; shader-f16 is not needed).
-   */
-  readonly attentionScoreStorage?: SessionOptions["attentionScoreStorage"];
+  readonly session?: SessionSettings;
   /**
    * Default for whether the DiT Session is kept after a generate ({@link Residency}; when
    * omitted `"per-stage"` = the old behaviour of opening and closing per stage). Each generate can
@@ -1236,6 +1229,7 @@ export class Pipeline {
       | Readonly<Record<string, ConvertedComponent>>
       | Promise<Readonly<Record<string, ConvertedComponent>>>,
   ): Promise<Pipeline> {
+    assertNoFlatSessionSettings(options, where);
     const source = toManifestSource(ref, where, 'SOURCES["anima"] (@karume/models/anima)');
     const hubOptions = hubLoadOptions(options);
     const loaded = await loadManifest(source, hubOptions);
@@ -1254,14 +1248,7 @@ export class Pipeline {
         ? {}
         : { onRunDiagnostics: options.onRunDiagnostics }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
-      ...(options.linearCompute === undefined ? {} : { linearCompute: options.linearCompute }),
-      ...(options.numerics === undefined ? {} : { numerics: options.numerics }),
-      ...(options.attentionCompute === undefined
-        ? {}
-        : { attentionCompute: options.attentionCompute }),
-      ...(options.attentionScoreStorage === undefined
-        ? {}
-        : { attentionScoreStorage: options.attentionScoreStorage }),
+      ...(options.session === undefined ? {} : { session: options.session }),
       ...(options.residency === undefined ? {} : { residency: options.residency }),
       ...(options.fusionRules === undefined ? {} : { fusionRules: options.fusionRules }),
     };
@@ -1358,7 +1345,7 @@ export class Pipeline {
     // weight parts are fetched.
     const sessionOptions = composeSessionOptions(
       quant.session,
-      options,
+      options.session ?? {},
       `anima.Pipeline: quant '${quantName}'`,
     );
     const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, sessionOptions);
@@ -1396,7 +1383,7 @@ export class Pipeline {
     resolveSessionOptions(
       receivingSessions(ANIMA_SESSION_ROUTING, open, [TRANSFORMER]),
       admitted.quant.session,
-      options,
+      options.session ?? {},
       `anima.Pipeline: quant '${admitted.quantName}'`,
     );
   }
@@ -1522,6 +1509,7 @@ export class Pipeline {
    * `options.gpu` is supplied).
    */
   static async fromAssets(input: Assets, options: PipelineOptions = {}): Promise<Pipeline> {
+    assertNoFlatSessionSettings(options, "anima.Pipeline.fromAssets");
     const admitted = Pipeline.#admit(input.manifest, options);
     const open = await assetOpener(input.assets);
     Pipeline.#judge(admitted, open, options);

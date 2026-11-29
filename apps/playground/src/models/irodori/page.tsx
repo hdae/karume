@@ -451,7 +451,9 @@ export const IrodoriPage = () => {
               gpu: key.gpu,
               model: key.model,
               quant: key.quant,
-              ...(key.linearCompute === "preset" ? {} : { linearCompute: key.linearCompute }),
+              ...(key.linearCompute === "preset"
+                ? {}
+                : { session: { linearCompute: key.linearCompute } }),
               signal,
               onRunDiagnostics: (component, diagnostics) =>
                 diagnosticsRef.current?.(component, diagnostics),

@@ -56,6 +56,14 @@ export type { FromPretrainedComponentOptions } from "./src/hub/load-options.ts";
 export type { ComponentSource } from "./src/hub/components.ts";
 
 /**
+ * The numerics settings a caller gives a pipeline's Sessions — the `session` option of Gemma 4,
+ * Anima and Irodori: the eight numerics options of the runtime's `SessionOptions`, composed key by
+ * key over the preset's `session` and judged at admission on the Sessions that receive them. One
+ * type for every family, not narrowed to the keys its graphs take.
+ */
+export type { SessionSettings } from "./src/session/options.ts";
+
+/**
  * A failure caused by the input (the request itself cannot be accepted = fixing the input makes it
  * pass). **One type across all families**, so a host serving every family can tell 400 from 500
  * with this one type. Broken internal invariants, asset mismatches and GPU capacity are thrown as

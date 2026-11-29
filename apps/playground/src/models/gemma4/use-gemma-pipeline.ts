@@ -33,7 +33,7 @@ export type LoadRequest = {
   readonly source: PipelineSource;
   /** Build the MTP drafter (`speculative` of `fromPretrained`; the regular entry point only). */
   readonly speculative: boolean;
-  /** Store the full-layer KV in f16 (`fullStateStorage` of `fromPretrained`); absent = f32. */
+  /** Store the full-layer KV in f16 (`session.fullStateStorage` of `fromPretrained`); absent = f32. */
   readonly fullStateStorage?: "f16";
   /** Build the image embedder (`vision` of `fromPretrained`; the regular entry point only). */
   readonly vision?: boolean;
@@ -94,7 +94,7 @@ const buildGemmaPipeline = async (input: {
     quant: request.quant,
     ...(request.fullStateStorage === undefined
       ? {}
-      : { fullStateStorage: request.fullStateStorage }),
+      : { session: { fullStateStorage: request.fullStateStorage } }),
     // Both entry points take it; the pipeline itself refuses a graph without experts.
     ...(request.expertCache === undefined ? {} : { expertCache: request.expertCache }),
     signal,

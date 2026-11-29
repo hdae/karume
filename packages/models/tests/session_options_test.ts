@@ -19,7 +19,7 @@ import {
   type ReceivingSession,
   receivingSessions,
   resolveSessionOptions,
-  type SessionOverrides,
+  type SessionSettings,
   toSessionOptions,
 } from "../src/session/options.ts";
 import { FAMILY_SESSION_ROUTINGS } from "./helpers/session-routing.ts";
@@ -109,8 +109,8 @@ const FULL: Required<SessionSpec> = {
  * Reproduces an explicit setting from a caller outside the types (a JS consumer) — TS types do not
  * guard this path.
  */
-const overridesWith = (key: string, value: unknown): SessionOverrides => {
-  const overrides: SessionOverrides = {};
+const overridesWith = (key: string, value: unknown): SessionSettings => {
+  const overrides: SessionSettings = {};
   Object.defineProperty(overrides, key, { value, enumerable: true });
   return overrides;
 };
@@ -587,7 +587,7 @@ describe("resolveSessionOptions: the effective settings judged on the receiving 
     const borrower = mergeGraph(linearDeclaration(true));
     assertEquals(
       resolveSessionOptions(
-        [{ role: "skip", graph: borrower, receives: "all", lender: I8 }],
+        [{ role: "skip", graph: borrower, receives: "all", lender: { role: "dit", graph: I8 } }],
         { linearCompute: "a8" },
         {},
         "test",
@@ -666,7 +666,7 @@ describe("receivingSessions and the families' routings", () => {
     const routing = { dit: { receives: "all" }, skip: { receives: "all", lender: "dit" } } as const;
     assertEquals(receivingSessions(routing, open, ["text", "dit", "skip"]), [
       { role: "dit", graph: I8, receives: "all" },
-      { role: "skip", graph: skip, receives: "all", lender: I8 },
+      { role: "skip", graph: skip, receives: "all", lender: { role: "dit", graph: I8 } },
     ]);
   });
 

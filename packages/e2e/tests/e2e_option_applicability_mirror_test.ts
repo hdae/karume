@@ -41,11 +41,7 @@ import { sessionOptionApplicability } from "../../runtime/src/runtime/option-app
 import type { SessionOptions } from "../../runtime/src/runtime/session-types.ts";
 import { planWeightResidency } from "../../runtime/src/runtime/weight-residency.ts";
 import type { ContainerManifest } from "../../runtime/tests/helpers/container-graph.ts";
-import {
-  assertExplicitOptionsApplicable,
-  type ReceivingSession,
-  resolveSessionOptions,
-} from "../../models/src/session/options.ts";
+import { type ReceivingSession, resolveSessionOptions } from "../../models/src/session/options.ts";
 import { type PresetLoad, presetReceivers } from "./helpers/preset-receivers.ts";
 
 const MODELS_ROOT = new URL("../../../models/", import.meta.url);
@@ -62,9 +58,8 @@ const BORROWER_OPTIONS: Readonly<Record<string, "linearCompute" | "convCompute">
 
 /**
  * The option cases: each sets one option at a value other than its reference value, with what that
- * value requires. `fullStateStorage` is an explicit option of Gemma 4 alone, outside the manifest
- * vocabulary (`resolveSessionOptions` does not take it), so it is judged there only, as Gemma 4's
- * admission judges it (`assertExplicitOptionsApplicable`, the same union rule).
+ * value requires. `fullStateStorage` is outside the manifest vocabulary — only a caller sets it — and
+ * is judged like the others (it is a key of the settings every family's admission judges).
  */
 const CASES: Readonly<Record<string, SessionOptions>> = {
   "linearCompute=a8": { linearCompute: "a8" },
@@ -81,9 +76,6 @@ const CASES: Readonly<Record<string, SessionOptions>> = {
     integerGemv: true,
   },
   "fullStateStorage=f16": { fullStateStorage: "f16" },
-};
-const EXPLICIT_ONLY: Readonly<Record<string, readonly string[]>> = {
-  "fullStateStorage=f16": ["gemma4", "gemma4-qat"],
 };
 
 /** One row: family, case, then the presets accepted, without a place, and refused structurally. */
@@ -219,6 +211,18 @@ const UNCHANGED: readonly Row[] = [
   ["wan-ti2v", "attentionScoreStorage=none", 5, 0, 0],
   ["wan-ti2v", "packedStaticQuantize=true", 0, 5, 0],
   ["wan-ti2v", "integerGemv=true", 0, 5, 0],
+  // `fullStateStorage` had no table (only Gemma 4 took it, as an option of its own); the families
+  // whose graphs have no full state slot find no place for it, as they took none.
+  ["anima", "fullStateStorage=f16", 0, 48, 0],
+  ["birefnet", "fullStateStorage=f16", 0, 6, 0],
+  ["depth-anything", "fullStateStorage=f16", 0, 1, 0],
+  ["embeddinggemma", "fullStateStorage=f16", 0, 2, 0],
+  ["irodori", "fullStateStorage=f16", 0, 19, 0],
+  ["moss-image", "fullStateStorage=f16", 0, 2, 0],
+  ["sbv2", "fullStateStorage=f16", 0, 20, 0],
+  ["siglip2", "fullStateStorage=f16", 0, 2, 0],
+  ["umt5-encoder", "fullStateStorage=f16", 0, 1, 0],
+  ["wan-ti2v", "fullStateStorage=f16", 0, 5, 0],
 ];
 
 /**
@@ -258,13 +262,6 @@ const verdictOf = (
   explicit: SessionOptions,
   where: string,
 ): Verdict => verdictOfCall(() => resolveSessionOptions(receivers, declared, explicit, where));
-
-/** The verdict of a key outside the vocabulary (`fullStateStorage`), as Gemma 4's admission judges it. */
-const explicitVerdictOf = (
-  receivers: readonly ReceivingSession[],
-  options: SessionOptions,
-  where: string,
-): Verdict => verdictOfCall(() => assertExplicitOptionsApplicable(receivers, options, where));
 
 /**
  * Reads one mirror's manifest (`undefined` when there is none).
@@ -365,7 +362,7 @@ test.skipIf(MIRRORS.length === 0)(
               receiver.graph,
               planWeightResidency(receiver.graph),
               { [option]: "a8" },
-              receiver.lender,
+              receiver.lender?.graph,
             );
             borrowerPlaces.push(
               `${where} ${receiver.role} ${option}=a8 places=${judgement.places}`,
@@ -376,13 +373,9 @@ test.skipIf(MIRRORS.length === 0)(
             const declared = verdictOf(loaded, quant.session ?? {}, {}, where);
             if (declared !== "accepted") declaredRefusals.push(`${where} (${load}): ${declared}`);
             for (const [name, options] of Object.entries(CASES)) {
-              if (Object.hasOwn(EXPLICIT_ONLY, name) && !EXPLICIT_ONLY[name].includes(family))
-                continue;
               const cell = `${family}\t${name}`;
               const count = counts[load].get(cell) ?? [0, 0, 0];
-              const verdict = Object.hasOwn(EXPLICIT_ONLY, name)
-                ? explicitVerdictOf(loaded, options, `${where} ${name}`)
-                : verdictOf(loaded, {}, options, `${where} ${name}`);
+              const verdict = verdictOf(loaded, {}, options, `${where} ${name}`);
               count[verdict === "accepted" ? 0 : verdict === "noPlace" ? 1 : 2] += 1;
               counts[load].set(cell, count);
             }

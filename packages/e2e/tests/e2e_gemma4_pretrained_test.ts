@@ -60,7 +60,7 @@ import { acquireGpu, type SessionDiagnostics } from "@karume/runtime";
 import { type ChatMessage, Pipeline } from "../../models/gemma.ts";
 import { type LocalDistServer, serveLocalDist } from "@karume/test-support/local-dist-server";
 import { mergeCensus } from "../../runtime/tests/helpers/pipeline-census.ts";
-import type { SessionOverrides } from "../../models/src/session/options.ts";
+import type { SessionSettings } from "../../models/src/session/options.ts";
 import {
   assertRowCensus,
   censusRowOf,
@@ -331,7 +331,7 @@ describe.skipIf(!QAT_AVAILABLE || !GPU_AVAILABLE)(
       },
       {
         name: "i4-fast + explicit exact attention → reference path",
-        options: { quant: "i4-fast", numerics: { ops: { attention: "exact" } } },
+        options: { quant: "i4-fast", session: { numerics: { ops: { attention: "exact" } } } },
         expect: "sequential",
       },
       {
@@ -366,11 +366,14 @@ describe.skipIf(!QAT_AVAILABLE || !GPU_AVAILABLE)(
         // The effective bundle (the chosen quant preset's declaration + the explicit options,
         // passed through the family's merge) → the row of the bundle's census table.
         // Every case names its seat (the census reads the seat's declaration, not the default).
-        const { quant, ...overrides }: { readonly quant: string } & SessionOverrides = one.options;
+        const {
+          quant,
+          session = {},
+        }: { readonly quant: string; readonly session?: SessionSettings } = one.options;
         const row = censusRowOf(
           "gemma4",
           "e2b",
-          effectiveSessionOptions("gemma4", entry.quants[quant].session, overrides, one.name),
+          effectiveSessionOptions("gemma4", entry.quants[quant].session, session, one.name),
           "karume-gemma4-qat",
         );
         const gpu = await acquireGpu();

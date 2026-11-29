@@ -51,7 +51,7 @@ test.skipIf(!PRESENT || !GPU_AVAILABLE)(
 
     const pipelines: SessionDiagnostics["lastRunPipelines"][] = [];
     const pipeline = await open({
-      fullStateStorage: "f16",
+      session: { fullStateStorage: "f16" },
       onRunDiagnostics: (diagnostics) => pipelines.push(diagnostics.lastRunPipelines),
     });
     try {

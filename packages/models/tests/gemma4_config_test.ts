@@ -34,7 +34,12 @@ import {
   assertRopeInputShapes,
   gemmaEntryName,
 } from "../src/gemma/admission.ts";
-import { buildGemma4Program, CHUNK_BUCKETS, Pipeline } from "../src/gemma/pipeline.ts";
+import {
+  buildGemma4Program,
+  CHUNK_BUCKETS,
+  Pipeline,
+  type PipelineOptions,
+} from "../src/gemma/pipeline.ts";
 import type { GenerationGraph } from "../src/generation/program.ts";
 import type { GraphOwner, ModelComponent } from "../src/hub/components.ts";
 import { stubModel } from "./helpers/stub-model.ts";
@@ -333,6 +338,26 @@ describe("gemma4 fromAssets: config goes through the same check as fromPretraine
   });
 });
 
+/**
+ * A setting given as an option of its own (the form before the settings moved under `session`) is
+ * refused, not ignored. Fault: drop the check from `fromAssets` — the load goes on to the config
+ * and the containers.
+ */
+test("gemma4 fromAssets: a setting beside session is a ModelInputError naming session.<key>, before the assets are opened", async () => {
+  const junk = new Uint8Array<ArrayBuffer>(new ArrayBuffer(8));
+  const options: PipelineOptions = {};
+  Object.defineProperty(options, "integerGemv", { value: true, enumerable: true });
+  await assertRejects(
+    () =>
+      Pipeline.fromAssets(
+        { config: MINIMAL as unknown as PipelineConfig, model: [junk], tokenizer: junk },
+        options,
+      ),
+    ModelInputError,
+    "gemma.Pipeline.fromAssets: integerGemv is not an option of its own (pass session.integerGemv)",
+  );
+});
+
 test("gemma4 fromAssets: an explicit quant execution knob also fails with the same type before the assets are opened", async () => {
   // This surface has no manifest, so it checks the explicit knobs against no declaration. Without the check, the same
   // wrong setting would go down to Session building and turn into the runtime's `ExecutionError`, splitting the
@@ -347,7 +372,7 @@ test("gemma4 fromAssets: an explicit quant execution knob also fails with the sa
           model: [junk],
           tokenizer: junk,
         },
-        { packedStaticQuantize: true, numerics: { ops: { linear: "exact" } } },
+        { session: { packedStaticQuantize: true, numerics: { ops: { linear: "exact" } } } },
       ),
     ModelInputError,
     'packedStaticQuantize needs linear at the level "reorder" (numerics) with linearCompute "f32"',

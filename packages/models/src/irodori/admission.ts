@@ -399,7 +399,7 @@ export const admitIrodori = async (
   const ditSessionOptions = resolveSessionOptions(
     receivingSessions(IRODORI_SESSION_ROUTING, open, [DIT, DIT_CONTEXT]),
     quant.session,
-    options,
+    options.session ?? {},
     `irodori.Pipeline: quant '${quantName}'`,
   );
   const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, ditSessionOptions);

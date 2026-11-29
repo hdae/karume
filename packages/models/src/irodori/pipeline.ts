@@ -174,6 +174,7 @@ import {
   toAcquireGpuOptions,
 } from "../session/gpu-features.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
+import { assertNoFlatSessionSettings, type SessionSettings } from "../session/options.ts";
 import {
   type FromPretrainedComponentOptions,
   type FromPretrainedHubOptions,
@@ -409,23 +410,23 @@ export type PipelineOptions = {
    */
   readonly signal?: AbortSignal;
   /**
-   * Sets the execution form of the linears of `dit` / `dit_context`, taking precedence over the
-   * quant's declaration (when omitted: the quant's `session` declaration → the runtime default —
-   * ADR 0058 addendum 2026-09-26). `"f16"` needs the device's shader-f16; a GPU acquired by the
-   * pipeline gets the requirement added. If a shared GPU (`gpu`) lacks it, it fails before the
-   * weights are fetched. An invalid value is a `ModelInputError` (ADR 0107), and so is a value the
-   * graphs of `dit` / `dit_context` cannot take (`IRODORI_SESSION_ROUTING` in
-   * `src/irodori/admission.ts`), refused before the weights are fetched.
+   * The numerics settings of `dit` / `dit_context` (both get the same values), composed key by key
+   * over the quant's `session` declaration: the explicit value, else the declared one, else the
+   * runtime default (ADR 0058 addendum 2026-09-26); `numerics` composes per field one level down
+   * (the explicit `level` if given, else the declared one; per op kind likewise). The runtime's
+   * `SessionOptions` of the same names are the source of truth for their meanings.
+   *
+   * An invalid value is a `ModelInputError` (ADR 0107), and so is a value the graphs of `dit` /
+   * `dit_context` cannot take (`IRODORI_SESSION_ROUTING` in `src/irodori/admission.ts`), refused
+   * before the weights are fetched; which values a preset accepts is answered by
+   * {@link Pipeline.sessionSettingChoices} without a GPU. `linearCompute: "f16"` needs the device's
+   * shader-f16; a GPU acquired by the pipeline gets the requirement added, and a shared GPU (`gpu`)
+   * without it fails before the weights are fetched.
+   *
+   * A setting given as an option of its own beside `session` (the form before they moved under it)
+   * is refused as a `ModelInputError` naming `session.<key>`.
    */
-  readonly linearCompute?: SessionOptions["linearCompute"];
-  /**
-   * The numeric requirement (the level per op kind) of `dit` / `dit_context`, composed with the
-   * quant's declaration per field: the explicit `level` if given, else the declared one; per op kind
-   * the explicit level if given, else the declared one (when omitted: the quant's `session`
-   * declaration → the runtime default `exact`). The runtime setting of the same name is the source
-   * of truth for its meaning. An invalid value is a `ModelInputError` (ADR 0107).
-   */
-  readonly numerics?: SessionOptions["numerics"];
+  readonly session?: SessionSettings;
 };
 
 /**
@@ -1040,6 +1041,7 @@ export class Pipeline {
     ref: string | HubRepoRef | DistributionSource,
     options: FromPretrainedOptions = {},
   ): Promise<Pipeline> {
+    assertNoFlatSessionSettings(options, "irodori.Pipeline.fromPretrained");
     const source = toManifestSource(
       ref,
       "irodori.Pipeline.fromPretrained",
@@ -1061,8 +1063,7 @@ export class Pipeline {
         ? {}
         : { onRunDiagnostics: options.onRunDiagnostics }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
-      ...(options.linearCompute === undefined ? {} : { linearCompute: options.linearCompute }),
-      ...(options.numerics === undefined ? {} : { numerics: options.numerics }),
+      ...(options.session === undefined ? {} : { session: options.session }),
     };
     // The family checks run in the admission hook (before the weight parts are fetched —
     // `hub/components.ts`).
@@ -1110,6 +1111,7 @@ export class Pipeline {
     // order to return a synchronous supplier, so without this an already aborted call would open
     // 9 containers before failing.
     options.signal?.throwIfAborted();
+    assertNoFlatSessionSettings(options, "irodori.Pipeline.fromAssets");
     const open = await assetOpener(input.assets);
     const admitted = await admitIrodori(input.manifest, open, options);
     return new Pipeline(await buildIrodoriState(admitted, input.assets, open, options));

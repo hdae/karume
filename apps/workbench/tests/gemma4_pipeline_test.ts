@@ -99,12 +99,10 @@ describe("the workbench's Gemma 4 pipeline builder", () => {
       pipelineOptions: { decodeAhead: 2 },
     });
     expect(calls[0].options).toEqual({
-      integerGemv: true,
-      packedStaticQuantize: true,
+      session: { integerGemv: true, packedStaticQuantize: true, fullStateStorage: "f16" },
       decodeAhead: 2,
       gpu: GPU,
       quant: "i4",
-      fullStateStorage: "f16",
       expertCache: { slots: [64, 32], hostBytes: 2 ** 30, depth: 2 },
       signal: SIGNAL,
       onRunDiagnostics,
@@ -116,7 +114,7 @@ describe("the workbench's Gemma 4 pipeline builder", () => {
   it("leaves out what the input does not name: no f16 KV, no expert cache, no callback, no drafter", async () => {
     const { calls } = await build(INPUT);
     for (const name of [
-      "fullStateStorage",
+      "session",
       "expertCache",
       "onRunDiagnostics",
       "onProgress",

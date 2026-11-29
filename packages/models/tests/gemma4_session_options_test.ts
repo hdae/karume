@@ -5,7 +5,7 @@ import { ModelInputError } from "../src/errors.ts";
 import { DEFAULT_SUBMIT_POLICY, type SessionOptions } from "@karume/runtime";
 import { gemmaFusionOptions } from "../src/gemma/pipeline.ts";
 import { GEMMA_MAX_CHUNK_SIZE, gemmaSubmitPolicy } from "../src/gemma/session-options.ts";
-import { resolveSessionOptions, type SessionOverrides } from "../src/session/options.ts";
+import { resolveSessionOptions, type SessionSettings } from "../src/session/options.ts";
 import { mergeGraph } from "../../runtime/tests/helpers/merged-graph.ts";
 
 /**
@@ -37,7 +37,7 @@ const PACKED_GRAPH = mergeGraph(
 );
 
 /** Gemma's resolution on the target's graph ({@link PACKED_GRAPH}), as its admission makes it. */
-const resolve = (quant: SessionSpec, overrides: SessionOverrides, where: string) =>
+const resolve = (quant: SessionSpec, overrides: SessionSettings, where: string) =>
   resolveSessionOptions(
     [{ role: "model", graph: PACKED_GRAPH, receives: "all" }],
     quant,
@@ -307,8 +307,10 @@ describe("gemmaFusionOptions (the options of the target and drafter Sessions)", 
    * `sessionSpecOptions` — `linearCompute` and the others are missing.
    */
   it("carries every key of the vocabulary the resolved settings set, and no field for an unset one", () => {
-    assertEquals(gemmaFusionOptions(EVERY_KEY), EVERY_KEY);
-    assertEquals(gemmaFusionOptions({ linearCompute: "a8" }), { linearCompute: "a8" });
-    assertEquals(gemmaFusionOptions({}), {});
+    assertEquals(gemmaFusionOptions({ session: EVERY_KEY }), EVERY_KEY);
+    assertEquals(gemmaFusionOptions({ session: { linearCompute: "a8" } }), {
+      linearCompute: "a8",
+    });
+    assertEquals(gemmaFusionOptions({ session: {} }), {});
   });
 });

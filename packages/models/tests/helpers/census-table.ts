@@ -85,7 +85,7 @@ import {
   SEAT_REFERENCE,
   SEAT_SIGNATURES,
 } from "../../../runtime/tests/helpers/pipeline-census.ts";
-import { composeSessionOptions, type SessionOverrides } from "../../src/session/options.ts";
+import { composeSessionOptions, type SessionSettings } from "../../src/session/options.ts";
 import { familyRouting } from "./session-routing.ts";
 
 // --------------------------------------------------------------------------- Key
@@ -104,7 +104,7 @@ import { familyRouting } from "./session-routing.ts";
 export const effectiveSessionOptions = (
   family: string,
   declared: SessionSpec,
-  overrides: SessionOverrides = {},
+  overrides: SessionSettings = {},
   where = `census: ${family}`,
 ): SessionOptions => {
   familyRouting(family, where);

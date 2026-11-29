@@ -43,8 +43,8 @@ import { toAcquireGpuOptions } from "../session/gpu-features.ts";
 import {
   type ReceivingSession,
   resolveSessionOptions,
-  type SessionOverrides,
   type SessionRouting,
+  type SessionSettings,
 } from "../session/options.ts";
 import { MOSS_DIT, MOSS_DIT_SKIP22 } from "./dit-contract.ts";
 
@@ -52,7 +52,7 @@ import { MOSS_DIT, MOSS_DIT_SKIP22 } from "./dit-contract.ts";
  * The knobs a preset sets on `dit` and `dit_skip22` (the fields the estimate reads too): the
  * settings its `session` declares, of the manifest vocabulary.
  */
-export type MossDitKnobs = SessionOverrides;
+export type MossDitKnobs = SessionSettings;
 
 /** The preset names (module doc). */
 export const MOSS_REFERENCE_PRESET = "f32+dit8";

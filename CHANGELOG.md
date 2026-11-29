@@ -17,6 +17,37 @@ measurements in `docs/research/`.
 
 ### Breaking
 
+- `@karume/models`: the explicit numerics settings of Gemma 4 (`gemma.Pipeline`, `gemma4QatMobile.Pipeline`), Anima and
+  Irodori move under one option, `session`, of the type `SessionSettings` (exported from the barrel): the eight numerics
+  options of the runtime's `SessionOptions` (`numerics`, `linearCompute`, `convCompute`, `attentionCompute`,
+  `attentionScoreStorage`, `fullStateStorage`, `packedStaticQuantize`, `integerGemv`), the same type for every family,
+  composed over the preset's `session` and judged on the receiving Sessions as before. The options of their own are
+  removed (Gemma: `numerics`, `linearCompute`, `packedStaticQuantize`, `integerGemv`, `fullStateStorage`; Anima:
+  `linearCompute`, `numerics`, `attentionCompute`, `attentionScoreStorage`; Irodori: `linearCompute`, `numerics`), and
+  one still given beside `session` is refused with a `ModelInputError` naming `session.<key>` before anything is
+  fetched. Gemma's `fullStateStorage` is now composed and judged with the other settings, so its refusal names the
+  quant like theirs (`gemma.Pipeline.fromPretrained: quant 'i4': fullStateStorage "f16" cannot run on 'model': …`).
+  `SessionOverrides` (an internal type) is replaced by `SessionSettings`.
+
+  ```ts
+  // before
+  gemma.Pipeline.fromPretrained(gemma.SOURCES["gemma4-qat"], { numerics: { level: "reorder" }, fullStateStorage: "f16" });
+  anima.Pipeline.fromPretrained(anima.SOURCES.anima, { linearCompute: "f16", attentionCompute: "f16" });
+  irodori.Pipeline.fromPretrained(irodori.SOURCES["irodori-v4.1-small"], { linearCompute: "a8" });
+  // after
+  gemma.Pipeline.fromPretrained(gemma.SOURCES["gemma4-qat"], {
+    session: { numerics: { level: "reorder" }, fullStateStorage: "f16" },
+  });
+  anima.Pipeline.fromPretrained(anima.SOURCES.anima, {
+    session: { linearCompute: "f16", attentionCompute: "f16" },
+  });
+  irodori.Pipeline.fromPretrained(irodori.SOURCES["irodori-v4.1-small"], {
+    session: { linearCompute: "a8" },
+  });
+  ```
+
+  The same holds for `fromAssets`, Anima's `fromSingleFile` and `gemma4QatMobile.Pipeline` (`{ session: {
+  integerGemv: true } }`).
 - `@karume/models`: every pipeline judges its quant's `session` and the explicit options on the graphs of the
   Sessions that receive them (part 0 of each component, before any weight part is fetched), in place of a table per
   family of the keys it accepts. A value a receiving Session cannot run — `linearCompute: "f16"` on int8 or int4
@@ -136,9 +167,6 @@ measurements in `docs/research/`.
   accepts (`linearCompute`, `convCompute`, `attentionCompute`, `attentionScoreStorage`, `fullStateStorage`), the
   reference value first — a frozen view of the sets `sessionOptionsViolation` checks, which `@karume/models` reads in
   place of its own copy.
-- `@karume/models`: the option types list the explicit execution settings their admission now honours where the graphs
-  take them, on every load path (`fromPretrained`, `fromAssets` and Anima's `fromSingleFile`): `linearCompute` on
-  `gemma.PipelineOptions`, `numerics` on Anima's and Irodori's `PipelineOptions`.
 
 ### Changed
 

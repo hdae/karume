@@ -398,7 +398,7 @@ describe.skipIf(!AVAILABLE || !GPU_AVAILABLE)(
         speculative: { k: GEMMA4_DRAFT_STEPS },
         // The reference path (the runtime's default) — the seat where decode and verify go
         // through the same reduction kernels.
-        numerics: { ops: { attention: "exact" } },
+        session: { numerics: { ops: { attention: "exact" } } },
         maxResidentPleBytes: await allResidentPleBytesOfMirror(MIRROR_DIR, INT4_SEAT),
       });
       console.log(
