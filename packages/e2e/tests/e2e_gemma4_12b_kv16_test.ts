@@ -1,5 +1,5 @@
 /**
- * `PipelineOptions.fullStateStorage` on the real 12B: a short greedy chat runs on f16 full slots, and
+ * `PipelineOptions.session.fullStateStorage` on the real 12B: a short greedy chat runs on f16 full slots, and
  * the estimate reports those slots halved.
  *
  * This is a smoke check of the wiring on real weights, not a quality measurement: the numbers on the

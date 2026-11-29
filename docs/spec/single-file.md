@@ -82,9 +82,9 @@ rule below). Anima's components:
   | BF16 | A quant that stores it as bf16 under f32 compute (`bf16`) | bf16 × f32 | The quant's own pair |
   | F16 | The same | f16 × f32 | The quant's container with its 16-bit weights stored as f16: f16 storage under f32 compute |
   | F16 | A quant that stores it as bf16 under f16 linear and attention compute (`bf16-c16`) | f16 × f16 linear and attention | f16 storage under f16 compute, which the f16-compute checks cover |
-  | F16 | A float quant with an explicit `linearCompute: "f16"` (as `bf16` with it) | f16 × f16 linear; attention in the quant's attention compute, or in an explicit `attentionCompute` (under `bf16`: f32) | The same: an explicit `linearCompute` sets the linear layers' compute alone |
+  | F16 | A float quant with an explicit `session.linearCompute: "f16"` (as `bf16` with it) | f16 × f16 linear; attention in the quant's attention compute, or in an explicit `session.attentionCompute` (under `bf16`: f32) | The same: an explicit `session.linearCompute` sets the linear layers' compute alone |
   | BF16 | A quant that stores it as bf16 under f16 linear and attention compute (`bf16-c16`) | bf16 × f16 linear and attention | The quant's own pair, the one `fromPretrained` runs: bf16 storage under f16 compute (the f16-compute GEMM reads a bf16 weight like an f32 one and rounds it into the f16 tile), which the f16-compute checks cover (`packages/runtime/tests/gpu_f16_compute_test.ts`: equal, bit for bit, to the f32 variant on inputs rounded to f16) |
-  | BF16 | A float quant with an explicit `linearCompute: "f16"` (as `bf16` with it) | bf16 × f16 linear; attention in the quant's attention compute, or in an explicit `attentionCompute` (under `bf16`: f32) | The same: an explicit `linearCompute` sets the linear layers' compute alone |
+  | BF16 | A float quant with an explicit `session.linearCompute: "f16"` (as `bf16` with it) | bf16 × f16 linear; attention in the quant's attention compute, or in an explicit `session.attentionCompute` (under `bf16`: f32) | The same: an explicit `session.linearCompute` sets the linear layers' compute alone |
 
   f16 attention compute reads activations only, so it does not depend on the weights' storage.
 

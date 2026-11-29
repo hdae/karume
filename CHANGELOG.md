@@ -26,21 +26,21 @@ measurements in `docs/research/`.
   `linearCompute`, `numerics`, `attentionCompute`, `attentionScoreStorage`; Irodori: `linearCompute`, `numerics`), and
   one still given beside `session` is refused with a `ModelInputError` naming `session.<key>` before anything is
   fetched; so are a `session` that is not a plain object and a key of it that is not a setting. The caller's `session`
-  is read once, into a copy every later step reads. Gemma's `fullStateStorage` is now composed and judged with the other settings, so its refusal names the
-  quant like theirs (`gemma.Pipeline.fromPretrained: quant 'i4': fullStateStorage "f16" cannot run on 'model': …`).
-  `SessionOverrides` (an internal type) is replaced by `SessionSettings`.
+  is read once, into a copy every later step reads. Gemma's `fullStateStorage` is now composed and judged with the
+  other settings, so its refusal names the quant like theirs (`gemma.Pipeline.fromPretrained: quant 'i4':
+  fullStateStorage "f16" cannot run on 'model': …`).
 
   ```ts
   // before
   gemma.Pipeline.fromPretrained(gemma.SOURCES["gemma4-qat"], { numerics: { level: "reorder" }, fullStateStorage: "f16" });
-  anima.Pipeline.fromPretrained(anima.SOURCES.anima, { linearCompute: "f16", attentionCompute: "f16" });
+  anima.Pipeline.fromPretrained(anima.SOURCES.anima, { linearCompute: "f32", attentionCompute: "f32" });
   irodori.Pipeline.fromPretrained(irodori.SOURCES["irodori-v4.1-small"], { linearCompute: "a8" });
   // after
   gemma.Pipeline.fromPretrained(gemma.SOURCES["gemma4-qat"], {
     session: { numerics: { level: "reorder" }, fullStateStorage: "f16" },
   });
   anima.Pipeline.fromPretrained(anima.SOURCES.anima, {
-    session: { linearCompute: "f16", attentionCompute: "f16" },
+    session: { linearCompute: "f32", attentionCompute: "f32" },
   });
   irodori.Pipeline.fromPretrained(irodori.SOURCES["irodori-v4.1-small"], {
     session: { linearCompute: "a8" },
@@ -287,9 +287,10 @@ measurements in `docs/research/`.
 - `@karume/models`: Gemma 4 hands every resolved quant setting (each key of the manifest vocabulary) to its target and
   drafter Sessions and their estimates; `linearCompute` from a quant reaches them now. MOSS-Image refuses again, before
   the weights are fetched, a quant whose `session` its DiT pair cannot run.
-- `@karume/models`: Gemma 4 refuses an explicit `fullStateStorage: "f16"` its graphs cannot hold (a full slot of odd
-  static depth) at admission, before any weight part is fetched, with a `ModelInputError`; it failed at Session
-  construction, after the upload.
+- `@karume/models`: Gemma 4 refuses an explicit `session.fullStateStorage: "f16"` its graphs cannot hold (a full slot of
+  odd static depth) at admission, before any weight part is fetched, with a `ModelInputError` naming the quant and the
+  component (`gemma.Pipeline.fromPretrained: quant 'i4': fullStateStorage "f16" cannot run on 'model': …`); it failed at
+  Session construction, after the upload.
 
 ## [0.24.0] - 2026-11-25
 
