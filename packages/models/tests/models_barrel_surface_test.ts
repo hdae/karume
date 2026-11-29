@@ -131,7 +131,8 @@ test("barrel: the shared types are exported flat", () => {
   const settings: SessionSettings = { linearCompute: "a8" };
   const gemmaSession: gemma.PipelineOptions["session"] = settings;
   assertEquals(gemmaSession, { linearCompute: "a8" });
-  // The answer of `sessionSettingChoices` is plain data, typed from the barrel.
+  // The answer of `sessionSettingChoices` is typed from the barrel (that it is plain data is held on
+  // real answers by `packages/e2e/tests/e2e_session_setting_choices_test.ts`).
   const verdict: SessionSettingVerdict = {
     value: "a8",
     accepted: true,
@@ -150,7 +151,7 @@ test("barrel: the shared types are exported flat", () => {
   };
   const fetchOptions: SessionSettingChoicesFetchOptions = { components: { model: source } };
   const query: gemma.SessionSettingChoicesOptions = { ...fetchOptions, speculative: {} };
-  assertEquals(JSON.parse(JSON.stringify(answer)), answer);
+  assertEquals(answer.settings[0].values[0].places, [{ role: "model", count: 1 }]);
   assertEquals(Object.keys(query), ["components", "speculative"]);
   assertEquals(Object.keys(hub), []);
   assertEquals(components.components?.["model"], source);

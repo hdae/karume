@@ -3,7 +3,8 @@
 // weights (the PLE index, the RoPE base tables, MOSS-Image's training grid and batch-norm table),
 // and **no part that holds a weight block** and no manifest asset; it **requests no GPU adapter**
 // (`navigator.gpu` is swapped for one that refuses, so the run is the same with Dawn or without).
-// Each run logs its wall time and the bytes it read — the query's cost.
+// Each answer is plain data (a JSON round trip and a structured clone give it back). Each run logs
+// its wall time and the bytes it read — the query's cost.
 //
 // Fault (checked 2026-11-29): hand the query the load's admission with its limits check
 // (`assertRequiredLimitsBeforeDownload` reads the adapter) — the swapped GPU's refusal surfaces.
@@ -245,6 +246,10 @@ describe("sessionSettingChoices reads no weight part and no GPU", () => {
       const milliseconds = performance.now() - started;
       assertEquals([choices.model, choices.quant], [model, quant]);
       assert(choices.settings.length > 0);
+      // Plain data: a JSON round trip (no undefined field, no function, no class instance) and a
+      // structured clone give the answer back.
+      assertEquals(JSON.parse(JSON.stringify(choices)), choices);
+      assertEquals(structuredClone(choices), choices);
       assertEquals(
         [...reads.keys()].filter((path) => heavy.has(path)),
         [],
