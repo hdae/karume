@@ -5,13 +5,16 @@
  * factor, Session diagnostics, the sha256 of the f32 samples).
  */
 
+import type { DistributionSource, HubRepoRef, Manifest } from "@karume/hub";
 import {
   crossRepoMounts,
+  type DistributionIndex,
   mountStatus,
   type PipelineSource,
   pretrainedRef,
   type RepoHolders,
 } from "@karume/local-distributions/browser";
+import type { SessionSettingChoices } from "@karume/models";
 import { SOURCES, type GenerateEvent, Pipeline, type RunComponent } from "@karume/models/irodori";
 import type { AcquireGpuOptions, GpuContext, SessionDiagnostics } from "@karume/runtime";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -75,8 +78,8 @@ import {
   type IrodoriMount,
   type IrodoriRequestParts,
   initialForm,
-  LINEAR_CHOICES,
-  linearComputeNote,
+  type LinearAnswer,
+  linearControl,
   MODEL_CHOICES,
   type PipelineKey,
   type PresetFacts,
@@ -165,6 +168,59 @@ type HeldPipeline = Held<IrodoriKey, Pipeline>;
 const keyLabel = (key: IrodoriKey): string =>
   `${key.model} · ${key.quant} · linear ${key.linearCompute} · ${key.source.kind}`;
 
+/** The selection a per-preset query was asked for (an answer holds only for the same one). */
+type QueryTarget = {
+  readonly source: PipelineSource;
+  readonly mount: IrodoriMount;
+  readonly model: string;
+  readonly quant: string;
+};
+
+const sameTarget = (left: QueryTarget, right: QueryTarget): boolean =>
+  left.source === right.source &&
+  left.mount === right.mount &&
+  left.model === right.model &&
+  left.quant === right.quant;
+
+/** The per-preset query of the selection the page loads (`none` = no selection known yet). */
+type LinearQueryState =
+  | { readonly kind: "none" }
+  | { readonly kind: "pending"; readonly target: QueryTarget }
+  | {
+      readonly kind: "ready";
+      readonly target: QueryTarget;
+      readonly choices: SessionSettingChoices;
+    }
+  | { readonly kind: "error"; readonly target: QueryTarget; readonly error: unknown };
+
+/**
+ * The source argument of one selection, for the build and the per-preset query alike (so the query
+ * judges what the load reads). The direct route maps the repositories the manifest references to
+ * the mounts that hold them (REPO_HOLDERS) and throws naming the directory of one that is missing;
+ * the cached route follows the references on /hf/. A self-contained manifest maps nothing.
+ */
+const selectionRef = (
+  target: QueryTarget,
+  manifest: Manifest,
+  statuses: DistributionIndex | undefined,
+): HubRepoRef | DistributionSource => {
+  const crossRepo =
+    target.source.kind === "direct"
+      ? crossRepoMounts(manifest, target.model, target.quant, REPO_HOLDERS)
+      : {};
+  for (const [repo, holder] of Object.entries(crossRepo)) {
+    const held = mountStatus(statuses, holder);
+    if (held?.available !== true) {
+      throw new Error(
+        `${target.model} takes components from ${repo}, which the ${holder} mount holds, but ${
+          held?.directory ?? holder
+        } is missing`,
+      );
+    }
+  }
+  return pretrainedRef(target.source, target.mount, document.baseURI, crossRepo);
+};
+
 type DiagnosticsSink = (component: RunComponent, diagnostics: SessionDiagnostics) => void;
 
 const mib = (bytes: number): string => (bytes / 2 ** 20).toFixed(0);
@@ -243,6 +299,61 @@ export const IrodoriPage = () => {
     return () => controller.abort();
   }, [status, source, mount]);
   const splitTable = splitTableState.kind === "ready" ? splitTableState.table : undefined;
+
+  // Which linear compute values the chosen preset takes, asked of the library with the source,
+  // model and preset the build loads (no GPU, no weights). An answer holds only for the selection
+  // it was asked for: until the one for the current selection arrives the control counts as
+  // pending, and a failed query is shown, never read as "every value accepted".
+  const statuses = index.kind === "ready" ? index.index : undefined;
+  const loadedManifest = manifest.kind === "ready" ? manifest.manifest : undefined;
+  const model = manifestView?.model;
+  const quant = form.quant;
+  const quantKnown = manifestView?.presets.some(({ name }) => name === quant) === true;
+  const [linearQuery, setLinearQuery] = useState<LinearQueryState>({ kind: "none" });
+  useEffect(() => {
+    if (loadedManifest === undefined || model === undefined || !quantKnown) {
+      setLinearQuery({ kind: "none" });
+      return undefined;
+    }
+    const target: QueryTarget = { source, mount, model, quant };
+    const controller = new AbortController();
+    setLinearQuery({ kind: "pending", target });
+    const ask = async (): Promise<SessionSettingChoices> =>
+      await Pipeline.sessionSettingChoices(selectionRef(target, loadedManifest, statuses), {
+        model,
+        quant,
+        signal: controller.signal,
+      });
+    ask().then(
+      (choices) => {
+        if (!controller.signal.aborted) setLinearQuery({ kind: "ready", target, choices });
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) setLinearQuery({ kind: "error", target, error });
+      },
+    );
+    return () => controller.abort();
+  }, [loadedManifest, statuses, source, mount, model, quant, quantKnown]);
+  const linearAnswer = useMemo<LinearAnswer>(
+    () =>
+      linearQuery.kind === "none" ||
+      model === undefined ||
+      !sameTarget(linearQuery.target, { source, mount, model, quant })
+        ? { kind: "pending" }
+        : linearQuery,
+    [linearQuery, source, mount, model, quant],
+  );
+  const linear = linearControl(linearAnswer, form.linearCompute);
+  // A choice the new preset refuses returns to the preset's declaration in the form itself, so the
+  // control shows it (the load never substitutes a value on its own).
+  const linearCorrected = linear.choice !== form.linearCompute;
+  useEffect(() => {
+    if (!linearCorrected) return;
+    setForm((current) => ({
+      ...current,
+      linearCompute: linearControl(linearAnswer, current.linearCompute).choice,
+    }));
+  }, [linearCorrected, linearAnswer]);
 
   // A device setting, not a form field: switching re-acquires the GPU (the next run rebuilds the
   // pipeline on the new one).
@@ -356,7 +467,7 @@ export const IrodoriPage = () => {
           mount: form.mount,
           model: manifestView.model,
           quant: form.quant,
-          linearCompute: form.linearCompute,
+          linearCompute: linear.choice,
         };
   const pipelineRow = (() => {
     if (held === undefined) return "none open (the next Run builds it)";
@@ -367,8 +478,8 @@ export const IrodoriPage = () => {
       : `${keyLabel(held.key)} — the next Run rebuilds it (${changed.join(", ")} changed)`;
   })();
   const facts = manifestView?.presetFacts[form.quant];
-  const linearResolved = resolveLinearCompute(form.linearCompute, facts?.declaredLinearCompute);
-  const linearNote = linearComputeNote(linearResolved, facts?.ditWeights);
+  const linearResolved = resolveLinearCompute(linear.choice, facts?.declaredLinearCompute);
+  const runProblem = requestProblem ?? linear.problem;
 
   const ditLoop: "host" | "resident" =
     gpu?.gpuTimingEnabled === true || form.stageEvents ? "host" : "resident";
@@ -379,7 +490,8 @@ export const IrodoriPage = () => {
     manifestView !== undefined &&
     status !== undefined &&
     form.quant !== "" &&
-    request !== undefined;
+    request !== undefined &&
+    linear.problem === undefined;
 
   const run = (): void => {
     if (
@@ -413,7 +525,6 @@ export const IrodoriPage = () => {
     };
 
     const referencing = manifest.manifest;
-    const statuses = index.kind === "ready" ? index.index : undefined;
 
     void task.start(async ({ signal, report }) => {
       const runStart = performance.now();
@@ -428,25 +539,12 @@ export const IrodoriPage = () => {
         build: () => {
           report({ stage: "building the pipeline" });
           buildStart = performance.now();
-          // The direct route maps the repositories the manifest references to the mounts that
-          // hold them (REPO_HOLDERS); the cached route follows the references on /hf/. A
-          // self-contained manifest maps nothing.
-          const crossRepo =
-            key.source.kind === "direct"
-              ? crossRepoMounts(referencing, key.model, key.quant, REPO_HOLDERS)
-              : {};
-          for (const [repo, target] of Object.entries(crossRepo)) {
-            const held = mountStatus(statuses, target);
-            if (held?.available !== true) {
-              throw new Error(
-                `${key.model} takes components from ${repo}, which the ${target} mount holds, but ${
-                  held?.directory ?? target
-                } is missing`,
-              );
-            }
-          }
           return Pipeline.fromPretrained(
-            pretrainedRef(key.source, key.mount, document.baseURI, crossRepo),
+            selectionRef(
+              { source: key.source, mount: key.mount, model: key.model, quant: key.quant },
+              referencing,
+              statuses,
+            ),
             {
               gpu: key.gpu,
               model: key.model,
@@ -651,27 +749,33 @@ export const IrodoriPage = () => {
               <Field
                 id="irodori-linear"
                 label="Linear compute"
-                hint={`linearCompute of the DiT and its context projection only (the condition encoders and the codec always run as declared). a8 runs only on int8 / int4 weights; f16 is not offered (it needs a shader-f16 device, which this page does not request).${
+                hint={`linearCompute of the DiT and its context projection only (the condition encoders and the codec always run as declared). The values this preset refuses are disabled, with the library's reason above; f16 is not offered (it needs a shader-f16 device, which this page does not request).${
                   facts === undefined
                     ? ""
                     : ` This preset: DiT weights '${facts.ditWeights ?? "?"}', declared ${facts.declaredLinearCompute ?? "nothing (f32)"}; the DiT is asked for ${linearResolved}.`
+                }${
+                  linearQuery.kind !== "none" && linearAnswer.kind === "pending"
+                    ? " Asking the preset which values it takes…"
+                    : ""
                 }`}
               >
                 <ChoiceSelect
                   id="irodori-linear"
-                  value={form.linearCompute}
-                  choices={LINEAR_CHOICES}
+                  value={linear.choice}
+                  choices={linear.choices}
                   onChange={(linearCompute) => update({ linearCompute })}
                   disabled={disabled}
                 />
-                {linearNote === undefined ? null : (
-                  <p
-                    id="irodori-linear-note"
-                    className="text-xs text-amber-600 dark:text-amber-400"
-                  >
-                    {linearNote}
-                  </p>
+                {linear.refusals.length === 0 ? null : (
+                  <ul id="irodori-linear-note" className="text-xs text-muted-foreground">
+                    {linear.refusals.map((refusal) => (
+                      <li key={refusal}>Not offered on this preset: {refusal}</li>
+                    ))}
+                  </ul>
                 )}
+                {linearQuery.kind === "error" && linearAnswer.kind === "error" ? (
+                  <ErrorAlert title="Linear compute choices" error={linearQuery.error} />
+                ) : null}
               </Field>
             </div>
             <div className="sm:col-span-2">
@@ -918,9 +1022,9 @@ export const IrodoriPage = () => {
               <Button id="irodori-run" className="self-start" onClick={run} disabled={!canRun}>
                 Run
               </Button>
-              {requestProblem === undefined ? null : (
+              {runProblem === undefined ? null : (
                 <p id="irodori-request-problem" className="text-sm text-muted-foreground">
-                  {requestProblem}
+                  {runProblem}
                 </p>
               )}
             </div>

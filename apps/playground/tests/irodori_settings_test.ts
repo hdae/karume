@@ -1,4 +1,5 @@
 import { parseManifest } from "@karume/hub";
+import type { SessionSettingChoice, SessionSettingChoices } from "@karume/models";
 import { describe, expect, it } from "vite-plus/test";
 
 import { pageAt } from "../src/models/registry.ts";
@@ -10,7 +11,9 @@ import {
   FormError,
   initialForm,
   type IrodoriForm,
-  linearComputeNote,
+  type LinearChoice,
+  type LinearControl,
+  linearControl,
   MODEL_CHOICES,
   readIrodoriConfig,
   readPresetFacts,
@@ -288,16 +291,191 @@ describe("resolveLinearCompute", () => {
   });
 });
 
-describe("linearComputeNote", () => {
-  it("warns when a8 meets DiT weights labelled float", () => {
-    expect(linearComputeNote("a8", "f16")).toContain("'f16'");
-    expect(linearComputeNote("a8", "f32")).toContain("f32 path");
+// Answers shaped like those of `Pipeline.sessionSettingChoices` on the karume-irodori-v4-small
+// mirror: a8 refused on the float presets, f16 refused on the int8 ones.
+const A8_REFUSAL =
+  "linearCompute \"a8\" has no effect: no op of 'dit' / 'dit_context' takes it at any input shape";
+const F16_REFUSAL =
+  "linearCompute \"f16\" cannot run on 'dit': linear [1,512] × [1280,512]: linearCompute 'f16' cannot be combined with i8-resident weights (w8a16 is not implemented). Set linearCompute to 'a8', or store this weight as f32 / f16 / bf16";
+const DIT_PLACES = [
+  { role: "dit", count: 245 },
+  { role: "dit_context", count: 72 },
+];
+const NO_PLACES = [
+  { role: "dit", count: 0 },
+  { role: "dit_context", count: 0 },
+];
+const CONV_COMPUTE: SessionSettingChoice = {
+  key: "convCompute",
+  values: [
+    { value: "f32", accepted: true, places: [], judgedWith: {}, requiresFeatures: [] },
+    {
+      value: "a8",
+      accepted: false,
+      refusal: 'convCompute "a8" has no effect',
+      places: NO_PLACES,
+      judgedWith: {},
+      requiresFeatures: [],
+    },
+  ],
+};
+
+const answerOf = (
+  quant: string,
+  linear: SessionSettingChoice | undefined,
+  declared: SessionSettingChoices["declared"] = {},
+): SessionSettingChoices => ({
+  model: "v4-small",
+  quant,
+  declared,
+  sessions: [
+    { role: "dit", receives: "all" },
+    { role: "dit_context", receives: "all" },
+  ],
+  settings: linear === undefined ? [CONV_COMPUTE] : [linear, CONV_COMPUTE],
+});
+
+const FLOAT_PRESET = answerOf("f16", {
+  key: "linearCompute",
+  values: [
+    { value: "f32", accepted: true, places: [], judgedWith: {}, requiresFeatures: [] },
+    {
+      value: "a8",
+      accepted: false,
+      refusal: A8_REFUSAL,
+      places: NO_PLACES,
+      judgedWith: {},
+      requiresFeatures: [],
+    },
+    {
+      value: "f16",
+      accepted: true,
+      places: DIT_PLACES,
+      judgedWith: {},
+      requiresFeatures: ["shader-f16"],
+    },
+  ],
+});
+
+const INT8_LINEAR: SessionSettingChoice = {
+  key: "linearCompute",
+  values: [
+    { value: "f32", accepted: true, places: [], judgedWith: {}, requiresFeatures: [] },
+    { value: "a8", accepted: true, places: DIT_PLACES, judgedWith: {}, requiresFeatures: [] },
+    {
+      value: "f16",
+      accepted: false,
+      refusal: F16_REFUSAL,
+      places: NO_PLACES,
+      judgedWith: {},
+      requiresFeatures: ["shader-f16"],
+    },
+  ],
+};
+
+const INT8_PRESET = answerOf("i8-a8", INT8_LINEAR, { linearCompute: "a8" });
+
+const disabledValues = (control: LinearControl): readonly LinearChoice[] =>
+  control.choices.filter(({ disabled }) => disabled === true).map(({ value }) => value);
+
+describe("linearControl", () => {
+  describe("with the answer of a float preset", () => {
+    const ready = { kind: "ready", choices: FLOAT_PRESET } as const;
+
+    it("disables a8 and shows the library's refusal as the reason", () => {
+      const control = linearControl(ready, "preset");
+      expect(disabledValues(control)).toEqual(["a8"]);
+      expect(control.refusals).toEqual([A8_REFUSAL]);
+    });
+
+    it("returns a chosen a8 to the preset's declaration", () => {
+      expect(linearControl(ready, "a8").choice).toBe("preset");
+    });
+
+    it("keeps a chosen f32, which it accepts, and lets it run", () => {
+      const control = linearControl(ready, "f32");
+      expect(control.choice).toBe("f32");
+      expect(control.problem).toBeUndefined();
+    });
   });
 
-  it("says nothing for integer weights or another compute", () => {
-    expect(linearComputeNote("a8", "i8")).toBeUndefined();
-    expect(linearComputeNote("a8", "i4")).toBeUndefined();
-    expect(linearComputeNote("f32", "f16")).toBeUndefined();
+  describe("with the answer of an int8 preset", () => {
+    const ready = { kind: "ready", choices: INT8_PRESET } as const;
+
+    it("offers every choice, and no reason (f16, which it refuses, is not a choice)", () => {
+      const control = linearControl(ready, "preset");
+      expect(disabledValues(control)).toEqual([]);
+      expect(control.refusals).toEqual([]);
+      expect(control.choices.map(({ value }) => value)).toEqual(["preset", "f32", "a8"]);
+    });
+
+    it("keeps a chosen a8 and lets it run", () => {
+      const control = linearControl(ready, "a8");
+      expect(control.choice).toBe("a8");
+      expect(control.problem).toBeUndefined();
+    });
+
+    it("reads the linearCompute setting wherever the answer lists it", () => {
+      const reordered = { ...INT8_PRESET, settings: [CONV_COMPUTE, INT8_LINEAR] };
+      expect(disabledValues(linearControl({ kind: "ready", choices: reordered }, "a8"))).toEqual(
+        [],
+      );
+    });
+  });
+
+  describe("on a preset switch", () => {
+    it("returns a8 chosen on an int8 preset to the declaration once the float preset answers", () => {
+      const chosen = linearControl({ kind: "ready", choices: INT8_PRESET }, "a8").choice;
+      expect(chosen).toBe("a8");
+      expect(linearControl({ kind: "pending" }, chosen).choice).toBe("a8");
+      expect(linearControl({ kind: "ready", choices: FLOAT_PRESET }, chosen).choice).toBe("preset");
+    });
+  });
+
+  describe("while the answer is pending", () => {
+    it("disables every explicit value and keeps the declaration selectable", () => {
+      expect(disabledValues(linearControl({ kind: "pending" }, "preset"))).toEqual(["f32", "a8"]);
+    });
+
+    it("keeps an explicit choice but says it cannot run yet", () => {
+      const control = linearControl({ kind: "pending" }, "a8");
+      expect(control.choice).toBe("a8");
+      expect(control.problem).toContain("Asking the preset");
+    });
+
+    it("lets the preset's declaration run", () => {
+      expect(linearControl({ kind: "pending" }, "preset").problem).toBeUndefined();
+    });
+  });
+
+  describe("after the query failed", () => {
+    it("does not fall back to every value accepted", () => {
+      const control = linearControl({ kind: "error" }, "f32");
+      expect(disabledValues(control)).toEqual(["f32", "a8"]);
+      expect(control.problem).toContain("the query failed");
+    });
+
+    it("lets the preset's declaration run", () => {
+      expect(linearControl({ kind: "error" }, "preset").problem).toBeUndefined();
+    });
+  });
+
+  describe("with an answer that has no verdict for a value", () => {
+    it("disables every explicit value when no Session receives linearCompute", () => {
+      const control = linearControl(
+        { kind: "ready", choices: answerOf("f16", undefined) },
+        "preset",
+      );
+      expect(disabledValues(control)).toEqual(["f32", "a8"]);
+      expect(control.refusals[0]).toContain("receives linearCompute");
+    });
+
+    it("disables a value the setting does not list", () => {
+      const onlyF32 = answerOf("i8", { ...INT8_LINEAR, values: INT8_LINEAR.values.slice(0, 1) });
+      const control = linearControl({ kind: "ready", choices: onlyF32 }, "a8");
+      expect(disabledValues(control)).toEqual(["a8"]);
+      expect(control.choice).toBe("preset");
+    });
   });
 });
 

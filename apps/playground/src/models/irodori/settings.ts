@@ -6,6 +6,7 @@
  */
 
 import type { LinearCompute, Manifest } from "@karume/hub";
+import type { SessionSettingChoices } from "@karume/models";
 import type { GenerateRequest } from "@karume/models/irodori";
 
 import type { Choice } from "@/components/choice-select";
@@ -218,9 +219,8 @@ export const readPresetFacts = (
 
 /**
  * The `linearCompute` the DiT Sessions are asked for: the page's override, else the preset's
- * declaration, else `f32` (the runtime's path without a declaration). Asked for, not applied: the
- * runtime runs `a8` only on int8 / int4 weights and sends float weights to the f32 path without an
- * error, so the record also counts the linear kernels that ran (`linearDispatchesOf`).
+ * declaration, else `f32` (the runtime's path without a declaration). The record also counts the
+ * linear kernels that ran (`linearDispatchesOf`), what the DiT ran rather than what it was asked.
  */
 export const resolveLinearCompute = (
   choice: LinearChoice,
@@ -228,16 +228,81 @@ export const resolveLinearCompute = (
 ): LinearCompute => (choice === "preset" ? (declared ?? "f32") : choice);
 
 /**
- * A note when `a8` is asked for but the preset's DiT weights are labelled float: the runtime then
- * runs the f32 path, so the choice changes nothing. Undefined otherwise.
+ * Where the per-preset query (`Pipeline.sessionSettingChoices`) stands for the preset the page
+ * loads: not answered yet (or not asked — no preset known), answered, or failed.
  */
-export const linearComputeNote = (
-  resolved: LinearCompute,
-  ditWeights: string | undefined,
-): string | undefined =>
-  resolved === "a8" && (ditWeights === "f32" || ditWeights === "f16")
-    ? `The preset's DiT weights are labelled '${ditWeights}': a8 runs only on int8 / int4 weights, so the DiT linears will run the f32 path (the runtime does not refuse it).`
-    : undefined;
+export type LinearAnswer =
+  | { readonly kind: "pending" }
+  | { readonly kind: "ready"; readonly choices: SessionSettingChoices }
+  | { readonly kind: "error" };
+
+/** The Linear compute control for one answer of the query and the page's choice. */
+export type LinearControl = {
+  /** {@link LINEAR_CHOICES}, each explicit value disabled unless the answer accepts it. */
+  readonly choices: readonly Choice<LinearChoice>[];
+  /** Why each refused value is disabled (the query's text), in the control's order. */
+  readonly refusals: readonly string[];
+  /** The choice the control shows: the page's, or `preset` when the answer refuses it. */
+  readonly choice: LinearChoice;
+  /** Why the shown choice cannot be loaded now (its verdict is pending or failed). */
+  readonly problem?: string;
+};
+
+type ExplicitLinear = Exclude<LinearChoice, "preset">;
+
+/** The query's refusal of `value`, or `undefined` when the answer accepts it. */
+const linearRefusal = (
+  choices: SessionSettingChoices,
+  value: ExplicitLinear,
+): string | undefined => {
+  const setting = choices.settings.find(({ key }) => key === "linearCompute");
+  if (setting === undefined) {
+    return `No Session of preset '${choices.quant}' receives linearCompute`;
+  }
+  const verdict = setting.values.find((entry) => entry.value === value);
+  if (verdict === undefined) return `The query gave no verdict for linearCompute "${value}"`;
+  if (verdict.accepted) return undefined;
+  return verdict.refusal ?? `linearCompute "${value}" is refused`;
+};
+
+/**
+ * The control's state: "The preset's declaration" is always selectable; an explicit value is
+ * selectable only once the answer accepts it, so while the answer is pending or after the query
+ * failed every explicit value is disabled (never assumed to be accepted). A choice the answer
+ * refuses returns to `preset` (a switch to a preset that refuses it).
+ */
+export const linearControl = (answer: LinearAnswer, choice: LinearChoice): LinearControl => {
+  if (answer.kind !== "ready") {
+    return {
+      choices: LINEAR_CHOICES.map((entry) =>
+        entry.value === "preset" ? entry : { ...entry, disabled: true },
+      ),
+      refusals: [],
+      choice,
+      ...(choice === "preset"
+        ? {}
+        : {
+            problem:
+              answer.kind === "pending"
+                ? `Asking the preset whether it takes linear compute ${choice}…`
+                : `Whether the preset takes linear compute ${choice} is unknown (the query failed); choose the preset's declaration to run`,
+          }),
+    };
+  }
+  const refused = new Map<LinearChoice, string>();
+  for (const { value } of LINEAR_CHOICES) {
+    if (value === "preset") continue;
+    const refusal = linearRefusal(answer.choices, value);
+    if (refusal !== undefined) refused.set(value, refusal);
+  }
+  return {
+    choices: LINEAR_CHOICES.map((entry) =>
+      refused.has(entry.value) ? { ...entry, disabled: true } : entry,
+    ),
+    refusals: [...refused.values()],
+    choice: refused.has(choice) ? "preset" : choice,
+  };
+};
 
 /**
  * The reference lengths the pipeline documents, for the hints: the minimum (two speaker tokens after
