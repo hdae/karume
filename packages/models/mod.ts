@@ -71,10 +71,10 @@ export type { SessionSettings } from "./src/session/options.ts";
  * device features it requires. Plain data.
  */
 export type {
+  SessionSettingChoice,
   SessionSettingChoices,
   SessionSettingReceiver,
   SessionSettingVerdict,
-  SessionSettingVerdicts,
 } from "./src/session/setting-choices.ts";
 /**
  * The fetch options every family's `SessionSettingChoicesOptions` shares (the fetch-layer knobs of

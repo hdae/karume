@@ -300,7 +300,7 @@ const queryDisagreements = (
   }
   if (choices.settings.length === 0) found.push(`${where}: no setting reported`);
   for (const { key, values } of choices.settings) {
-    for (const choice of values) {
+    for (const [index, choice] of values.entries()) {
       const cell = `${where} ${key}=${String(choice.value)}`;
       const explicit: SessionSettings = { ...choice.judgedWith, ...settingOf(key, choice.value) };
       let refusal: string | undefined;
@@ -316,13 +316,14 @@ const queryDisagreements = (
         );
         continue;
       }
-      if (!choice.accepted || choice.reference) continue;
+      // The first value is the reference value: it selects no approximation and has no places.
+      if (!choice.accepted || index === 0) continue;
       const effective = composeSessionOptions(declared, explicit, where);
       const places = receivers
         .filter(({ receives }) => receives === "all" || receives.some((name) => name === key))
         .map((receiver) => ({
           role: receiver.role,
-          places:
+          count:
             sessionOptionApplicability(
               receiver.graph,
               planWeightResidency(receiver.graph),

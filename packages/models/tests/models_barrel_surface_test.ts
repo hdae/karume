@@ -35,8 +35,8 @@ import type {
   SessionSettingChoices,
   SessionSettingChoicesFetchOptions,
   SessionSettingReceiver,
+  SessionSettingChoice,
   SessionSettingVerdict,
-  SessionSettingVerdicts,
   SessionSettings,
 } from "../mod.ts";
 import type { FromPretrainedOptions as SubpathFromPretrained } from "../gemma.ts";
@@ -134,20 +134,19 @@ test("barrel: the shared types are exported flat", () => {
   // The answer of `sessionSettingChoices` is plain data, typed from the barrel.
   const verdict: SessionSettingVerdict = {
     value: "a8",
-    reference: false,
     accepted: true,
-    places: [{ role: "model", places: 1 }],
+    places: [{ role: "model", count: 1 }],
     judgedWith: {},
     requiresFeatures: [],
   };
-  const verdicts: SessionSettingVerdicts = { key: "linearCompute", values: [verdict] };
+  const setting: SessionSettingChoice = { key: "linearCompute", values: [verdict] };
   const receiver: SessionSettingReceiver = { role: "model", receives: "all" };
   const answer: SessionSettingChoices = {
     model: "m",
     quant: "q",
     declared: settings,
     sessions: [receiver],
-    settings: [verdicts],
+    settings: [setting],
   };
   const fetchOptions: SessionSettingChoicesFetchOptions = { components: { model: source } };
   const query: gemma.SessionSettingChoicesOptions = { ...fetchOptions, speculative: {} };

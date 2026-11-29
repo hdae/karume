@@ -59,11 +59,6 @@ export type SessionSettingReceiver = {
 export type SessionSettingVerdict = {
   readonly value: string | boolean;
   /**
-   * The runtime's reference value (what an omitted setting reads as): it selects no approximation,
-   * so it has no places.
-   */
-  readonly reference: boolean;
-  /**
    * Whether the preset's graphs take the value: the verdict of the preset's declaration with this
    * setting set to this value (and with {@link SessionSettingVerdict.judgedWith}) on the Sessions of
    * the load, as admission gives it. On a class with a `session` option (Gemma 4, Anima, Irodori) it
@@ -74,11 +69,12 @@ export type SessionSettingVerdict = {
   /** Why it is refused — the text admission gives, without its subject. Absent when accepted. */
   readonly refusal?: string;
   /**
-   * Per receiving Session whose route takes the setting, the ops the value selects a kernel for at
-   * some binding (empty for the reference value, and for a value refused before any graph was
-   * judged — a broken combination).
+   * Per receiving Session whose route takes the setting, how many ops the value selects a kernel
+   * for at some binding (empty for the runtime's reference value, the first of its setting, which
+   * selects no approximation, and for a value refused before any graph was judged — a broken
+   * combination).
    */
-  readonly places: readonly { readonly role: string; readonly places: number }[];
+  readonly places: readonly { readonly role: string; readonly count: number }[];
   /**
    * The settings the value is judged with because it needs them beside it (`attentionScoreStorage:
    * "none"` with `attentionCompute: "a8"`; the packed activations with linear at `reorder` and
@@ -94,10 +90,13 @@ export type SessionSettingVerdict = {
   readonly requiresFeatures: readonly GpuFeatureName[];
 };
 
-/** Every value of one setting. */
-export type SessionSettingVerdicts = {
+/** One setting and every one of its values. */
+export type SessionSettingChoice = {
   readonly key: ApplicabilityKey;
-  /** The values in the runtime's order, the reference value first. */
+  /**
+   * The values in the runtime's order, the reference value (what an omitted setting reads as)
+   * first.
+   */
   readonly values: readonly SessionSettingVerdict[];
 };
 
@@ -116,7 +115,7 @@ export type SessionSettingChoices = {
    * Each setting but `numerics` that a Session of the load receives, in the order of the runtime's
    * named approximations.
    */
-  readonly settings: readonly SessionSettingVerdicts[];
+  readonly settings: readonly SessionSettingChoice[];
 };
 
 /** One candidate value: the setting that sets it, and what it is judged with. */
@@ -213,7 +212,7 @@ const placesOf = (
     .filter(({ receiver }) => receives(receiver.receives, key))
     .map(({ receiver, judgements }) => ({
       role: receiver.role,
-      places: judgements.find((judgement) => judgement.key === key)?.places ?? 0,
+      count: judgements.find((judgement) => judgement.key === key)?.places ?? 0,
     }));
 
 /** How a set of settings is judged on the load's Sessions. */
@@ -262,7 +261,6 @@ const verdictOf = (
   const refusal = familyRefusal ?? (verdict.accepted ? undefined : verdict.refusal.message);
   return {
     value: candidate.value,
-    reference,
     accepted: refusal === undefined,
     ...(refusal === undefined ? {} : { refusal }),
     places: reference || judged === undefined ? [] : placesOf(judged, key),

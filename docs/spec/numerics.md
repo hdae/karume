@@ -241,10 +241,11 @@ each setting the graphs of one preset take: `sessionSettingChoices(ref, options)
   could take.
 - **The answer** (`SessionSettingChoices`, plain data): the preset (`model`, `quant`); its declaration as settings
   (`declared`, the declared `numerics` among them); the receiving Sessions of the load (`sessions`: role, the settings each
-  receives, the role it borrows weights from); and, for each setting but `numerics` that one of them receives, every value
-  of the runtime's vocabulary (`SESSION_OPTION_VALUES`; `false` and `true` for the two booleans), the reference value first
-  (`reference`), each with `accepted`, `refusal`, the places on each Session whose route takes the setting (none for the
-  reference value), `judgedWith`, and the device features a load given the value requires (`requiresFeatures`): those its
+  receives, the role it borrows weights from — `SessionSettingReceiver`); and, for each setting but `numerics` that one of
+  them receives (`SessionSettingChoice`: the key and its values), every value of the runtime's vocabulary
+  (`SESSION_OPTION_VALUES`; `false` and `true` for the two booleans), the reference value — what an omitted setting reads
+  as — first, each (`SessionSettingVerdict`) with `accepted`, `refusal`, the places on each Session whose route takes the
+  setting (`places`: the role and the `count` of ops; none for the reference value), `judgedWith`, and the device features a load given the value requires (`requiresFeatures`): those its
   composed settings — the declaration with the value and `judgedWith` — need (`"shader-f16"` for an f16 compute, a
   declared one included), none for a value refused before a composition exists (a broken combination).
 - **Not reported.** `numerics` has no verdict: a level admits strategies and demands none, so every level is accepted on

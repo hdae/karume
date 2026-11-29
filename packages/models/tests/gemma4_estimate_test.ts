@@ -518,7 +518,7 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
         .find(({ key }) => key === "linearCompute")
         ?.values.find(({ value }) => value === "a8");
       assertEquals(a8?.accepted, true);
-      assertEquals(a8?.places, [{ role: "model", places: 1 }]);
+      assertEquals(a8?.places, [{ role: "model", count: 1 }]);
       // The full slots of the target take f16 storage.
       const kv16 = speculative.settings
         .find(({ key }) => key === "fullStateStorage")

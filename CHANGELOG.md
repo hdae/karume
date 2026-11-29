@@ -176,7 +176,7 @@ measurements in `docs/research/`.
   knobs (each family's `SessionSettingChoicesOptions`, over the shared `SessionSettingChoicesFetchOptions`); `session`
   and the settings themselves are refused with a `ModelInputError` (the query judges the declaration with one setting at
   a time). The answer,
-  plain data (`SessionSettingChoices`, `SessionSettingReceiver`, `SessionSettingVerdicts`, `SessionSettingVerdict`),
+  plain data (`SessionSettingChoices`, `SessionSettingReceiver`, `SessionSettingChoice`, `SessionSettingVerdict`),
   names the preset, its declaration and the receiving Sessions, and for each setting but `numerics` and each value of
   the runtime's vocabulary the verdict of the declaration with that one setting set — accepted, or refused with the text
   admission gives —, the places per Session, the settings a value is judged with (`attentionScoreStorage: "none"` with

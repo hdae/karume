@@ -31,6 +31,10 @@
         "kind": "typeAlias"
       },
       {
+        "name": "SessionSettingChoice",
+        "kind": "typeAlias"
+      },
+      {
         "name": "SessionSettingChoices",
         "kind": "typeAlias"
       },
@@ -44,10 +48,6 @@
       },
       {
         "name": "SessionSettingVerdict",
-        "kind": "typeAlias"
-      },
-      {
-        "name": "SessionSettingVerdicts",
         "kind": "typeAlias"
       },
       {

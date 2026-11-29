@@ -8,6 +8,8 @@ import { assert, assertEquals, assertRejects } from "@std/assert";
 import { describe, it } from "vite-plus/test";
 import type { SessionSpec } from "@karume/hub";
 import { SESSION_OPTION_VALUES, sessionOptionsViolation } from "@karume/runtime";
+import { sessionFusionKnobs } from "../../runtime/src/runtime/session-fusion-context.ts";
+import { executionKnobDefaults } from "../../runtime/src/runtime/session-options-check.ts";
 import { mergeGraph } from "../../runtime/tests/helpers/merged-graph.ts";
 import type { DeclarationJson } from "../../runtime/tests/helpers/model-fixture.ts";
 import * as anima from "../anima.ts";
@@ -160,13 +162,15 @@ describe("sessionSettingChoicesOf", () => {
         key,
       );
     }
-    for (const { values } of choices.settings) {
-      assertEquals(
-        values.map(({ reference }) => reference),
-        values.map((_, index) => index === 0),
-      );
-      // A reference value selects no approximation: accepted here, with no places.
-      assertEquals(values[0].places, []);
+    // The first value of each setting is what an omitted setting reads as, the runtime's
+    // reference value: it selects no approximation, so it is accepted here with no places.
+    const omitted: Readonly<Record<string, unknown>> = {
+      ...executionKnobDefaults({}),
+      ...sessionFusionKnobs({}, []),
+    };
+    for (const { key, values } of choices.settings) {
+      assertEquals(values[0].value, omitted[key], key);
+      assertEquals([values[0].accepted, values[0].places], [true, []], key);
     }
   });
 
@@ -186,13 +190,13 @@ describe("sessionSettingChoicesOf", () => {
    */
   it("gives the places per Session whose route takes the setting, a borrower with its lender's weights", () => {
     assertEquals(verdictOf(choices, "linearCompute", "a8").places, [
-      { role: "model", places: 1 },
-      { role: "skip", places: 1 },
+      { role: "model", count: 1 },
+      { role: "skip", count: 1 },
     ]);
     assertEquals(verdictOf(choices, "convCompute", "a8").places, [
-      { role: "model", places: 0 },
-      { role: "skip", places: 0 },
-      { role: "vae", places: 0 },
+      { role: "model", count: 0 },
+      { role: "skip", count: 0 },
+      { role: "vae", count: 0 },
     ]);
   });
 
