@@ -260,9 +260,9 @@ const copiedNumerics = (numerics: SessionSettings["numerics"]): SessionSettings[
  *   refused as a `ModelInputError` naming what was given;
  * - a key of `session` that is not one of the settings is refused as a `ModelInputError` naming it
  *   (a misspelt setting would otherwise run as if it were not given);
- * - the settings are returned as a fresh plain object: each setting is read once (a getter runs
- *   once), and `numerics` with its `ops` is copied one level down, as the runtime's check reads
- *   them. Every later step — the composition, the judgement on the graphs, the build — reads this
+ * - the settings are returned as a fresh plain object of data values: each own setting is read once
+ *   (a getter runs once), a key inherited from the prototype chain of `session` is not a setting,
+ *   and `numerics` with its `ops` is copied one level down, as the runtime's check reads them. Every later step — the composition, the judgement on the graphs, the build — reads this
  *   copy and never the caller's object, so the value checked is the value used.
  *
  * The values themselves are checked where they are composed ({@link composeSessionOptions}).
@@ -313,8 +313,14 @@ const checkedSessionSettings = (
       `${where}: ${unknown.join(" / ")} ${unknown.length === 1 ? "is not a setting" : "are not settings"} (the settings: ${settings.join(" / ")})`,
     );
   }
-  // `writeOptions` reads each setting once and makes no field for an unset one.
-  const { numerics, ...rest } = writeOptions(session);
+  // Only the session's own fields are settings: a key inherited from its prototype chain
+  // (`Object.prototype.linearCompute`) is not one. Each own field is read once into an object with
+  // no prototype, which `writeOptions` then reads (each setting once, no field for an unset one).
+  const own: SessionSettings = Object.create(null);
+  for (const key of Object.getOwnPropertyNames(session)) {
+    Reflect.set(own, key, Reflect.get(session, key));
+  }
+  const { numerics, ...rest } = writeOptions(own);
   return numerics === undefined ? rest : { ...rest, numerics: copiedNumerics(numerics) };
 };
 

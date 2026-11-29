@@ -161,6 +161,33 @@ describe("sessionSettingsOf", () => {
     assertEquals(reads, { linearCompute: 1, level: 1, linear: 1 });
   });
 
+  /**
+   * A key the session inherits is not a setting: with `Object.prototype.linearCompute` set, the copy
+   * holds only the session's own fields. The prototype is restored before anything is asserted.
+   * Fault: hand `writeOptions` the session itself — its destructuring reads the inherited key.
+   */
+  it("holds the session's own fields only, never a key its prototype chain gives", () => {
+    Object.defineProperty(Object.prototype, "linearCompute", {
+      value: "a8",
+      configurable: true,
+      writable: true,
+    });
+    let copies: readonly SessionSettings[];
+    try {
+      copies = [
+        sessionSettingsOf({ session: {} }, "test"),
+        sessionSettingsOf({ session: { convCompute: "a8" } }, "test"),
+      ];
+    } finally {
+      Reflect.deleteProperty(Object.prototype, "linearCompute");
+    }
+    assertEquals(Object.hasOwn(Object.prototype, "linearCompute"), false);
+    assertEquals(
+      copies.map((copy) => Object.keys(copy)),
+      [[], ["convCompute"]],
+    );
+  });
+
   it("keeps a numerics that is not an object as it is, for the value check to refuse", () => {
     for (const numerics of [null, "reorder", ["reorder"]]) {
       assertEquals(
