@@ -117,6 +117,14 @@ reference or with identical numbers:
 - **Once per device.** `applyDeviceSwitches(gpu, options)` derives the switches on `gpu`'s facts and gives each warning
   through `console.warn` the first time its key is given on that device; later calls on the device with the same key are
   silent, whoever calls.
+- **At Session construction.** A Session applies the switches with `applyDeviceSwitches` right after the checks of its
+  options and before it derives anything from them (the kernels the levels select, the fusion knobs): a switched Session
+  is the Session of the values it runs — the same kernels, pipeline keys and output words as a Session given those
+  values. The diagnostic pipeline keys show what ran. Nothing fails for a missing `shader-f16`.
+- **Refusals do not depend on the device.** A combination no kernel implements is refused on the requested values, not
+  on the switched ones: `linearCompute: "f16"` on int8 or int4 weights, and any value but `"f32"` of either attention
+  option on the states form or the readonly form, fail on a device without `shader-f16` with the error a device with it
+  gives, at the same point (the first run that builds that op).
 
 ## Fusions
 

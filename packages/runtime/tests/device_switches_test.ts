@@ -1,11 +1,13 @@
 // The device switches (src/runtime/device-switches.ts): on a device that lacks a feature a
 // requested value needs, the value runs on a defined path toward the reference, with one warning
 // per device and switch. The derivation is pure, so its rows are pinned here on hand-built facts,
-// without a GPU; the warning channel is a real GpuContext on a fake device.
+// without a GPU; the warning channel and Session construction (which applies the switches before
+// GPU work) run on a real GpuContext over a fake device. That a switched Session runs the words and
+// keys of the values it switched to is pinned on a real GPU (tests/gpu_f16_compute_test.ts).
 
 import { describe, it } from "vite-plus/test";
 import { assert, assertEquals, assertNotStrictEquals, assertStrictEquals } from "@std/assert";
-import { SHADER_F16_FEATURE } from "../src/gpu/device.ts";
+import { type GpuContext, SHADER_F16_FEATURE } from "../src/gpu/device.ts";
 import { DP4A_WGSL_FEATURE } from "../src/kernels/linear-i8a8.ts";
 import {
   A8_EMULATION_WARNING_KEY,
@@ -17,8 +19,11 @@ import {
   deviceFacts,
   deviceSwitches,
 } from "../src/runtime/device-switches.ts";
+import { buildSessionState } from "../src/runtime/session-build.ts";
 import { I8A8_DOT, type SessionOptions } from "../src/runtime/session-types.ts";
 import { fakeDevice, fakeGpuContext } from "./helpers/fake-gpu.ts";
+import { mergeGraph } from "./helpers/merged-graph.ts";
+import type { DeclarationJson } from "./helpers/model-fixture.ts";
 
 /** Replaces `console.warn`, runs `body` and always restores it (returns the emitted text as is). */
 const captureWarnings = (body: () => void): string[] => {
@@ -150,6 +155,85 @@ describe("deviceFacts", () => {
     });
     assertNotStrictEquals(read.features, gpu.features);
     assertNotStrictEquals(read.wgslLanguageFeatures, gpu.wgslLanguageFeatures);
+  });
+});
+
+/** `y = linear(x, w, b)` with the weight a graph input (f32 storage), 4 rows. */
+const LINEAR_GRAPH: DeclarationJson = {
+  format: "karume-ir",
+  version: 2,
+  requires: { ops: ["linear"] },
+  symbols: [],
+  inputs: [
+    { name: "x", dtype: "f32", shape: [4, 8] },
+    { name: "w", dtype: "f32", shape: [8, 8] },
+    { name: "b", dtype: "f32", shape: [8] },
+  ],
+  outputs: ["y"],
+  initializers: {},
+  values: { y: { dtype: "f32", shape: [4, 8] } },
+  nodes: [{ op: "linear", ins: ["x", "w", "b"], outs: ["y"], attrs: {} }],
+};
+
+/** A fake device (no GPU work happens before the first run) with the given features. */
+const fakeSessionGpu = (features: readonly string[]) =>
+  fakeGpuContext(
+    Object.assign(fakeDevice({ features }), { limits: { minStorageBufferOffsetAlignment: 256 } }),
+  );
+
+/** The state Session construction builds for `options` on `gpu` (a graph without weights). */
+const stateOn = async (gpu: GpuContext, options: SessionOptions) => {
+  async function* noShards(): AsyncGenerator<never> {}
+  return await buildSessionState(gpu, mergeGraph(LINEAR_GRAPH), new Map(), noShards(), options);
+};
+
+describe("Session construction applies the switches", () => {
+  it("runs the switched values and keeps the requested ones for the refusals", async () => {
+    const state = await stateOn(fakeSessionGpu([]), {
+      linearCompute: "f16",
+      attentionCompute: "f16",
+    });
+    assertEquals([state.linearCompute, state.attentionCompute], ["f32", "f32"]);
+    assertEquals(state.requestedSeats, {
+      linearCompute: "f16",
+      attentionCompute: "f16",
+      attentionScoreStorage: "f32",
+    });
+  });
+
+  it("derives the knobs from the switched values: an f16 request at reorder is the f32 Session at reorder", async () => {
+    // At `reorder`, linear takes the parallel GEMV only under f32 compute. Derived from the request,
+    // the switched Session would keep the sequential kernels, which a Session given f32 does not run.
+    const gpu = fakeSessionGpu([]);
+    const reorder = { numerics: { level: "reorder" } } as const;
+    const switched = await stateOn(gpu, { ...reorder, linearCompute: "f16" });
+    const explicit = await stateOn(gpu, { ...reorder, linearCompute: "f32" });
+    assertEquals(explicit.linearGemvReduce, "parallel", "the premise: f32 at reorder is parallel");
+    assertEquals(switched.linearGemvReduce, explicit.linearGemvReduce);
+    assertEquals(switched.linearCompute, explicit.linearCompute);
+  });
+
+  it("keeps f16 on a device that enables shader-f16", async () => {
+    const state = await stateOn(fakeSessionGpu([SHADER_F16_FEATURE]), { linearCompute: "f16" });
+    assertEquals(state.linearCompute, "f16");
+    assertEquals(state.requestedSeats.linearCompute, "f16");
+  });
+
+  it("tells the switch once across Sessions on one device", async () => {
+    const gpu = fakeSessionGpu([]);
+    const original = console.warn;
+    const warnings: string[] = [];
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map((arg) => String(arg)).join(" "));
+    };
+    try {
+      await stateOn(gpu, { linearCompute: "f16" });
+      await stateOn(gpu, { attentionCompute: "f16" });
+    } finally {
+      console.warn = original;
+    }
+    assertEquals(warnings.length, 1, JSON.stringify(warnings));
+    assert(warnings[0].includes('linearCompute: "f16"'), warnings[0]);
   });
 });
 

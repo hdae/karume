@@ -863,11 +863,27 @@ test.skipIf(!F16_GPU)(
 );
 
 // ---------------------------------------------------------------------------
-// fail loudly (do not silently fall to f32)
+// A device without shader-f16 runs the f32 Session, told once (the device switch — not a silent
+// fall to f32), and what no kernel implements fails loudly on every device
 // ---------------------------------------------------------------------------
 
+/** Runs `body` with `console.warn` replaced and always restores it (returns the emitted text). */
+const captureWarnings = async (body: () => Promise<void>): Promise<string[]> => {
+  const original = console.warn;
+  const warnings: string[] = [];
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map((arg) => String(arg)).join(" "));
+  };
+  try {
+    await body();
+  } finally {
+    console.warn = original;
+  }
+  return warnings;
+};
+
 test.skipIf(!GPU_AVAILABLE)(
-  "a request for f16 compute fails at Session build on a device without shader-f16 (real GPU)",
+  "on a device without shader-f16, an f16 request runs the f32 Session word for word and key for key, told once per device (real GPU)",
   async () => {
     // MUST: create a device that **does not request shaderF16** (the default acquireGpu).
     const gpu = await acquireGpu();
@@ -877,20 +893,111 @@ test.skipIf(!GPU_AVAILABLE)(
         false,
         "the default acquireGpu does not request shader-f16",
       );
-      const opened = await openModelBytes(linearInputGraph(4, 8, 4), []);
-      for (const options of [{ linearCompute: "f16" }, { attentionCompute: "f16" }] as const) {
-        const error = await assertRejects(
-          () => createSessionFromContainer(gpu, opened, GRAPH_NAME, options),
-          ExecutionError,
-        );
+      const [m, n, k] = [9, 64, 132];
+      const x = fill([m, k], XS);
+      const w = fill([n, k], WS);
+      const b = fill([n], BS);
+      const linear = linearInputGraph(m, n, k);
+      const { b: batch, h, m: rows, n: cols, d } = ATTENTION_SHAPES[2];
+      const q = fill([batch, h, rows, d], QUERY);
+      const kk = fill([batch, h, cols, d], KEY);
+      const v = fill([batch, h, cols, d], VALUE);
+      const attention = singleOpDeclaration(
+        "attention",
+        [q.shape, kk.shape, v.shape],
+        [[batch, h, rows, d]],
+        { attrs: { scale: halfScale(d) } },
+      );
+      let switched: RunResult[] = [];
+      const warnings = await captureWarnings(async () => {
+        switched = [
+          await runGraph(gpu, linear, { x, w, b }, { linearCompute: "f16" }),
+          // A second Session on the same device, the other option: the same missing feature, told once
+          await runGraph(gpu, attention, { x0: q, x1: kk, x2: v }, { attentionCompute: "f16" }),
+        ];
+      });
+      const explicit = [
+        await runGraph(gpu, linear, { x, w, b }, { linearCompute: "f32" }),
+        await runGraph(gpu, attention, { x0: q, x1: kk, x2: v }, { attentionCompute: "f32" }),
+      ];
+      for (const [index, where] of ["linear", "attention"].entries()) {
+        assertBitEqual(switched[index].output, explicit[index].output, `${where}: output words`);
+        assertEquals(switched[index].keys, explicit[index].keys, `${where}: pipeline keys`);
         assert(
-          error.message.includes("acquireGpu({ shaderF16: true })"),
-          `the guidance is insufficient: ${error.message}`,
+          switched[index].keys.every((key) => !key.includes(":c16")),
+          `${where}: an f16 compute kernel ran (${switched[index].keys.join(" / ")})`,
         );
       }
+      assertEquals(warnings.length, 1, `one warning per device (${JSON.stringify(warnings)})`);
+      assert(warnings[0].includes("'shader-f16'"), warnings[0]);
+      assert(warnings[0].includes('linearCompute: "f16"'), warnings[0]);
+      assert(warnings[0].includes("acquireGpu({ shaderF16: true })"), warnings[0]);
     } finally {
       gpu.destroy();
     }
+  },
+);
+
+test.skipIf(!F16_GPU)(
+  "int8-resident weights x linearCompute 'f16' fail on a device without shader-f16 with the error a device with it gives (real GPU)",
+  async () => {
+    const m = 4;
+    const n = 8;
+    const k = 8;
+    const weight = quantizeI8(
+      Float32Array.from({ length: n * k }, (_, i) => WS(i)),
+      [n, k],
+      0,
+    );
+    const graph: DeclarationJson = {
+      format: "karume-ir",
+      version: 2,
+      requires: { ops: ["linear"] },
+      symbols: [],
+      inputs: [{ name: "x", dtype: "f32", shape: [m, k] }],
+      outputs: ["y"],
+      initializers: { w: {}, b: {} },
+      values: {
+        w: { dtype: "f32", shape: [n, k] },
+        b: { dtype: "f32", shape: [n] },
+        y: { dtype: "f32", shape: [m, n] },
+      },
+      nodes: [{ op: "linear", ins: ["x", "w", "b"], outs: ["y"], attrs: {} }],
+    };
+    const tensors: readonly TensorInput[] = [
+      {
+        graph: GRAPH_NAME,
+        initializer: "w",
+        bytes: weight.bytes,
+        encoding: {
+          codec: "int8-sym",
+          groupSize: k,
+          scale: { dtype: "f32", bytes: f32Bytes(weight.scale) },
+        },
+      },
+      {
+        graph: GRAPH_NAME,
+        initializer: "b",
+        bytes: f32Bytes(Float32Array.from({ length: n }, (_, i) => BS(i))),
+        encoding: { codec: "f32" },
+      },
+    ];
+    const opened = await openModelBytes(graph, tensors);
+    const x = fill([m, k], XS);
+    const refusalOn = async (gpu: GpuContext): Promise<ExecutionError> => {
+      try {
+        return await assertRejects(
+          () => runModel(gpu, opened, { x }, { linearCompute: "f16" }),
+          ExecutionError,
+        );
+      } finally {
+        gpu.destroy();
+      }
+    };
+    const withFeature = await refusalOn(await acquireGpu({ shaderF16: true }));
+    const withoutFeature = await refusalOn(await acquireGpu());
+    assert(withFeature.message.includes("w8a16"), withFeature.message);
+    assertEquals(withoutFeature.message, withFeature.message);
   },
 );
 

@@ -39,8 +39,12 @@ import type { GeometryProfile, ResolvedGeometryProfile } from "../kernels/geomet
 import { dp4aAvailable } from "../kernels/linear-i8a8.ts";
 import type { ScoreStorage } from "../kernels/score-storage.ts";
 import type { StateStorage } from "../kernels/state-storage.ts";
-import { A8_EMULATION_WARNING_KEY, a8EmulationWarning } from "./a8-emulation-warning.ts";
-import { type AttentionDeviceFacts, readAttentionDeviceFacts } from "./attention-route.ts";
+import {
+  type AttentionDeviceFacts,
+  type AttentionSeats,
+  readAttentionDeviceFacts,
+} from "./attention-route.ts";
+import { applyDeviceSwitches } from "./device-switches.ts";
 import {
   digestExpertItem,
   type ExpertPool,
@@ -501,6 +505,15 @@ export type SessionState = {
   /** The storage form of S (opt-in — {@link SessionOptions.attentionScoreStorage}). An axis orthogonal to the compute form. */
   readonly attentionScoreStorage: ScoreStorage;
   /**
+   * The values the caller requested of the options a device can switch, with omitted values
+   * filled in. {@link linearCompute}, {@link attentionCompute} and {@link attentionScoreStorage}
+   * are the values the Session runs, after the device switches (device-switches.ts).
+   * MUST: the refusals of a combination no kernel implements read these, not the values that run —
+   * a refusal does not depend on the device (`linearCompute: "f16"` on int8 weights fails on a
+   * device without `shader-f16` as it does on one with it).
+   */
+  readonly requestedSeats: AttentionSeats & { readonly linearCompute: "f32" | "a8" | "f16" };
+  /**
    * The device facts the online attention kernel's route reads (subgroups and the workgroup-storage
    * limit — ADR 0132 decision 5). Read once here from the device's enabled features and granted
    * limits; `"none"` adds no construction-time rejection (the route falls back per node).
@@ -704,9 +717,25 @@ export const buildSessionState = async (
   // The rule list is fixed here, before any capability check and any byte uploaded: a value that
   // is not a defined external rule fails now, not at the first run.
   const fusionRules = sessionFusionRules(options.fusionRules);
+  // The device switches (device-switches.ts — a value whose kernels need a feature the device
+  // lacks runs on its defined path, told once per device), through the function an upper layer's
+  // admission calls on a shared device too, so the warning is given once whoever meets it first.
+  // MUST: applied before anything derives from the options. The knobs below read the values that
+  // run, so a switched Session is the Session of those values (the same kernels, keys and words as
+  // one given them); deriving from the requested values would, for example, keep linear at
+  // `reorder` on the sequential kernels for an f16 request that runs as f32, where a Session given
+  // f32 runs the parallel GEMV.
+  const running = applyDeviceSwitches(gpu, options).options;
+  // The values the caller requested, for the refusals (the MUST of SessionState.requestedSeats).
+  const requestedDefaults = executionKnobDefaults(options);
+  const requestedSeats = {
+    linearCompute: requestedDefaults.linearCompute,
+    attentionCompute: requestedDefaults.attentionCompute,
+    attentionScoreStorage: requestedDefaults.attentionScoreStorage,
+  };
   // The knobs the fusion pass reads, through the one mapping every planner of "what a Session
   // would" shares (the disabled rule names are checked against the rule list here).
-  const fusionKnobs = sessionFusionKnobs(options, fusionRules);
+  const fusionKnobs = sessionFusionKnobs(running, fusionRules);
   // The expert cache's plan is GPU-independent too (the graph and the container's descriptor), so a
   // graph or a container it cannot serve fails before any capability check and any byte uploaded.
   const expertPlan =
@@ -715,9 +744,9 @@ export const buildSessionState = async (
       : planExpertGraph(graph, residency, options.expertCache);
   const expertStore = expertPlan === undefined ? undefined : planExpertStore(expertPlan, experts);
   // The checks below read the fusion knobs as the state carries them (one derivation of each).
-  const { rmsNormReduce, linearCompute, attentionCompute, linearGemvReduce } = fusionKnobs;
+  const { rmsNormReduce, attentionCompute, linearGemvReduce } = fusionKnobs;
   const { convCompute, stateAttentionReduce, fullStateStorage, planBackingBudgetBytes } =
-    executionKnobDefaults(options);
+    executionKnobDefaults(running);
   const linearGemvRowsThreadTarget = options.linearGemvRowsThreadTarget;
   // From here on, only checks that look at GPU capabilities (features / WGSL language features).
   if (
@@ -738,17 +767,6 @@ export const buildSessionState = async (
   ) {
     throw new ExecutionError(
       "the subgroup GEMV (REORDER_STRATEGIES.linearGemv) requires acquireGpu({ subgroups: true })",
-    );
-  }
-  // MUST: when f16 compute is requested on a device without the feature, **fail here**. Falling back
-  // silently to the f32 path would make the distinction between the default path and the opt-in
-  // invisible in both the diagnostics and the numbers (the same reason as ADR 0025 decision 1).
-  if ((linearCompute === "f16" || attentionCompute === "f16") && !gpu.shaderF16Enabled) {
-    throw new ExecutionError(
-      "an f16 compute variant was requested, but the device does not enable 'shader-f16'" +
-        ` (linearCompute: ${linearCompute} / attentionCompute: ${attentionCompute}). ` +
-        "Acquire the device again with acquireGpu({ shaderF16: true })" +
-        " (a feature can only be requested when the device is created)",
     );
   }
   // The GEMM geometry profile (DECIDED: ADR 0115). If a table was injected through
@@ -785,20 +803,10 @@ export const buildSessionState = async (
 
   // The integer dot-product variant is **a separate field for linear and attention**
   // ({@link SessionState}). For both, `I8A8_DOT` takes precedence, and without it each family falls
-  // to its own default.
+  // to its own default. An a8 request on a device without dp4a runs emulated, told once per device
+  // by the device switches above (DECIDED: ADR 0128 decision 5 — not a failure, not f32 and not a
+  // sibling preset without a8: the numbers are the same and the user loses only speed).
   const dp4a = dp4aAvailable(gpu.wgslLanguageFeatures);
-  // When a8 is requested on a device without dp4a, report it (once per device). Do not fail, and do
-  // not silently fall to f32 or to a sibling preset without a8 (DECIDED: ADR 0128 decision 5) — the
-  // numbers are the same and the user loses only speed, so show the fact and let them choose again.
-  const emulationWarning = a8EmulationWarning(
-    linearCompute,
-    convCompute,
-    attentionCompute,
-    gpu.wgslLanguageFeatures,
-  );
-  if (emulationWarning !== undefined) {
-    gpu[RUNTIME_INTERNAL].warnOnce(A8_EMULATION_WARNING_KEY, emulationWarning);
-  }
   const attentionI8a8Dot = await resolveAttentionI8a8Dot(
     gpu,
     options[I8A8_DOT],
@@ -1413,6 +1421,7 @@ export const buildSessionState = async (
     // The fusion knobs (the linear / attention seats, the reductions, packed activations and the
     // test-only row-block split and disabled rules) — the values the checks above read.
     ...fusionKnobs,
+    requestedSeats,
     fusionRules,
     geometryProfile,
     useCounts: countUses(graph),

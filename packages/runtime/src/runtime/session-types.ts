@@ -341,7 +341,9 @@ export const DISABLED_FUSION_RULES: unique symbol = Symbol("karume.disabledFusio
  *
  * MUST: the three values are **mutually exclusive** (not a product). The q/k/v of attention are all
  * activations with no storage axis, so the combination "f16 and a8" has nothing to describe.
- * MUST: `"f16"` comes with `acquireGpu({ shaderF16: true })` (fails loudly at Session construction).
+ * `"f16"` runs as requested only on a device acquired with `acquireGpu({ shaderF16: true })`; on a
+ * device without `shader-f16` it runs as `"f32"`, with a warning once per device (the device
+ * switches — `deviceSwitches` in src/runtime/device-switches.ts).
  * **`"a8"` does not require `shader-f16`** (do not mix it into the feature check).
  *
  * NOTE: the value was renamed from `"i8a8"` to `"a8"` in 0.5.0 (ADR 0074 decision 3) — this knob
@@ -421,7 +423,8 @@ export type SessionOptions = {
    *
    * `"f16"` is the compute variant that drops the shared tiles to f16 (ADR 0028) and applies to
    * linears with f32 / f16 weight storage (**it cannot be combined with i8 / i4 resident weights** —
-   * w8a16 / w4a16 are not implemented, so this fails loudly).
+   * w8a16 / w4a16 are not implemented, so this fails loudly, also on a device that would run
+   * `"f16"` as `"f32"`). A device without `shader-f16` runs it as `"f32"` and warns once.
    * MUST: the default is `"f32"` — running i8 / i4 / f16 assets in low precision automatically would
    * silently change the existing PNG sha256 checks and the E2E tolerances. Only opt-in is possible.
    */
@@ -445,7 +448,8 @@ export type SessionOptions = {
    * `"f16"` makes the shared tiles of ①QK / ②row statistics / ③PV f16 and **passes S in f16 as
    * well** (① writes it, ② and ③ read it — the transient is halved). It is **a separate axis** from
    * `linearCompute` because at 1024 px the split is attention 46% / linear 42%, and there are real
-   * cases that want only one of them in f16.
+   * cases that want only one of them in f16. A device without `shader-f16` runs it as `"f32"` and
+   * warns once.
    *
    * `"a8"` is the variant that quantizes q / k / v to i8 and uses an integer dot product
    * (design = docs/research/2026-08-04-attention-a8-design.md). **Its current semantics are "①QK

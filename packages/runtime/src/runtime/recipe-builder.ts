@@ -39,7 +39,7 @@ import type { WeightStorage } from "../kernels/weight-storage.ts";
 import type { ResolvedGeometryProfile } from "../kernels/geometry-profile.ts";
 import type { ScoreStorage } from "../kernels/score-storage.ts";
 import type { StateStorage } from "../kernels/state-storage.ts";
-import type { AttentionDeviceFacts } from "./attention-route.ts";
+import type { AttentionDeviceFacts, AttentionSeats } from "./attention-route.ts";
 import type { IrGraph } from "../format/ir.ts";
 import type { RunArena } from "../gpu/arena.ts";
 import { GpuDeviceLostError } from "../gpu/context.ts";
@@ -167,6 +167,12 @@ export type RecipeBuilderContext = {
   readonly attentionCompute: ComputePrecision;
   readonly attentionScoreStorage: ScoreStorage;
   /**
+   * The values the caller requested of the three fields above, before the device switches (the
+   * executor's `SessionState.requestedSeats`). The refusals of a combination no kernel implements
+   * read these, so a refusal does not depend on the device; the kernels follow the fields above.
+   */
+  readonly requestedSeats: AttentionSeats & { readonly linearCompute: "f32" | "a8" | "f16" };
+  /**
    * The device facts the online attention kernel's route reads (ADR 0132 — fixed once at Session
    * construction, like {@link geometryProfile}).
    */
@@ -288,6 +294,7 @@ export type RecipeBuildFace = {
     | "convCompute"
     | "attentionCompute"
     | "attentionScoreStorage"
+    | "requestedSeats"
     | "attentionDevice"
     | "stateAttentionReduce"
     | "fullStateStorage"

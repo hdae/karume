@@ -439,6 +439,11 @@ const linearFace = (
         },
       },
       linearCompute: "f32",
+      requestedSeats: {
+        linearCompute: "f32",
+        attentionCompute: "f32",
+        attentionScoreStorage: "f32",
+      },
       linearGemvReduce: "sequential",
       integerGemv: false,
       linearGemvPlanes,

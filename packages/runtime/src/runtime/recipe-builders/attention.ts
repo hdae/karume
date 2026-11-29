@@ -1181,8 +1181,13 @@ export const buildStateAttention = async (
   const scale = attentionScale(step.node.attrs, where);
   // Numerics variant × states form fails loudly (ADR 0058 decision 3 — the decision is
   // {@link stateAttentionVariantViolation}, shared with the estimate). It is checked **before any
-  // temporary buffer is taken** (the same place as the GQA × i8a8 guard).
-  const variantViolation = stateAttentionVariantViolation(where, "states", face.state);
+  // temporary buffer is taken** (the same place as the GQA × i8a8 guard). It reads the requested
+  // values, before the device switches: a refusal does not depend on the device.
+  const variantViolation = stateAttentionVariantViolation(
+    where,
+    "states",
+    face.state.requestedSeats,
+  );
   if (variantViolation !== undefined) throw new ExecutionError(variantViolation);
   // Material for the pre-run check (ADR 0066 decision 4 / ADR 0067 decision 4 ④). sliding is a
   // ring, so it is not subject to the capacity check.
@@ -1450,9 +1455,13 @@ export const buildReadonlyStateAttention = async (
   // that it gives the same storage as the lender's slot.
   const storage = slotStateStorage(face.state.fullStateStorage, sliding);
   const scale = attentionScale(step.node.attrs, where);
-  // Numerics variant × states form fails loudly (the same guard as `buildStateAttention` — ADR 0058
-  // decision 3).
-  const variantViolation = stateAttentionVariantViolation(where, "readonly", face.state);
+  // Numerics variant × states form fails loudly (the same guard as `buildStateAttention`, on the
+  // requested values — ADR 0058 decision 3).
+  const variantViolation = stateAttentionVariantViolation(
+    where,
+    "readonly",
+    face.state.requestedSeats,
+  );
   if (variantViolation !== undefined) throw new ExecutionError(variantViolation);
 
   const limit = face.state.gpu.limits.maxComputeWorkgroupsPerDimension;

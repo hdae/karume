@@ -17,6 +17,12 @@ measurements in `docs/research/`.
 
 ### Breaking
 
+- `@karume/runtime`: a Session given `linearCompute` or `attentionCompute` `"f16"` on a device without `shader-f16`
+  runs that option as `"f32"` and warns once per device, instead of failing at construction with an `ExecutionError`;
+  its kernels, pipeline keys and output are those of a Session given `"f32"`. The refusals do not move:
+  `linearCompute: "f16"` on int8 or int4 weights and f16 attention on the states form fail on every device, with the
+  same error. `@karume/models` still refuses a shared `GpuContext` without `shader-f16` for a preset that asks for f16.
+
 - `@karume/models`: the explicit numerics settings of Gemma 4 (`gemma.Pipeline`, `gemma4QatMobile.Pipeline`), Anima and
   Irodori move under one option, `session`, of the type `SessionSettings` (exported from the barrel): the eight numerics
   options of the runtime's `SessionOptions` (`numerics`, `linearCompute`, `convCompute`, `attentionCompute`,

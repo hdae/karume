@@ -8,8 +8,13 @@
  * ({@link DeviceFacts}, plain data read from a `GpuContext` by {@link deviceFacts}) to the options a
  * Session on the device runs and one warning per switch, each under its own once-per-device key.
  * {@link applyDeviceSwitches} derives them on a `GpuContext` and gives the warnings through the
- * device's warn-once channel, so every caller that applies the switches on one device shares the
- * keys and a switch is told once.
+ * device's warn-once channel, so every caller that applies the switches on one device (Session
+ * construction, an upper layer's admission on a shared device) shares the keys and a switch is told
+ * once.
+ *
+ * A refusal does not depend on the device: Session construction keeps the requested values
+ * (`SessionState.requestedSeats`) and the refusals of a combination no kernel implements read them,
+ * not the switched ones.
  *
  * MUST: no other module keeps a table of which value switches on which device — a second copy
  * would let a caller report a switch Session construction does not make, or miss one it does.
@@ -143,8 +148,9 @@ export const deviceSwitches = (requested: SessionOptions, device: DeviceFacts): 
  * warning channel (`console.warn` the first time a key is given on the device, silent afterwards).
  *
  * MUST: every caller that applies the switches on a device goes through here, so a switch is told
- * once per device whoever met it first (the a8 emulation's key is the one Session construction
- * warns under).
+ * once per device whoever met it first. Session construction (`buildSessionState` in
+ * session-build.ts) calls it before it derives anything from the options; an upper layer that
+ * admits a load on a shared device calls it too, and the Session's call is then silent.
  */
 export const applyDeviceSwitches = (gpu: GpuContext, requested: SessionOptions): DeviceSwitches => {
   const derived = deviceSwitches(requested, deviceFacts(gpu));
