@@ -64,8 +64,11 @@ export type SessionSettingVerdict = {
    */
   readonly reference: boolean;
   /**
-   * The verdict of the preset's declaration with this setting set to this value (and with
-   * {@link SessionSettingVerdict.judgedWith}): what a load given that setting would do.
+   * Whether the preset's graphs take the value: the verdict of the preset's declaration with this
+   * setting set to this value (and with {@link SessionSettingVerdict.judgedWith}) on the Sessions of
+   * the load, as admission gives it. On a class with a `session` option (Gemma 4, Anima, Irodori) it
+   * is what a load given that setting would do; the other classes have no option to pass a setting
+   * through, so no load of theirs is given one.
    */
   readonly accepted: boolean;
   /** Why it is refused — the text admission gives, without its subject. Absent when accepted. */

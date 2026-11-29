@@ -4,13 +4,26 @@
 // settings a value needs beside it, and the device features it requires or uses when available.
 // No GPU, no asset: fixture graphs merged in memory.
 
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertRejects } from "@std/assert";
 import { describe, it } from "vite-plus/test";
 import type { SessionSpec } from "@karume/hub";
 import { SESSION_OPTION_VALUES, sessionOptionsViolation } from "@karume/runtime";
 import { a8EmulationWarning } from "../../runtime/src/runtime/a8-emulation-warning.ts";
 import { mergeGraph } from "../../runtime/tests/helpers/merged-graph.ts";
 import type { DeclarationJson } from "../../runtime/tests/helpers/model-fixture.ts";
+import * as anima from "../anima.ts";
+import * as birefnet from "../birefnet.ts";
+import * as depthAnything from "../depth-anything.ts";
+import * as embeddinggemma from "../embeddinggemma.ts";
+import * as gemma from "../gemma.ts";
+import * as gemma4QatMobile from "../gemma4-qat-mobile.ts";
+import * as irodori from "../irodori.ts";
+import * as moss from "../moss.ts";
+import * as sbv2 from "../sbv2.ts";
+import * as siglip2 from "../siglip2.ts";
+import * as umt5 from "../umt5.ts";
+import * as wan from "../wan.ts";
+import { ModelInputError } from "../src/errors.ts";
 import { toAcquireGpuOptions } from "../src/session/gpu-features.ts";
 import {
   type ReceivingSession,
@@ -312,4 +325,71 @@ describe("the candidates and the runtime's rules", () => {
       }
     }
   });
+});
+
+/** The query of each of the twelve classes, called with options a caller outside the types gives. */
+const QUERIES: readonly (readonly [
+  string,
+  (options: Record<string, unknown>) => Promise<unknown>,
+])[] = [
+  ["gemma.Pipeline", (options) => gemma.Pipeline.sessionSettingChoices("karume/x", options)],
+  [
+    "gemma4QatMobile.Pipeline",
+    (options) => gemma4QatMobile.Pipeline.sessionSettingChoices("karume/x", options),
+  ],
+  ["anima.Pipeline", (options) => anima.Pipeline.sessionSettingChoices("karume/x", options)],
+  ["irodori.Pipeline", (options) => irodori.Pipeline.sessionSettingChoices("karume/x", options)],
+  ["moss.Pipeline", (options) => moss.Pipeline.sessionSettingChoices("karume/x", options)],
+  ["wan.Ti2vPipeline", (options) => wan.Ti2vPipeline.sessionSettingChoices("karume/x", options)],
+  [
+    "embeddinggemma.Pipeline",
+    (options) => embeddinggemma.Pipeline.sessionSettingChoices("karume/x", options),
+  ],
+  ["birefnet.Pipeline", (options) => birefnet.Pipeline.sessionSettingChoices("karume/x", options)],
+  [
+    "depthAnything.Pipeline",
+    (options) => depthAnything.Pipeline.sessionSettingChoices("karume/x", options),
+  ],
+  ["siglip2.Pipeline", (options) => siglip2.Pipeline.sessionSettingChoices("karume/x", options)],
+  ["sbv2.Pipeline", (options) => sbv2.Pipeline.sessionSettingChoices("karume/x", options)],
+  ["umt5.Encoder", (options) => umt5.Encoder.sessionSettingChoices("karume/x", options)],
+];
+
+/**
+ * The query judges the declaration with one setting at a time, so a caller's settings are not an
+ * input: every class refuses `session` and each setting given as an option of its own, before any
+ * request. Fault: drop the check from the shared body — the query goes on to the fetch.
+ */
+describe("every class's query refuses a caller's settings, before any request", () => {
+  const REASON =
+    "(it judges the preset's declaration with one setting at a time; a caller's settings are not an input)";
+  for (const [owner, query] of QUERIES) {
+    it(owner, async () => {
+      let requests = 0;
+      const fetch = () => {
+        requests += 1;
+        return Promise.reject(new Error("the refusal should have come first"));
+      };
+      const where = `${owner}.sessionSettingChoices`;
+      await assertRejects(
+        () => query({ session: {}, fetch }),
+        ModelInputError,
+        `${where}: session is not an option of the query ${REASON}`,
+      );
+      for (const key of settingCandidates().map(({ key: name }) => name)) {
+        await assertRejects(
+          () => query({ ...settingOf(key, undefined), fetch }),
+          ModelInputError,
+          `${where}: ${key} is not an option of the query ${REASON}`,
+        );
+      }
+      await assertRejects(
+        () => query({ numerics: { level: "reorder" }, session: { linearCompute: "a8" }, fetch }),
+        ModelInputError,
+        `${where}: session / numerics are not options of the query ${REASON}`,
+      );
+      assertEquals(requests, 0);
+    });
+  }
+  it("covers the twelve classes", () => assertEquals(QUERIES.length, 12));
 });

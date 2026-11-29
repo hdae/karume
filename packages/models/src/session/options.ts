@@ -201,6 +201,22 @@ export const assertNoFlatSessionSettings = (options: object, where: string): voi
   );
 };
 
+/**
+ * Refuses, among the options of the per-preset query (`sessionSettingChoices`), `session` and any
+ * setting given as an option of its own: the query judges the preset's declaration with one setting
+ * at a time, so a caller's settings are not one of its inputs — passed, they would be silently
+ * ignored. Every key is refused, whatever its value.
+ *
+ * @param where Subject of the diagnostic (`"anima.Pipeline.sessionSettingChoices"`).
+ */
+export const assertNoSettingsInQuery = (options: object, where: string): void => {
+  const given = ["session", ...Object.keys(WRITERS)].filter((key) => Object.hasOwn(options, key));
+  if (given.length === 0) return;
+  throw new ModelInputError(
+    `${where}: ${given.join(" / ")} ${given.length === 1 ? "is not an option of the query" : "are not options of the query"} (it judges the preset's declaration with one setting at a time; a caller's settings are not an input)`,
+  );
+};
+
 /** Whether `value` is an object, not `null` and not an array — what the runtime's checks spread. */
 const isRecord = (value: unknown): boolean =>
   typeof value === "object" && value !== null && !Array.isArray(value);

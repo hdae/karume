@@ -572,12 +572,13 @@ export class Pipeline {
   }
 
   /**
-   * Which values of each Session setting the preset `options` names accepts on the DiT pair —
-   * answered without a GPU, from the manifest and part 0 of the components (and the small assets
-   * admission reads), with the same admission as {@link Pipeline.fromPretrained} (no weight part is
-   * fetched; no adapter is read). Each value's verdict is that of the preset's declaration with that
-   * one setting set to it. This family takes no explicit setting, so the answer describes what its
-   * presets run and what its graphs could take.
+   * Which values of each Session setting the graphs of the preset `options` names take on the DiT
+   * pair — answered without a GPU, from the manifest and part 0 of the components (and the small
+   * assets admission reads), with the same admission as {@link Pipeline.fromPretrained} (no weight
+   * part is fetched; no adapter is read). Each value's verdict is whether the preset's graphs take
+   * it: the verdict of the preset's declaration with that one setting set to it. This class has no
+   * option to pass a setting through (no `session` option), so no load of it is given one: the
+   * answer describes what its presets run and what their graphs could take.
    *
    * SPEC: docs/spec/numerics.md#the-per-preset-query
    */

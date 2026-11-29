@@ -20,6 +20,7 @@ import {
   type ResolvedSelection,
 } from "@karume/hub";
 
+import { assertNoSettingsInQuery } from "../session/options.ts";
 import {
   type SessionSettingChoices,
   sessionSettingChoicesOf,
@@ -49,7 +50,8 @@ export type PresetLoad<Admitted> = {
 /**
  * The answer of a family's `sessionSettingChoices` for the preset `options` names: fetches the
  * manifest and, for the components `shape` opens, part 0 and what the family's admission reads
- * before the weights — no weight part.
+ * before the weights — no weight part. Options that carry `session` or a setting of their own are
+ * refused first, before anything is fetched ({@link assertNoSettingsInQuery}).
  *
  * @param where Subject of the diagnostics (`"birefnet.Pipeline.sessionSettingChoices"`).
  * @param sourcesExample The family's published source, named when `ref` is missing.
@@ -66,6 +68,7 @@ export const presetSettingChoices = async <Admitted extends { readonly judged: S
     choice: PresetChoice,
   ) => PresetLoad<Admitted> | Promise<PresetLoad<Admitted>>,
 ): Promise<SessionSettingChoices> => {
+  assertNoSettingsInQuery(options, where);
   const source = toManifestSource(ref, where, sourcesExample);
   const hubOptions = hubLoadOptions(options);
   const loaded = await loadManifest(source, hubOptions);

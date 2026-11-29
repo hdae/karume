@@ -173,7 +173,9 @@ measurements in `docs/research/`.
   opens and the assets admission reads (no weight part is fetched, no adapter is requested), with the same load shape
   and admission as `fromPretrained`. Its options are the preset, what decides which Sessions a load opens (Gemma 4's
   `speculative` and `vision`, EmbeddingGemma's `vision` and `audio`, Wan's `textEncoder`), `components` and the fetch
-  knobs (each family's `SessionSettingChoicesOptions`, over the shared `SessionSettingChoicesFetchOptions`). The answer,
+  knobs (each family's `SessionSettingChoicesOptions`, over the shared `SessionSettingChoicesFetchOptions`); `session`
+  and the settings themselves are refused with a `ModelInputError` (the query judges the declaration with one setting at
+  a time). The answer,
   plain data (`SessionSettingChoices`, `SessionSettingReceiver`, `SessionSettingVerdicts`, `SessionSettingVerdict`),
   names the preset, its declaration and the receiving Sessions, and for each setting but `numerics` and each value of
   the runtime's vocabulary the verdict of the declaration with that one setting set — accepted, or refused with the text
