@@ -168,7 +168,11 @@ import {
   toAcquireGpuOptions,
 } from "../session/gpu-features.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
-import { type SessionSettings, sessionSettingsOf } from "../session/options.ts";
+import {
+  type SessionSettings,
+  sessionSettingsOf,
+  withSessionSettingsOf,
+} from "../session/options.ts";
 import type { SessionSettingChoices } from "../session/setting-choices.ts";
 import {
   type FromPretrainedComponentOptions,
@@ -1142,10 +1146,7 @@ export class Pipeline {
     // 9 containers before failing.
     given.signal?.throwIfAborted();
     // Every later step reads the settings from this copy, never from the caller's `session`.
-    const options: PipelineOptions = {
-      ...given,
-      session: sessionSettingsOf(given, "irodori.Pipeline.fromAssets"),
-    };
+    const options: PipelineOptions = withSessionSettingsOf(given, "irodori.Pipeline.fromAssets");
     const open = await assetOpener(input.assets);
     const admitted = await admitIrodori(input.manifest, open, options);
     return new Pipeline(await buildIrodoriState(admitted, input.assets, open, options));

@@ -251,7 +251,8 @@ const copiedNumerics = (numerics: SessionSettings["numerics"]): SessionSettings[
 /**
  * The `session` option of an entry point that takes one, checked and copied before any other step
  * reads it — the one function every such entry point (`fromPretrained`, `fromAssets`, Anima's
- * `fromSingleFile`, those of `gemma4QatMobile.Pipeline`) calls first, before anything is fetched:
+ * `fromSingleFile`, those of `gemma4QatMobile.Pipeline`) calls first, before anything is fetched
+ * (directly, or through {@link withSessionSettingsOf} when it hands its whole options on):
  *
  * - a setting given as an option of its own beside `session` is refused
  *   ({@link assertNoFlatSessionSettings});
@@ -273,7 +274,30 @@ export const sessionSettingsOf = (
   where: string,
 ): SessionSettings => {
   assertNoFlatSessionSettings(options, where);
-  const session = options.session;
+  return checkedSessionSettings(options.session, where);
+};
+
+/**
+ * `given` with its `session` replaced by the checked copy {@link sessionSettingsOf} returns, for an
+ * entry point that hands its whole options object on: `given.session` is read once (the rest of
+ * `given` is copied without it), so a getter on it cannot answer the copy and the checks apart.
+ *
+ * @param where Subject of the diagnostics (`"gemma.Pipeline.fromAssets"`).
+ */
+export const withSessionSettingsOf = <Options extends { readonly session?: SessionSettings }>(
+  given: Options,
+  where: string,
+): Omit<Options, "session"> & { readonly session: SessionSettings } => {
+  assertNoFlatSessionSettings(given, where);
+  const { session, ...rest } = given;
+  return { ...rest, session: checkedSessionSettings(session, where) };
+};
+
+/** The body of {@link sessionSettingsOf}, on the `session` value read once by its caller. */
+const checkedSessionSettings = (
+  session: SessionSettings | undefined,
+  where: string,
+): SessionSettings => {
   if (session === undefined) return {};
   if (!isPlainObject(session)) {
     throw new ModelInputError(

@@ -104,8 +104,8 @@ import {
   resolveSessionOptions,
   type SessionRouting,
   type SessionSettings,
-  sessionSettingsOf,
   sessionSpecOptions,
+  withSessionSettingsOf,
 } from "../session/options.ts";
 import { settleReleasedMemory } from "../session/settle-released-memory.ts";
 import {
@@ -1860,7 +1860,7 @@ export class GemmaPipeline {
     const where = `${entry}.fromPretrained`;
     const vision = gemma4LoadShape(family, where, given);
     // Every later step reads the settings from this copy, never from the caller's `session`.
-    const options: FromPretrainedOptions = { ...given, session: sessionSettingsOf(given, where) };
+    const options: FromPretrainedOptions = withSessionSettingsOf(given, where);
     // MUST: the placement option is checked **before reading a single byte of the assets** (`#build`
     // goes through the same function too, but that is after the GB-scale load).
     resolveGemma4PleResidency(where, options);
@@ -1975,7 +1975,7 @@ export class GemmaPipeline {
       );
     }
     // Every later step reads the settings from this copy, never from the caller's `session`.
-    const options: PipelineOptions = { ...given, session: sessionSettingsOf(given, where) };
+    const options: PipelineOptions = withSessionSettingsOf(given, where);
     // The placement option is checked before opening a single byte of the assets (the same position
     // as in `loadPretrained`).
     resolveGemma4PleResidency(where, options);

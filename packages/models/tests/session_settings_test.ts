@@ -21,6 +21,7 @@ import {
   type SessionSettings,
   sessionSettingsOf,
   sessionSpecOptions,
+  withSessionSettingsOf,
 } from "../src/session/options.ts";
 
 /**
@@ -210,6 +211,41 @@ describe("sessionSettingsOf", () => {
       () => sessionSettingsOf({ ...withKey("linearCompute", "a8"), session: {} }, "test"),
       ModelInputError,
       "test: linearCompute is not an option of its own (pass session.linearCompute)",
+    );
+  });
+});
+
+describe("withSessionSettingsOf", () => {
+  /**
+   * The options handed on hold the other options as given and the copy of `session`, with
+   * `options.session` read once. Fault: spread the options and then call `sessionSettingsOf` on
+   * them — the getter runs twice and the copy is its second answer.
+   */
+  it("reads options.session once and puts its copy beside the other options", () => {
+    let reads = 0;
+    const signal = new AbortController().signal;
+    const options = {
+      signal,
+      get session(): SessionSettings {
+        reads += 1;
+        return reads === 1 ? { linearCompute: "a8" } : {};
+      },
+    };
+    const handed = withSessionSettingsOf(options, "test");
+    assertEquals(reads, 1);
+    assertEquals(handed, { signal, session: { linearCompute: "a8" } });
+  });
+
+  it("refuses what sessionSettingsOf refuses", () => {
+    assertThrows(
+      () => withSessionSettingsOf({ ...withKey("linearCompute", "a8"), session: {} }, "test"),
+      ModelInputError,
+      "test: linearCompute is not an option of its own (pass session.linearCompute)",
+    );
+    assertThrows(
+      () => withSessionSettingsOf(withKey("session", null), "test"),
+      ModelInputError,
+      "test: session must be a plain object of settings (got null)",
     );
   });
 });

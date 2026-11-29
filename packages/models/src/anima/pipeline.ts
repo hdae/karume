@@ -136,6 +136,7 @@ import {
   type SessionRouting,
   type SessionSettings,
   sessionSettingsOf,
+  withSessionSettingsOf,
 } from "../session/options.ts";
 import { vaeDecoderFusionRules } from "../vae/fusion-rules.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
@@ -1573,10 +1574,7 @@ export class Pipeline {
    */
   static async fromAssets(input: Assets, given: PipelineOptions = {}): Promise<Pipeline> {
     // Every later step reads the settings from this copy, never from the caller's `session`.
-    const options: PipelineOptions = {
-      ...given,
-      session: sessionSettingsOf(given, "anima.Pipeline.fromAssets"),
-    };
+    const options: PipelineOptions = withSessionSettingsOf(given, "anima.Pipeline.fromAssets");
     const admitted = Pipeline.#admit(input.manifest, options);
     const open = await assetOpener(input.assets);
     Pipeline.#judge(admitted, open, options);
