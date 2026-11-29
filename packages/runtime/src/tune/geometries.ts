@@ -25,8 +25,9 @@
  * `k88`, is an evaluation set ({@link EVALUATION_SETS}): the same fields on cases of its own,
  * outside the sweep's case set, so it changes neither the other sets nor any fingerprint. The `grid`
  * set has cases of its own too (cases.ts's `GRID_CASES`): it times the grid-fill rule's ladder
- * (`GEMM_GRID_LADDER` of gemm-grid.ts — {@link gridLadderCandidates}) in interleaved rounds, and its
- * records derive that rule's integers alone. The sweep runs one more set, `explore`
+ * (`GEMM_GRID_LADDER` of gemm-grid.ts) with the skeleton forms and each table's own tile
+ * ({@link gridCandidates}) in interleaved rounds, and its records derive that rule alone. The sweep
+ * runs one more set, `explore`
  * ({@link EXPLORE_SET}): `full`'s candidates in fewer rows, no grid of its own.
  */
 import {
@@ -47,14 +48,17 @@ import {
 } from "../kernels/i8a8-geometry.ts";
 import { CodegenError } from "../codegen/errors.ts";
 import { conv2dIgemmMTile } from "../kernels/conv2d.ts";
+import { gemmTakesForm, gemmUsesVec4 } from "../kernels/gemm.ts";
 import {
   conv2dProfileGeometry,
   DEFAULT_GEOMETRY_PROFILE,
+  gemmRowsGeometry,
   type GemmShape,
   gemmShapeGeometry,
   type GeometryProfile,
 } from "../kernels/geometry-profile.ts";
 import { BUILTIN_GEOMETRY_PROFILES } from "../kernels/geometry-profiles/index.ts";
+import type { BmmCase, LinearCase, MatmulCase } from "./cases.ts";
 import { GEMM_GRID_LADDER } from "./gemm-grid.ts";
 
 /** One candidate for the f32 skeleton (linear / fused attention / conv2d's implicit GEMM). */
@@ -438,11 +442,52 @@ export const k88Conv2dCandidates = (
 };
 
 /**
- * The tiles of the grid-fill rule's ladder as candidates, largest first (the `grid` set's candidates
- * of every case — the default geometry of a case is one of them).
+ * The tiles of the grid-fill rule's ladder as candidates, largest first, without the skeleton
+ * forms (the list {@link gridCandidates} starts from — the default geometry of a grid case is one of
+ * them).
  */
 export const gridLadderCandidates = (): GemmCandidate[] =>
   unique(GEMM_GRID_LADDER.map(gemmCandidate));
+
+/**
+ * Whether the kernel of a linear / matmul / bmm case takes the skeleton form: the sweep runs these
+ * ops in f32 compute, so it is the vec4 kernel's predicate (`gemmTakesForm` over `gemmUsesVec4`,
+ * the one the pipeline keys use). The i8a8 linear has no skeleton form.
+ */
+export const gemmCaseTakesForm = (sweepCase: LinearCase | MatmulCase | BmmCase): boolean =>
+  sweepCase.op !== "i8a8-linear" &&
+  gemmTakesForm(sweepCase.op, gemmUsesVec4(sweepCase.k, sweepCase.n));
+
+/**
+ * A geometry of the GEMM as a kernel runs it: its tile and, where the kernel takes it
+ * (`takesForm`), its skeleton form. Codegen and the key drop a form the kernel does not take
+ * (gemm.ts's `gemmFormGeometry`), so a geometry with a form names the plain tile's kernel there.
+ */
+export const gemmGeometryAsRun = (geometry: GemmGeometry, takesForm: boolean): GemmGeometry =>
+  takesForm && geometry.form !== undefined
+    ? { ...gemmTileGeometry(geometry), form: geometry.form }
+    : gemmTileGeometry(geometry);
+
+/**
+ * The candidates of a case of the `grid` set (the grid-fill rule's ladder — gemm-grid.ts): every
+ * tile of the ladder, each followed by the same tile with each skeleton form where the case's
+ * kernel takes the form ({@link gemmCaseTakesForm}), so a ladder step's form can be derived on any
+ * device; then the `gemmRows` tile each registered table (`profiles`) gives the case's row count,
+ * as the kernel runs it ({@link gemmGeometryAsRun}), where that tile is not on the list already —
+ * so a table whose tile is off the ladder has a time for it (the derivation's "today's tile",
+ * gemm-grid-derive.ts). Registering a table can grow the list.
+ */
+export const gridCandidates = (
+  sweepCase: LinearCase | MatmulCase | BmmCase,
+  profiles: readonly GeometryProfile[] = BUILTIN_GEOMETRY_PROFILES,
+): GemmCandidate[] => {
+  const takesForm = gemmCaseTakesForm(sweepCase);
+  const ladder = takesForm ? skeletonVariants(GEMM_GRID_LADDER, false) : GEMM_GRID_LADDER;
+  const tables = profiles.map((profile) =>
+    gemmGeometryAsRun(gemmRowsGeometry(profile, sweepCase.m), takesForm),
+  );
+  return unique([...ladder, ...tables].map(gemmCandidate));
+};
 
 /**
  * The vocabulary of candidate sets (the CLI's `--set` and the page's select — both removed in

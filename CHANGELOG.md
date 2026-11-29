@@ -144,12 +144,13 @@ measurements in `docs/research/`.
   carry it, and `parseGeometryProfileJson` of `@karume/runtime/tune` reads it. The default profile carries none, and
   of the built-in tables only `nvidia-ampere` does (below).
 - `@karume/runtime/tune`: the geometry sweep's `grid` candidate set (`runGeometrySweep({ candidateSet: "grid" })`):
-  the grid-fill rule's ladder of five tiles on 33 linears and bmms of the default presets (`geometrySweepCases("grid")`,
-  weights in f32, f16, bf16 and int4 as the presets store them), timed in interleaved palindrome rounds at one reps
-  per case, with no quick look (a margin other than 0 is refused) and no re-measurement of the default. The record
-  stays `karume-geometry-sweep/4`; `deriveGeometryProfile` refuses it. The sweep's linear cases may now carry bf16
-  weights. The workbench's `geometry-sweep` entry takes `candidateSet=grid` and summarises each tile against the
-  case's default by the median of its per-round ratios.
+  the grid-fill rule's ladder of five tiles, each also with the skeleton forms where a case's kernel takes them, and
+  every built-in table's own tile of a case's row count, on 33 linears and bmms of the default presets
+  (`geometrySweepCases("grid")`, weights in f32, f16, bf16 and int4 as the presets store them), timed in interleaved
+  palindrome rounds at one reps per case, with no quick look (a margin other than 0 is refused) and no re-measurement
+  of the default. The record stays `karume-geometry-sweep/4`; `deriveGeometryProfile` refuses it. The sweep's
+  linear cases may now carry bf16 weights. The workbench's `geometry-sweep` entry takes `candidateSet=grid` and
+  summarises each tile against the case's default by the median of its per-round ratios.
 - `@karume/runtime/tune`: `deriveGemmGrid` derives the grid-fill rule's two workgroup counts for a table from its
   device's grid records, with the ladder (`GEMM_GRID_LADDER`), the K floor and the padding bound the code fixes and
   the pairs it tries (`GEMM_GRID_LARGEST_MIN_WORKGROUPS`, `GEMM_GRID_MIN_WORKGROUPS`): a pair qualifies when its tile

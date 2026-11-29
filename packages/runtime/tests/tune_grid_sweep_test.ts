@@ -5,10 +5,15 @@
 //    the recon's fitted rule every step is some case's tile, 128 × 128's grid goes from 4 to 1,728
 //    workgroups, and the storages are those of the presets (f32, f16, bf16, int4 at group 32) with
 //    the integer cases past the GEMV family's rows.
-// 2. Every case measures the ladder, its default geometry among it; the palindrome of a round times
-//    every arm twice; the set takes no quick look; the field derivation refuses its records.
+// 2. Every case measures the ladder — with the skeleton forms where its kernel takes them —, its
+//    default geometry among it, then every registered table's own tile of its row count that is not
+//    on the list, as its kernel runs it; no two arms of a case share a kernel; the candidates enter
+//    no fingerprint of the set (the five-tile records of 2026-11-28 stay readable); the
+//    palindrome of a round times every arm twice; the set takes no quick look; the field derivation
+//    refuses its records.
 // 3. On a real GPU, a grid sweep's rows of a case share their reps and their rounds are aligned,
-//    every tile writes the default's words, and the record carries the grid set's own keys.
+//    every tile, with and without a form, writes the default's words, and the record carries the
+//    grid set's own keys.
 //
 // Fault injection (recorded 2026-11-28 on an RTX 3080 Ti, Dawn / Vulkan): with the dispatch of every
 // candidate but the default given one column tile fewer than its geometry needs (`ceil(n / tileN) - 1`
@@ -22,7 +27,11 @@ import {
   type GemmGridRule,
   gemmGridStep,
   gemmGridWorkgroups,
+  gemmRowsGeometry,
+  gemmShapeGeometry,
+  type GeometryProfile,
 } from "../src/kernels/geometry-profile.ts";
+import { BUILTIN_GEOMETRY_PROFILES } from "../src/kernels/geometry-profiles/index.ts";
 import { gemmTileM, gemmTileN } from "../src/kernels/gemm-geometry.ts";
 import {
   type BmmCase,
@@ -37,7 +46,13 @@ import {
 import { parseSweepReport } from "../src/tune/derive.ts";
 import { candidateSetCaseSetIds, candidateSetDefaultKernelsIds } from "../src/tune/fingerprint.ts";
 import { GEMM_GRID_LADDER, GEMM_GRID_MAX_PADDING, GEMM_GRID_MIN_K } from "../src/tune/gemm-grid.ts";
-import { gemmCandidate, gridLadderCandidates } from "../src/tune/geometries.ts";
+import {
+  gemmCandidate,
+  gemmCaseTakesForm,
+  gemmGeometryAsRun,
+  gridCandidates,
+  gridLadderCandidates,
+} from "../src/tune/geometries.ts";
 import { candidatesFor, casePlan, gridRoundOrder } from "../src/tune/harness.ts";
 import { runGeometrySweep } from "../src/tune/sweep.ts";
 import { planSweep } from "../src/tune/sweep.ts";
@@ -121,18 +136,23 @@ describe("the grid set's case table", () => {
 });
 
 describe("the grid set's candidates and rounds", () => {
-  it("measures the ladder in every case, the case's default geometry among it", () => {
-    const ladder = GEMM_GRID_LADDER.map((geometry) => gemmCandidate(geometry).name);
+  const ladder = GEMM_GRID_LADDER.map((geometry) => gemmCandidate(geometry).name);
+  const withForms = (tile: string): string[] => [tile, `${tile}:tb-un`, `${tile}:tas-tb-un`];
+  const names = (candidates: readonly { readonly name: string }[]): string[] =>
+    candidates.map(({ name }) => name);
+
+  it("measures the ladder in every case — each tile plain and, where the case's kernel takes it, with each skeleton form —, the case's default geometry among it", () => {
+    assertEquals(names(gridLadderCandidates()), ladder);
+    const scalar = gemmCases.filter((sweepCase) => !gemmCaseTakesForm(sweepCase));
+    // The three bmms whose K or N is no multiple of 4 run the scalar kernel: no form takes effect
     assertEquals(
-      gridLadderCandidates().map(({ name }) => name),
-      ladder,
+      scalar.map(({ id }) => id),
+      ["grid-bmm-b6-m1370-n64-k1370", "grid-bmm-b6-m1370-n1370-k64", "grid-bmm-b16-m729-n72-k729"],
     );
-    for (const sweepCase of GRID_CASES) {
-      assertEquals(
-        candidatesFor(sweepCase, "grid").map(({ name }) => name),
-        ladder,
-        sweepCase.id,
-      );
+    for (const sweepCase of gemmCases) {
+      const measured = names(candidatesFor(sweepCase, "grid"));
+      const expected = gemmCaseTakesForm(sweepCase) ? ladder.flatMap(withForms) : ladder;
+      assertEquals(measured.slice(0, expected.length), expected, sweepCase.id);
       const defaultName = casePlan(sweepCase, Number.POSITIVE_INFINITY, false).defaultCandidate
         .name;
       assert(
@@ -144,6 +164,74 @@ describe("the grid set's candidates and rounds", () => {
     for (const { geometry } of DEFAULT_GEOMETRY_PROFILE.gemmRows) {
       assert(ladder.includes(gemmCandidate(geometry).name));
     }
+  });
+
+  it("then measures each registered table's tile of the case's row count as the kernel runs it, where it is not on the list: every table's choice for a grid case has a row", () => {
+    for (const sweepCase of gemmCases) {
+      const measured = names(candidatesFor(sweepCase, "grid"));
+      assertEquals(new Set(measured).size, measured.length, `${sweepCase.id}: a name twice`);
+      const takesForm = gemmCaseTakesForm(sweepCase);
+      for (const profile of BUILTIN_GEOMETRY_PROFILES) {
+        for (const geometry of [
+          gemmRowsGeometry(profile, sweepCase.m),
+          gemmShapeGeometry(profile, gemmCaseShape(sweepCase)),
+        ]) {
+          const name = gemmCandidate(gemmGeometryAsRun(geometry, takesForm)).name;
+          assert(measured.includes(name), `${sweepCase.id}: ${profile.id}'s ${name} has no row`);
+        }
+      }
+    }
+  });
+
+  it("names a table's tile with its form where the kernel takes it and without it elsewhere, and adds no tile the ladder holds (fault: the table's tile taken as it is written)", () => {
+    // A table whose rule at every row count is an off-ladder tile with a form, and one whose rule
+    // is a ladder tile with a form
+    const offLadder: GeometryProfile = {
+      ...DEFAULT_GEOMETRY_PROFILE,
+      id: "off-ladder",
+      gemmRows: [
+        {
+          maxRows: Number.POSITIVE_INFINITY,
+          geometry: { regM: 8, regN: 4, wgX: 8, wgY: 16, form: "tas-tb-un" },
+        },
+      ],
+    };
+    const onLadder: GeometryProfile = {
+      ...DEFAULT_GEOMETRY_PROFILE,
+      id: "on-ladder",
+      gemmRows: [
+        {
+          maxRows: Number.POSITIVE_INFINITY,
+          geometry: { regM: 4, regN: 4, wgX: 16, wgY: 16, form: "tb-un" },
+        },
+      ],
+    };
+    const vector = gemmCases.find(({ id }) => id === "grid-linear-m512-n1024-k1024-wbf16");
+    const scalar = gemmCases.find(({ id }) => id === "grid-bmm-b16-m729-n72-k729");
+    assert(vector !== undefined && scalar !== undefined);
+    assertEquals(names(gridCandidates(vector, [offLadder, onLadder])), [
+      ...ladder.flatMap(withForms),
+      "reg128x32r8x4w8:tas-tb-un",
+    ]);
+    assertEquals(names(gridCandidates(scalar, [offLadder, onLadder])), [
+      ...ladder,
+      "reg128x32r8x4w8",
+    ]);
+    assertEquals(names(gridCandidates(vector, [])), ladder.flatMap(withForms));
+  });
+
+  it("times no kernel twice in a case: the pipeline keys of a grid case's arms are pairwise different", () => {
+    for (const sweepCase of gemmCases) {
+      const plan = casePlan(sweepCase, Number.POSITIVE_INFINITY, false);
+      const keys = candidatesFor(sweepCase, "grid").map((candidate) => plan.launch(candidate).key);
+      assertEquals(new Set(keys).size, keys.length, sweepCase.id);
+    }
+  });
+
+  it("puts its candidates in no fingerprint of the set: the case-set version and the default kernels are those of the five-tile grid records of 2026-11-28, which stay readable", () => {
+    // The two RTX 3080 Ti grid records of 2026-11-28 (outputs/workbench/, outside git) carry these
+    assertEquals(candidateSetCaseSetIds("grid", ["gemm"]), { gemm: "09738b90477f3c25" });
+    assertEquals(candidateSetDefaultKernelsIds("grid", ["gemm"]), { gemm: "414ea9bb0c42e839" });
   });
 
   it("times every arm twice a round, in a palindrome that turns round each round", () => {
@@ -194,7 +282,11 @@ describe("a grid sweep on a real GPU", () => {
       assertEquals(swept.defaultKernels, candidateSetDefaultKernelsIds("grid", ["gemm"]));
       for (const id of ids) {
         const rows = swept.rows.filter((row) => row.caseId === id);
-        assertEquals(rows.length, GEMM_GRID_LADDER.length, id);
+        const sweepCase = gemmCases.find((entry) => entry.id === id);
+        assert(sweepCase !== undefined);
+        assertEquals(rows.length, candidatesFor(sweepCase, "grid").length, id);
+        // Both cases' kernels take the forms: every tile of the ladder with each form
+        assertEquals(rows.length, 3 * GEMM_GRID_LADDER.length, id);
         assertEquals(rows[0].isDefault, true, id);
         assertEquals(rows.filter((row) => row.isDefault).length, 1, id);
         for (const row of rows) {

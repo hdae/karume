@@ -424,7 +424,15 @@ The `grid` set of `geometry-sweep` times the ladder of the grid-fill rule of the
   the GEMM) — under f32 compute; the 7 bmms are f32. Each case carries its node count in a unit of the census
   (`censusCount`, `censusGroup`).
 - **Candidates**: the ladder's five tiles (128 × 128, 64 × 64 / 256, 64 × 32 / 128, 32 × 32 / 128, 16 × 16 / 64),
-  without the skeleton forms. A case's default geometry (the default profile's bucket tile) is one of them.
+  each followed by the same tile with each skeleton form (`tb-un`, `tas-tb-un`) where the case's kernel takes the
+  form — the vec4 kernel of f32 compute, by the predicate the pipeline keys use: 15 geometries on 30 cases, the five
+  tiles alone on the three bmms whose K or N is no multiple of 4 (a form there would time the plain tile's kernel
+  again). Then the `gemmRows` tile each registered table gives the case's M, as the case's kernel runs it (with its
+  form only where the kernel takes one), where it is not on the list already, so that the derivation has a time for
+  every table's own tile: `apple-metal-3`'s 128 × 32 / 128 above 512 rows on 21 cases and `apple-m5`'s 128 × 32 / 128
+  with `tas-tb-un` at 257 to 512 rows on 2. Registering a table can grow the list. Over the 33 cases that is 488 rows
+  (165 with the five tiles alone). A case's default geometry (the default profile's bucket tile) is one of the plain
+  ladder tiles.
 - **Timing**: every arm's pipeline, a warm start on the default, every arm once from a zeroed output (its words for
   the comparison with the default), the reps of the default's calibration for every arm, idle runs of every arm at
   those reps, then `rounds` rounds (5 unless given). A round times every arm twice in a palindrome — the arms in order
@@ -435,7 +443,9 @@ The `grid` set of `geometry-sweep` times the ladder of the grid-fill rule of the
   their `reps` and their `rounds` are aligned: round i of every row was timed in the same palindrome. `perDispatch`
   and `speedupVsDefault` mean what they mean in every set (the least round ÷ reps, its ratio to the default's). Its
   case-set version and default fingerprint are the grid table's own, and the tile geometry's derivation
-  (`deriveGeometryProfile`) refuses the record.
+  (`deriveGeometryProfile`) refuses the record. The candidates enter neither (they come from the cases, and
+  `candidateKernels` from the record's own rows), so a record of the five tiles alone, as the set timed them until
+  2026-11-29, is read as it is.
 - **The summary** gives, per case, each tile against the default as the median over the rounds of the default's round
   ÷ the tile's (above ×1 the tile is faster), the spread of those ratios and a tile that did not write the default's
   words. The verdict is every set's.

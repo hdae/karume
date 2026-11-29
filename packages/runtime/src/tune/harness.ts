@@ -191,6 +191,7 @@ import {
   gemmCandidatesIn,
   gemmFieldCandidatesIn,
   type GeometryCandidate,
+  gridCandidates,
   i8a8Candidate,
   i8a8CandidatesIn,
   i8a8LinearCandidatesIn,
@@ -944,7 +945,8 @@ export const casePlan = (sweepCase: SweepCase, limit: number, dp4a: boolean): Ca
  * (`gemmTakesForm`; conv2d's decode has the same condition, `conv2dCounterDecode`). Any other
  * kernel generates the original text under the original key whatever the geometry carries, so a
  * field there would time the tile's own kernel a second time: such a case measures the tiles
- * alone, as the fused attention does.
+ * alone, as the fused attention does. A `grid` case measures the ladder the same way, then each
+ * registered table's own tile of its row count (geometries.ts's `gridCandidates`).
  */
 export const candidatesFor = (sweepCase: SweepCase, set: CandidateSet): GeometryCandidate[] => {
   switch (sweepCase.op) {
@@ -953,6 +955,8 @@ export const candidatesFor = (sweepCase: SweepCase, set: CandidateSet): Geometry
     case "bmm":
       // The evaluation set k88 measures the geometries the tables give this row count
       if (set === "k88") return k88GemmCandidates(gemmCaseShape(sweepCase));
+      // The grid set times the ladder with the forms and each table's own tile of this row count
+      if (set === GRID_SET) return gridCandidates(sweepCase);
       // The sweep's linears compute in f32 (linearPlan), the compute the forms are built for
       return gemmTakesForm(sweepCase.op, caseUsesVec4(sweepCase))
         ? gemmFieldCandidatesIn(set)
