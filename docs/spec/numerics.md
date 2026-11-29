@@ -120,6 +120,14 @@ reference or with identical numbers:
 - **Once per device.** `applyDeviceSwitches(gpu, options)` derives the switches on `gpu`'s facts and gives each warning
   through `console.warn` the first time its key is given on that device; later calls on the device with the same key are
   silent, whoever calls.
+- **A device that requests only what works.** `acquireGpu({ shaderF16: "available" })` requests `shader-f16` when the
+  adapter lists it, and otherwise acquires the device without it, with no error and no warning. The feature's
+  known-answer run is checked as for `shaderF16: true`; where it misses on a device granted the feature (a wrong
+  answer, or a validation or internal error at pipeline creation), the device is acquired again on a fresh adapter
+  without it and the miss is told once on that device (key `"shader-f16-canary-failed"`), as
+  `subgroups: "available"` does for the 32-lane subgroups. f16 compute on such a device switches as the table says.
+  `shaderF16: true` still fails with a `GpuFeatureError` on an adapter without the feature and on a canary miss, and
+  anything but a boolean or `"available"` fails the same way.
 - **At Session construction.** A Session applies the switches through the same derivation and warning keys as
   `applyDeviceSwitches`, with the attention canary's verdict, right after the checks of its options and before it
   derives anything from them (the kernels the levels select, the fusion knobs): a switched Session is the Session of the

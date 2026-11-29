@@ -205,6 +205,12 @@ export const planTimestampFeature = (
  * f16 compute variants **change the numbers**, so if the adapter's capabilities decided whether
  * they are enabled, "change the machine and the output silently changes" would follow. Nothing but
  * opt-in is possible (ADR 0028).
+ * `"available"` is that opt-in too: requested exactly when the adapter lists the feature, never a
+ * rejection. It does not let the machine change the numbers silently — a Session given `"f16"` on
+ * a device without the feature runs `"f32"` and warns once per device (the device switches,
+ * runtime/device-switches.ts), and a canary miss is warned at acquisition ({@link acquireGpu}).
+ * Anything but a boolean, `"available"` or `undefined` (a JavaScript caller outside the type)
+ * throws: a misspelt value would otherwise mean "do not request" without a word.
  *
  * Like {@link planTimestampFeature} it is cut out as a pure function because the branch `true` ×
  * feature missing **cannot be produced on real hardware** (a feature the adapter has cannot be
@@ -212,8 +218,12 @@ export const planTimestampFeature = (
  */
 export const planShaderF16Feature = (
   adapterFeatures: GpuFeatureSet,
-  requested: boolean | undefined,
+  requested: boolean | "available" | undefined,
 ): boolean => {
+  if (requested !== undefined && typeof requested !== "boolean" && requested !== "available") {
+    throw new GpuFeatureError("shaderF16 must be a boolean or 'available'");
+  }
+  if (requested === "available") return adapterFeatures.has(SHADER_F16_FEATURE);
   if (requested !== true) return false;
   if (!adapterFeatures.has(SHADER_F16_FEATURE)) {
     throw new GpuFeatureError(
@@ -386,6 +396,47 @@ export const assertShaderF16Executes = async (device: GPUDevice): Promise<void> 
   } finally {
     staging.destroy();
     out.destroy();
+  }
+};
+
+/** The `GpuContext.warnOnce` key of {@link shaderF16CanaryNotice} (the fact "this device's shader-f16 failed the canary"). */
+const SHADER_F16_CANARY_WARNING_KEY = "shader-f16-canary-failed";
+
+/**
+ * The notice for a device acquired with `shaderF16: "available"` whose adapter lists the feature,
+ * was granted it, and then failed the canary. The wording follows the subgroups canary's notice
+ * ({@link subgroup32CanaryNotice}) — what happened, and what makes it go away.
+ */
+const shaderF16CanaryNotice = (cause: Error): string =>
+  `@karume/runtime: this adapter lists '${SHADER_F16_FEATURE}', but the shader-f16 canary failed\n` +
+  `  (${cause.message}),\n` +
+  `  so acquireGpu({ shaderF16: "available" }) acquired the device without it.\n` +
+  `f16 compute (linearCompute / attentionCompute "f16") runs as "f32" on this device, with the numbers of the f32 path.\n` +
+  `Pass shaderF16: true to make this an error instead.`;
+
+/**
+ * Runs the shader-f16 canary for `shaderF16: "available"` and returns its failure, or undefined when
+ * it passed.
+ *
+ * - A known-answer mismatch ({@link GpuFeatureError}), or a validation or internal error at pipeline
+ *   creation: the device was granted the feature and does not run `enable f16` correctly, so it is
+ *   not usable (unlike the subgroups canary, a validation error here is no legitimate device
+ *   variant — the feature itself was granted — so it is surfaced as well).
+ * - Anything else (device loss, out of memory) is not a statement about shader-f16 and propagates.
+ */
+const shaderF16Miss = async (device: GPUDevice): Promise<Error | undefined> => {
+  try {
+    await assertShaderF16Executes(device);
+    return undefined;
+  } catch (cause) {
+    if (
+      cause instanceof GpuFeatureError ||
+      cause instanceof GpuValidationError ||
+      cause instanceof GpuInternalError
+    ) {
+      return cause;
+    }
+    throw cause;
   }
 };
 
@@ -739,14 +790,20 @@ export type AcquireGpuOptions = {
    * - `true` = required. {@link GpuFeatureError} on an adapter without it. When it could be
    *   enabled, **a tiny f16 kernel with a known answer is run for 1 dispatch and compared** (a
    *   listed feature is no evidence that it "works" — denoland/deno#23125).
+   * - `"available"` = requested when the adapter lists it, otherwise the device is acquired without
+   *   it (no error). The known-answer run is checked as for `true`; when it misses on a device that
+   *   was granted the feature (a wrong answer, or a validation or internal error at pipeline
+   *   creation), the device is acquired again on a fresh adapter without it and the miss is warned
+   *   once on the device — the pattern of {@link AcquireGpuOptions.subgroups} `"available"`.
    * - `false` = explicitly not requested (the same behavior as `undefined`; it exists only to state
    *   the intent).
    *
    * Whether it could be enabled is observed through {@link GpuContext.shaderF16Enabled}.
-   * Passing `"f16"` to `SessionOptions.attentionCompute` / `linearCompute` requires this to be
-   * `true` (fails loudly at Session construction).
+   * A Session given `"f16"` for `SessionOptions.attentionCompute` / `linearCompute` on a device
+   * without the feature runs that option as `"f32"` and warns once per device (the device switches —
+   * `deviceSwitches`).
    */
-  readonly shaderF16?: boolean;
+  readonly shaderF16?: boolean | "available";
   /**
    * Request for 32-lane subgroups (default false, ADR 0100). Requires subgroups and
    * subgroup-size-control, WGSL's subgroup_id, and a subgroup size of 32: every subgroup kernel is
@@ -868,9 +925,19 @@ type DevicePlan = {
 };
 
 /**
+ * The requests of the two features whose `"available"` form gives the feature up after a canary miss
+ * (every other request is the options' own). The first acquisition takes them from the options; an
+ * acquisition after a miss repeats them with the given-up one as `false`.
+ */
+type FallbackRequests = {
+  readonly shaderF16: boolean | "available" | undefined;
+  readonly subgroups: boolean | "available" | undefined;
+};
+
+/**
  * Plans the device for `adapter`: requiredLimits, the injected geometry profile against them, and
  * the conditional features (a shortfall is an exception — capabilities are never silently dropped
- * outside the documented `subgroups: "available"`). ADR 0021 / 0028 / 0100.
+ * outside the documented `"available"` values). ADR 0021 / 0028 / 0100.
  */
 const planDevice = (
   adapter: GPUAdapter,
@@ -878,7 +945,7 @@ const planDevice = (
   languageFeatures: ReadonlySet<string>,
   options: AcquireGpuOptions,
   geometryProfile: GeometryProfile | undefined,
-  subgroups: boolean | "available" | undefined,
+  requests: FallbackRequests,
 ): DevicePlan => {
   const limits = planRequiredLimits(adapter.limits, options[LIMIT_CAPS]);
   // Guard order is structure (the copy guard in acquireGpu) → limits. Limits need the adapter, so a
@@ -897,11 +964,11 @@ const planDevice = (
     }
   }
   const timestampQuery = planTimestampFeature(adapter.features, options.gpuTiming);
-  const shaderF16 = planShaderF16Feature(adapter.features, options.shaderF16);
+  const shaderF16 = planShaderF16Feature(adapter.features, requests.shaderF16);
   const subgroupFeatures = planSubgroup32Features(
     adapter.features,
     languageFeatures,
-    subgroups,
+    requests.subgroups,
     adapterInfo,
   );
   return {
@@ -920,10 +987,23 @@ const planDevice = (
 };
 
 /**
- * Requests the planned device and checks what does not depend on subgroups (the granted limits,
- * the shader-f16 canary). The device is destroyed on any failure.
+ * The device {@link requestPlannedDevice} hands out, or — under `shaderF16: "available"` — the
+ * shader-f16 canary's miss, the device already destroyed.
  */
-const requestPlannedDevice = async (adapter: GPUAdapter, plan: DevicePlan): Promise<GPUDevice> => {
+type PlannedDevice =
+  | { readonly device: GPUDevice; readonly shaderF16Miss?: undefined }
+  | { readonly device?: undefined; readonly shaderF16Miss: Error };
+
+/**
+ * Requests the planned device and checks what does not depend on subgroups (the granted limits,
+ * the shader-f16 canary). The device is destroyed on any failure; under `shaderF16: "available"`
+ * a canary miss ({@link shaderF16Miss}) is returned instead of thrown.
+ */
+const requestPlannedDevice = async (
+  adapter: GPUAdapter,
+  plan: DevicePlan,
+  shaderF16: FallbackRequests["shaderF16"],
+): Promise<PlannedDevice> => {
   const device = await adapter.requestDevice({
     requiredFeatures: [...plan.requiredFeatures],
     requiredLimits: plan.limits,
@@ -931,20 +1011,30 @@ const requestPlannedDevice = async (adapter: GPUAdapter, plan: DevicePlan): Prom
   try {
     assertLimitsGranted(plan.limits, device.limits);
     // MUST: confirm by running, not by the list (the silent all-0 of denoland/deno#23125).
-    if (plan.shaderF16) await assertShaderF16Executes(device);
+    if (plan.shaderF16 && shaderF16 === "available") {
+      const miss = await shaderF16Miss(device);
+      if (miss !== undefined) {
+        device.destroy();
+        return { shaderF16Miss: miss };
+      }
+    } else if (plan.shaderF16) {
+      await assertShaderF16Executes(device);
+    }
   } catch (cause) {
     device.destroy();
     throw cause;
   }
-  return device;
+  return { device };
 };
 
 /**
  * Runs adapter acquisition → raising limits → device acquisition → validating the result.
  * Every failure along the way is an exception (a device with silently reduced capabilities is never
- * returned) — the one documented exception is `subgroups: "available"` on a device that cannot run
- * the 32-lane form, which is acquired without the subgroup features
- * ({@link AcquireGpuOptions.subgroups}).
+ * returned) — the documented exceptions are the `"available"` values: `subgroups: "available"` on a
+ * device that cannot run the 32-lane form, which is acquired without the subgroup features
+ * ({@link AcquireGpuOptions.subgroups}), and `shaderF16: "available"` on an adapter that does not
+ * list the feature or whose canary misses, which is acquired without it
+ * ({@link AcquireGpuOptions.shaderF16}).
  */
 export const acquireGpu = async (options: AcquireGpuOptions = {}): Promise<GpuContext> => {
   const source = options.geometryProfile;
@@ -967,6 +1057,38 @@ export const acquireGpu = async (options: AcquireGpuOptions = {}): Promise<GpuCo
   const geometryProfile =
     typeof source === "function" ? profileFromCallback(source(adapterInfo)) : givenProfile;
   const languageFeatures = readWgslLanguageFeatures(gpu);
+  return acquireOnAdapter(
+    gpu,
+    adapter,
+    adapterInfo,
+    options,
+    languageFeatures,
+    geometryProfile,
+    { shaderF16: options.shaderF16, subgroups: options.subgroups },
+    [],
+  );
+};
+
+/** A once-per-device notice an acquisition gives on the context it returns. */
+type AcquisitionNotice = { readonly key: string; readonly message: string };
+
+/**
+ * Plans, requests and checks the device on `adapter` and builds its context, giving `notices` once
+ * on it. Under an `"available"` request a canary miss gives that feature up: the device is
+ * destroyed and the acquisition repeated on a fresh adapter with the request `false`
+ * ({@link acquireAgain}), its notice carried to the context that acquisition returns. Each miss
+ * gives up one feature, so at most two acquisitions follow the first.
+ */
+const acquireOnAdapter = async (
+  gpu: GPU,
+  adapter: GPUAdapter,
+  adapterInfo: GPUAdapterInfo,
+  options: AcquireGpuOptions,
+  languageFeatures: ReadonlySet<string>,
+  geometryProfile: GeometryProfile | undefined,
+  requests: FallbackRequests,
+  notices: readonly AcquisitionNotice[],
+): Promise<GpuContext> => {
   // Conditional features are decided only in planDevice (a shortfall is an exception — capabilities
   // are never silently dropped outside the documented "available").
   const plan = planDevice(
@@ -975,14 +1097,33 @@ export const acquireGpu = async (options: AcquireGpuOptions = {}): Promise<GpuCo
     languageFeatures,
     options,
     geometryProfile,
-    options.subgroups,
+    requests,
   );
-  const device = await requestPlannedDevice(adapter, plan);
+  const planned = await requestPlannedDevice(adapter, plan, requests.shaderF16);
+  if (planned.shaderF16Miss !== undefined) {
+    // MUST NOT: hand out the granted device as if it lacked the feature (the same reason as the
+    // subgroups below — `GpuContext.shaderF16Enabled` reads the device's enabled features).
+    return acquireAgain(
+      gpu,
+      options,
+      languageFeatures,
+      geometryProfile,
+      { ...requests, shaderF16: false },
+      [
+        ...notices,
+        {
+          key: SHADER_F16_CANARY_WARNING_KEY,
+          message: shaderF16CanaryNotice(planned.shaderF16Miss),
+        },
+      ],
+    );
+  }
+  const device = planned.device;
   let subgroupLanesLinear = false;
   let unusable: Subgroup32Unusable | undefined;
   try {
     if (plan.subgroupFeatures.length > 0) {
-      if (options.subgroups === "available") unusable = await subgroup32Unusable(device);
+      if (requests.subgroups === "available") unusable = await subgroup32Unusable(device);
       else await assertSubgroup32Executes(device);
       // The online attention's subgroup form assumes the linear lane mapping (ADR 0132 decision 5):
       // measured, never assumed — a device whose mapping differs runs the portable form.
@@ -993,7 +1134,7 @@ export const acquireGpu = async (options: AcquireGpuOptions = {}): Promise<GpuCo
     throw cause;
   }
   if (unusable === undefined) {
-    return new GpuContext(
+    const context = new GpuContext(
       device,
       adapterInfo,
       plan.limits,
@@ -1002,6 +1143,8 @@ export const acquireGpu = async (options: AcquireGpuOptions = {}): Promise<GpuCo
       geometryProfile,
       subgroupLanesLinear,
     );
+    for (const notice of notices) context[RUNTIME_INTERNAL].warnOnce(notice.key, notice.message);
+    return context;
   }
   // MUST NOT: hand out the granted device as if it lacked the features. Every consumer reads the
   // subgroup capability from the device's enabled features (`GpuContext.features` — Session
@@ -1009,13 +1152,22 @@ export const acquireGpu = async (options: AcquireGpuOptions = {}): Promise<GpuCo
   // device is public, so the only context without "usable" subgroups is one whose device was
   // created without them.
   device.destroy();
-  return acquireWithoutSubgroups(gpu, options, languageFeatures, geometryProfile, unusable.notice);
+  return acquireAgain(
+    gpu,
+    options,
+    languageFeatures,
+    geometryProfile,
+    { ...requests, subgroups: false },
+    unusable.notice === undefined
+      ? notices
+      : [...notices, { key: SUBGROUP32_CANARY_WARNING_KEY, message: unusable.notice }],
+  );
 };
 
 /**
- * The `"available"` fallback after the 32-lane canary failed on a device that was granted the
- * subgroup features: a device acquired with every other request unchanged and without the subgroup
- * features, plus the notice once on it when there is one.
+ * The `"available"` fallback after a canary failed on a device that was granted the feature (the
+ * 32-lane subgroups, or shader-f16): the acquisition repeated with every other request unchanged and
+ * the given-up one `false` in `requests`, on a fresh adapter.
  *
  * MUST: take a fresh adapter. An adapter gives one device — a second `requestDevice` on a
  * "consumed" adapter rejects (WebGPU; observed on Dawn 2026-11-14: `OperationError: adapter is
@@ -1027,30 +1179,25 @@ export const acquireGpu = async (options: AcquireGpuOptions = {}): Promise<GpuCo
  * called once per `acquireGpu`); the context carries the information of the adapter its device
  * came from.
  */
-const acquireWithoutSubgroups = async (
+const acquireAgain = async (
   gpu: GPU,
   options: AcquireGpuOptions,
   languageFeatures: ReadonlySet<string>,
   geometryProfile: GeometryProfile | undefined,
-  notice: string | undefined,
+  requests: FallbackRequests,
+  notices: readonly AcquisitionNotice[],
 ): Promise<GpuContext> => {
   const { adapter } = await requestAdapterOrThrow(options.adapter, gpu);
-  const adapterInfo = readAdapterInfo(adapter);
-  const plan = planDevice(adapter, adapterInfo, languageFeatures, options, geometryProfile, false);
-  const device = await requestPlannedDevice(adapter, plan);
-  const context = new GpuContext(
-    device,
-    adapterInfo,
-    plan.limits,
+  return acquireOnAdapter(
+    gpu,
+    adapter,
+    readAdapterInfo(adapter),
+    options,
     languageFeatures,
-    options.onDeviceLost,
     geometryProfile,
-    false,
+    requests,
+    notices,
   );
-  if (notice !== undefined) {
-    context[RUNTIME_INTERNAL].warnOnce(SUBGROUP32_CANARY_WARNING_KEY, notice);
-  }
-  return context;
 };
 
 /**

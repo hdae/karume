@@ -341,7 +341,8 @@ export const DISABLED_FUSION_RULES: unique symbol = Symbol("karume.disabledFusio
  *
  * MUST: the three values are **mutually exclusive** (not a product). The q/k/v of attention are all
  * activations with no storage axis, so the combination "f16 and a8" has nothing to describe.
- * `"f16"` runs as requested only on a device acquired with `acquireGpu({ shaderF16: true })`; on a
+ * `"f16"` runs as requested only on a device acquired with `shader-f16` (`acquireGpu` with
+ * `shaderF16: true`, or `"available"` where the feature works); on a
  * device without `shader-f16` it runs as `"f32"`, with a warning once per device (the device
  * switches — `deviceSwitches` in src/runtime/device-switches.ts).
  * **`"a8"` does not require `shader-f16`** (do not mix it into the feature check).

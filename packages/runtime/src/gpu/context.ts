@@ -456,7 +456,8 @@ export class GpuContext {
    *
    * MUST: by the same discipline as {@link GpuContext.gpuTimingEnabled}, derived from **the
    * features actually enabled**, not from a copy of the requested value. This returns true only
-   * when `acquireGpu({shaderF16: true})` passed both the feature request and the canary run.
+   * when `acquireGpu` with `shaderF16: true` or `"available"` passed both the feature request and
+   * the canary run (`"available"` acquires the device again without the feature after a miss).
    */
   get shaderF16Enabled(): boolean {
     return this.features.has(SHADER_F16_FEATURE);

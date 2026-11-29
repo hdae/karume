@@ -79,6 +79,12 @@ measurements in `docs/research/`.
   and `"a8"` without the WGSL dp4a language feature runs its integer dot product emulated — with each switch's warning.
   `device` is `DeviceFacts`, plain data read from a `GpuContext` with `deviceFacts(gpu)`. `applyDeviceSwitches(gpu,
   options)` derives them on a `GpuContext` and warns once per device and switch.
+- `@karume/runtime`: `acquireGpu({ shaderF16: "available" })` requests `shader-f16` only when the adapter lists it, and
+  acquires the device without it otherwise, without an error. When the feature's known-answer run misses on a device
+  that was granted it, the device is acquired again without it and the miss is warned once, as with
+  `subgroups: "available"`; f16 compute on such a device runs as `"f32"` with the device switch's warning.
+  `shaderF16: true`, `false` and an omitted `shaderF16` behave as before; a value outside the type (a JavaScript
+  caller's typo) now fails with a `GpuFeatureError` instead of meaning "not requested".
 - `@karume/runtime/tune`: the GEMV sweep times the device table's choices too (the profile its device resolves to, at
   `exact` and at `reorder`), in every candidate set and whatever a narrowing, the quick look or the case's M = 1 group
   says, and every reference once more after the rounds (a reference row's `retimedPerDispatch`, or `retimingUnread` —

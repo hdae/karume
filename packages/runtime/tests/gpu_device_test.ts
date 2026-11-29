@@ -279,6 +279,22 @@ test("planShaderF16Feature treats undefined as 'do not request' and fails loudly
   assert(error.message.includes("f32"), error.message);
 });
 
+test("planShaderF16Feature 'available' requests the feature exactly when the adapter lists it, and never rejects", () => {
+  const present = new Set(["shader-f16", "timestamp-query"]);
+  const absent = new Set(["timestamp-query"]);
+  assertEquals(planShaderF16Feature(present, "available"), true);
+  assertEquals(planShaderF16Feature(absent, "available"), false);
+  // Anything but a boolean or "available" throws (a JavaScript caller outside the type): a misspelt
+  // value would otherwise mean "do not request" without a word.
+  const jsCaller = planShaderF16Feature as unknown as (
+    features: ReadonlySet<string>,
+    requested: unknown,
+  ) => boolean;
+  for (const requested of ["true", "Available", 1, null]) {
+    assertThrows(() => jsCaller(present, requested), GpuFeatureError, "shaderF16 must");
+  }
+});
+
 test.skipIf(!GPU_AVAILABLE)(
   "acquireGpu({shaderF16}) requests the feature and enables it only when the runtime canary passes (real GPU)",
   async () => {
@@ -837,11 +853,16 @@ type FakeDeviceRecord = {
  * returns a fresh adapter (an adapter gives one device in WebGPU), and every device records the
  * features it was created with, whether it was destroyed and the pipelines created on it. The
  * device runs the canaries for real against the fake's readback: the subgroups canary's buffer
- * holds 32896 on every lane (or 0 for "mismatch"), the lane-mapping probe's holds 1.
+ * holds 32896 on every lane (or 0 for "mismatch"), the lane-mapping probe's holds 1. With
+ * `shaderF16`, the adapters list `shader-f16` too and the shader-f16 canary reads its known answer
+ * ("pass") or zeros ("mismatch" — the silent all-zero output of denoland/deno#23125). The
+ * "validation" outcome fails the device's first pipeline scope, so it is not combined with a
+ * granted shader-f16 (whose canary runs first).
  */
 const subgroupGpu = (parts: {
   readonly info?: Partial<GPUAdapterInfo>;
   readonly canary: SubgroupCanaryOutcome;
+  readonly shaderF16?: "pass" | "mismatch";
 }): {
   readonly gpu: GPU;
   readonly adapters: () => number;
@@ -863,6 +884,9 @@ const subgroupGpu = (parts: {
       destroy: (): void => {},
       unmap: (): void => {},
       getMappedRange: (): ArrayBuffer => {
+        if (code.includes("enable f16;")) {
+          return new Float32Array(parts.shaderF16 === "pass" ? CANARY_SOLUTION : [0, 0]).buffer;
+        }
         const canary = code.includes("subgroupAdd");
         const value = canary ? (parts.canary === "mismatch" ? 0 : 32896) : 1;
         return new Float32Array(256).fill(value).buffer;
@@ -914,7 +938,11 @@ const subgroupGpu = (parts: {
       adapters += 1;
       const adapter = {
         limits,
-        features: new Set(["subgroups", "subgroup-size-control"]),
+        features: new Set([
+          "subgroups",
+          "subgroup-size-control",
+          ...(parts.shaderF16 === undefined ? [] : [SHADER_F16_FEATURE]),
+        ]),
         ...(parts.info === undefined ? {} : { info: parts.info }),
         requestDevice: (descriptor: GPUDeviceDescriptor): Promise<GPUDevice> =>
           Promise.resolve(createDevice([...(descriptor.requiredFeatures ?? [])])),
@@ -1063,6 +1091,190 @@ describe("acquireGpu subgroups on a device that cannot run 32 lanes (falls back 
     }
   });
 });
+
+describe("acquireGpu shaderF16 'available' (acquires without the feature where it does not work)", () => {
+  it("an adapter that lists shader-f16: requested, the canary passes, the context has it, nothing is told", async () => {
+    const fake = subgroupGpu({ canary: "pass", shaderF16: "pass" });
+    const { value: gpu, warnings } = await captureWarningsAsync(() =>
+      acquireGpu({ gpu: fake.gpu, shaderF16: "available" }),
+    );
+    try {
+      assertEquals(fake.adapters(), 1);
+      assertEquals(fake.devices.length, 1);
+      assertEquals(fake.devices[0]?.requiredFeatures, [SHADER_F16_FEATURE]);
+      assertEquals(gpu.shaderF16Enabled, true);
+      assertEquals(warnings, []);
+    } finally {
+      gpu.destroy();
+    }
+  });
+
+  it("an adapter without it: nothing is requested, no canary runs, nothing is told", async () => {
+    const fake = subgroupGpu({ canary: "pass" });
+    const { value: gpu, warnings } = await captureWarningsAsync(() =>
+      acquireGpu({ gpu: fake.gpu, shaderF16: "available" }),
+    );
+    try {
+      assertEquals(fake.adapters(), 1);
+      assertEquals(fake.devices[0]?.requiredFeatures, []);
+      assertEquals(fake.devices[0]?.pipelines, [], "no canary pipeline on the device");
+      assertEquals(gpu.shaderF16Enabled, false);
+      assertEquals(warnings, []);
+    } finally {
+      gpu.destroy();
+    }
+  });
+
+  it("a known-answer miss: re-acquired on a fresh adapter without the feature, and the miss is warned once", async () => {
+    const fake = subgroupGpu({ canary: "pass", shaderF16: "mismatch" });
+    const { value: gpu, warnings } = await captureWarningsAsync(() =>
+      acquireGpu({ gpu: fake.gpu, shaderF16: "available" }),
+    );
+    try {
+      assertEquals(fake.devices.length, 2);
+      const [granted, plain] = fake.devices;
+      assertEquals(granted?.requiredFeatures, [SHADER_F16_FEATURE]);
+      assertEquals(granted?.destroyed, true, "the device granted the feature is not handed out");
+      assertEquals(plain?.requiredFeatures, []);
+      assertEquals(plain?.destroyed, false);
+      assertEquals(fake.adapters(), 2, "a fresh adapter for the second device");
+      assertEquals(gpu.shaderF16Enabled, false);
+      assertEquals(warnings.length, 1);
+      assert(warnings[0]?.includes("the shader-f16 canary failed"), warnings[0]);
+      assert(warnings[0]?.includes("does not match the known answer"), warnings[0]);
+      assert(warnings[0]?.includes('acquireGpu({ shaderF16: "available" })'), warnings[0]);
+    } finally {
+      gpu.destroy();
+    }
+  });
+
+  it("with subgroups 'available' missing too: each miss gives up its own feature and is warned once", async () => {
+    const fake = subgroupGpu({
+      info: rangeInfo(32, 32),
+      canary: "mismatch",
+      shaderF16: "mismatch",
+    });
+    const { value: gpu, warnings } = await captureWarningsAsync(() =>
+      acquireGpu({ gpu: fake.gpu, shaderF16: "available", subgroups: "available" }),
+    );
+    try {
+      assertEquals(
+        fake.devices.map((device) => [device.requiredFeatures, device.destroyed]),
+        [
+          [[SHADER_F16_FEATURE, "subgroups", "subgroup-size-control"], true],
+          [["subgroups", "subgroup-size-control"], true],
+          [[], false],
+        ],
+      );
+      assertEquals(fake.adapters(), 3);
+      assertEquals(gpu.shaderF16Enabled, false);
+      assertEquals(gpu.features.has("subgroups"), false);
+      assertEquals(warnings.length, 2, warnings.join("\n---\n"));
+      assert(warnings[0]?.includes("shader-f16 canary"), warnings[0]);
+      assert(warnings[1]?.includes("subgroups canary"), warnings[1]);
+    } finally {
+      gpu.destroy();
+    }
+  });
+
+  it("under true a miss stays an error, with no second acquisition", async () => {
+    const fake = subgroupGpu({ canary: "pass", shaderF16: "mismatch" });
+    await assertRejects(
+      () => acquireGpu({ gpu: fake.gpu, shaderF16: true }),
+      GpuFeatureError,
+      "does not match the known answer",
+    );
+    assertEquals(fake.adapters(), 1);
+    assertEquals(fake.devices.length, 1);
+    assertEquals(fake.devices[0]?.destroyed, true);
+  });
+});
+
+/**
+ * The real `GPU` with one fault: the shader-f16 canary of a device created with `shader-f16` writes
+ * 0 where its known answer goes (the silent all-zero output of denoland/deno#23125), so the canary
+ * misses on real hardware. Every other read reaches the real adapter and device (methods bound to
+ * them — the platform objects check their receiver). Counts the adapters taken and the faults
+ * injected; a canary whose WGSL no longer has the replaced line fails loudly instead of passing.
+ */
+const faultyShaderF16Host = (
+  real: GPU,
+): { readonly gpu: GPU; readonly adapters: () => number; readonly faults: () => number } => {
+  let adapters = 0;
+  let faults = 0;
+  const wrap = <T extends object>(target: T, overrides: Readonly<Record<string, unknown>>): T =>
+    new Proxy(target, {
+      get: (object, key) => {
+        if (typeof key === "string" && Object.hasOwn(overrides, key)) return overrides[key];
+        const value: unknown = Reflect.get(object, key, object);
+        return typeof value === "function" ? value.bind(object) : value;
+      },
+    });
+  const faultyDevice = (device: GPUDevice): GPUDevice =>
+    wrap(device, {
+      createShaderModule: (descriptor: GPUShaderModuleDescriptor): GPUShaderModule => {
+        if (!descriptor.code.includes("enable f16;")) return device.createShaderModule(descriptor);
+        const code = descriptor.code.replace("out[0] = acc;", "out[0] = 0.0;");
+        if (code === descriptor.code) throw new Error("the fault no longer fits the canary's WGSL");
+        faults += 1;
+        return device.createShaderModule({ ...descriptor, code });
+      },
+    });
+  const gpu = wrap(real, {
+    requestAdapter: async (options?: GPURequestAdapterOptions): Promise<GPUAdapter | null> => {
+      adapters += 1;
+      const adapter = await real.requestAdapter(options);
+      if (adapter === null) return null;
+      return wrap(adapter, {
+        requestDevice: async (descriptor?: GPUDeviceDescriptor): Promise<GPUDevice> => {
+          const device = await adapter.requestDevice(descriptor);
+          const features = [...(descriptor?.requiredFeatures ?? [])];
+          return features.includes(SHADER_F16_FEATURE) ? faultyDevice(device) : device;
+        },
+      });
+    },
+  });
+  return { gpu, adapters: () => adapters, faults: () => faults };
+};
+
+describe.skipIf(!GPU_AVAILABLE)(
+  "acquireGpu shaderF16 'available' on this adapter (real GPU)",
+  () => {
+    it("enables shader-f16 where the adapter lists it and acquires without it elsewhere, telling nothing", async () => {
+      const { value: gpu, warnings } = await captureWarningsAsync(() =>
+        acquireGpu({ shaderF16: "available" }),
+      );
+      try {
+        assertEquals(gpu.shaderF16Enabled, SHADER_F16_AVAILABLE);
+        assertEquals(gpu.device.features.has(SHADER_F16_FEATURE), SHADER_F16_AVAILABLE);
+        assertEquals(warnings, []);
+      } finally {
+        gpu.destroy();
+      }
+    });
+
+    it.skipIf(!SHADER_F16_AVAILABLE)(
+      "comes back without the feature and warns once when the canary misses (fault injection)",
+      async () => {
+        const host = faultyShaderF16Host(navigator.gpu);
+        const { value: gpu, warnings } = await captureWarningsAsync(() =>
+          acquireGpu({ gpu: host.gpu, shaderF16: "available" }),
+        );
+        try {
+          assertEquals(host.faults(), 1, "the fault reached the canary");
+          assertEquals(host.adapters(), 2, "a fresh adapter for the second device");
+          assertEquals(gpu.shaderF16Enabled, false);
+          assertEquals(gpu.device.features.has(SHADER_F16_FEATURE), false);
+          assertEquals(warnings.length, 1, warnings.join("\n---\n"));
+          assert(warnings[0]?.includes("the shader-f16 canary failed"), warnings[0]);
+          assert(warnings[0]?.includes("observed [0, 1]"), warnings[0]);
+        } finally {
+          gpu.destroy();
+        }
+      },
+    );
+  },
+);
 
 test("the subgroup lane-mapping probe is true only when every lane reports the linear mapping, and does not wait on a lost device", async () => {
   assertEquals(
