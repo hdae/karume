@@ -80,7 +80,7 @@ time.
   or a value the field does not have is refused, naming the row.
 - `quick+` lists a registered table's rule that carries a field by its tile; the cases then measure that tile with
   every field, the table's own geometry among them.
-- Over the sweep's 78 cases `quick+` forms 1,656 rows (896 with the tiles alone) and `full` 10,040 (6,269 with the
+- Over the sweep's 78 cases `quick+` forms 1,709 rows (934 with the tiles alone) and `full` 10,040 (6,269 with the
   tiles alone), counted as the sweep forms them: per case the default's row and every candidate of the set by
   another name. The fields change no case set, default kernel or fingerprint, so a registered table matches whether
   or not its family was swept with them.
@@ -90,7 +90,7 @@ time.
   and the decode alone in `conv2d.rows32`. `nvidia-ampere` and `apple-metal-3` carry none; a table takes one when its
   family is derived from a sweep that measured it.
 - `quick+` and the evaluation set `k88` take every registered table's geometries, so registering a table can grow
-  them: 152 of the 1,656 rows of `quick+` come from `apple-m5` and `apple-metal-3-shared` (1,504 without them). A
+  them: 205 of the 1,709 rows of `quick+` come from `apple-m5` and `apple-metal-3-shared` (1,504 without them). A
   `k88` linear / matmul case takes the geometry each table gives its shape (`gemmShapeGeometry`, the call sites' one
   lookup), so its candidate list moves with a table's grid-fill rule as well as with its `gemmRows`: of the 234 rows
   `k88` forms over its own 19 cases, 3 come from `apple-m5` and `apple-metal-3-shared` and 21 from `nvidia-ampere`'s

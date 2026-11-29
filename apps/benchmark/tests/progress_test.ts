@@ -410,7 +410,7 @@ describe("the progress view of the grid set", () => {
     ]);
     const view = progressView(GRID_PLAN, state, 0);
     expect(view.current?.title).toBe(
-      `Case 2 of 3 · GEMM tile ladder · ${GRID_A} (every tile of the ladder)`,
+      `Case 2 of 3 · GEMM tile ladder · ${GRID_A} (the ladder with the skeleton forms and the tables' own tiles)`,
     );
     expect(view.current?.text).toBe(
       "5 geometries · Timing rounds of every tile, interleaved: 3 of 5",

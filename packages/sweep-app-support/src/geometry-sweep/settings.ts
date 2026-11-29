@@ -149,7 +149,7 @@ export const GEOMETRY_SWEEP_PARAMETERS: readonly Parameter[] = [
     kind: "number",
     name: "quickLookMargin",
     label:
-      "Quick look margin (0: off — every geometry is timed in full; not read by the grid set, which times every ladder tile)",
+      "Quick look margin (0: off — every geometry is timed in full; not read by the grid set, which times every tile of its cases in full: the ladder's, with the skeleton forms, and the tables' own)",
     min: 0,
     max: 1000,
     default: QUICK_LOOK_MARGIN,

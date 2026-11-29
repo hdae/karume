@@ -302,7 +302,7 @@ const KIND_LABEL: Readonly<Record<CaseKind, string>> = {
   other: "the candidates its sentinels predict",
   "first-of-class": "first of its class: every candidate",
   later: "the candidates its class kept",
-  grid: "every tile of the ladder",
+  grid: "the ladder with the skeleton forms and the tables' own tiles",
 };
 
 /** What a phase does, in words, with the unit its count is of. */

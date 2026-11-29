@@ -1,6 +1,8 @@
 /**
  * The summary of a sweep record of the `grid` set (the grid-fill rule's ladder timed in interleaved
- * rounds — ADR 0157): per case, the default row's time and, for every other ladder tile, its speed
+ * rounds — ADR 0157): per case, the default row's time and, for every other tile the case times —
+ * each ladder tile, plain and with the skeleton forms where the case's kernel takes them, and each
+ * registered table's own tile of the case's row count —, its speed
  * against the default as the median over the rounds of the default's round ÷ the tile's round (> 1:
  * the tile is faster), with the spread of those ratios (largest ÷ smallest), and whether every tile
  * wrote the default's words. The rows of a grid case share their reps and their rounds are aligned
@@ -79,7 +81,7 @@ export const gridSummary = (report: GeometrySweepReport): readonly GridCase[] =>
 
 /** The grid summary as lines: a head, then one line per case. */
 export const gridLines = (report: GeometrySweepReport): string[] => [
-  "Grid set: each ladder tile against the case's default tile, the median over the interleaved rounds of the default's round ÷ the tile's (above ×1 the tile is faster) and the spread of those ratios",
+  "Grid set: each tile a case times (the ladder's, plain and with the skeleton forms where the case's kernel takes them, and the registered tables' own) against the case's default tile, the median over the interleaved rounds of the default's round ÷ the tile's (above ×1 the tile is faster) and the spread of those ratios",
   ...gridSummary(report).map(
     (entry) =>
       `${entry.caseId} (×${entry.censusCount}): ${joined([

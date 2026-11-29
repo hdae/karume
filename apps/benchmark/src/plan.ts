@@ -48,7 +48,8 @@ export type SweepId = "gemv" | "geometry" | "grid";
  * What a case is for the estimate: a GEMV case is a `sentinel` (measured with every candidate) or
  * `other` (the candidates its sentinels predict); a geometry case is the `first-of-class` (every
  * candidate of `full`) or `later` (what the class's earlier cases left); a `grid` case times
- * every tile of the ladder.
+ * the ladder's tiles (with the skeleton forms where its kernel takes them) and the registered
+ * tables' own tiles of its row count.
  */
 export type CaseKind = "sentinel" | "other" | "first-of-class" | "later" | "grid";
 
