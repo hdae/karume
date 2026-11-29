@@ -299,6 +299,60 @@ describe("the candidates and the runtime's rules", () => {
       }
     }
   });
+
+  /**
+   * Each companion is needed: the value is refused with any other value of the companion's key in
+   * its place, and refused without it — except a companion at its key's reference value
+   * (`linearCompute: "f32"` beside the packed activations), which an omitted key reads as anyway:
+   * it is there for a declaration that sets another value, and with any other value the packed
+   * activations are refused. Fault: give the packed activations `convCompute: "f32"` beside them
+   * too — `"a8"` in its place still passes the rules.
+   */
+  it("judges each value with no companion it could do without", () => {
+    const omitted: Readonly<Record<string, unknown>> = {
+      ...executionKnobDefaults({}),
+      ...sessionFusionKnobs({}, []),
+    };
+    const vocabulary: Readonly<Record<string, readonly string[]>> = SESSION_OPTION_VALUES;
+    /** The other values a companion's key takes (`numerics`: its op levels at `exact`). */
+    const others = (key: string, value: unknown): readonly unknown[] => {
+      if (typeof value === "boolean") return [!value];
+      if (Object.hasOwn(vocabulary, key)) return vocabulary[key].filter((other) => other !== value);
+      assertEquals(key, "numerics");
+      const ops: unknown = Reflect.get(Object(value), "ops");
+      return [{ ops: Object.fromEntries(Object.keys(Object(ops)).map((kind) => [kind, "exact"])) }];
+    };
+    let companions = 0;
+    for (const { key, candidates } of settingCandidates()) {
+      for (const candidate of candidates) {
+        for (const [companion, value] of Object.entries(candidate.with)) {
+          companions += 1;
+          const cell = `${key} ${String(candidate.value)} beside ${companion}`;
+          const without = Object.fromEntries(
+            Object.entries(candidate.with).filter(([name]) => name !== companion),
+          );
+          const dropped = sessionOptionsViolation({ ...without, ...candidate.setting });
+          if (omitted[companion] === value) {
+            assertEquals(dropped, undefined, `${cell}: dropping the reference value`);
+          } else {
+            assert(dropped !== undefined, `${cell}: passes without it`);
+          }
+          for (const other of others(companion, value)) {
+            assert(
+              sessionOptionsViolation({
+                ...without,
+                ...settingOf(companion, other),
+                ...candidate.setting,
+              }) !== undefined,
+              `${cell}: passes with ${JSON.stringify(other)}`,
+            );
+          }
+        }
+      }
+    }
+    // attentionScoreStorage "none": 1; packedStaticQuantize true: 2; integerGemv true: 3.
+    assertEquals(companions, 6);
+  });
 });
 
 /** The query of each of the twelve classes, called with options a caller outside the types gives. */
