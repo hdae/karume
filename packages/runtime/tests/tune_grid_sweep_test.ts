@@ -7,7 +7,8 @@
 //    the integer cases past the GEMV family's rows.
 // 2. Every case measures the ladder — with the skeleton forms where its kernel takes them —, its
 //    default geometry among it, then every registered table's own tile of its row count that is not
-//    on the list, as its kernel runs it; no two arms of a case share a kernel; the candidates enter
+//    on the list, as its kernel runs it (488 rows over the registered tables, 23 of them the
+//    tables' own tiles); no two arms of a case share a kernel; the candidates enter
 //    no fingerprint of the set (the five-tile records of 2026-11-28 stay readable); the
 //    palindrome of a round times every arm twice; the set takes no quick look; the field derivation
 //    refuses its records.
@@ -181,6 +182,19 @@ describe("the grid set's candidates and rounds", () => {
         }
       }
     }
+  });
+
+  it("times 488 rows over the registered tables: 465 of the ladder (30 cases × 15, 3 scalar cases × 5) and 23 of the tables' own tiles", () => {
+    // A spurious arm (a table's tile already on the list, a form on the scalar kernel) moves a count
+    const counts = gemmCases.map((sweepCase) => ({
+      all: candidatesFor(sweepCase, "grid").length,
+      ladder: gemmCaseTakesForm(sweepCase) ? 3 * GEMM_GRID_LADDER.length : GEMM_GRID_LADDER.length,
+    }));
+    const total = counts.reduce((sum, { all }) => sum + all, 0);
+    const ladderRows = counts.reduce((sum, { ladder }) => sum + ladder, 0);
+    assertEquals(total, 488);
+    assertEquals(ladderRows, 465);
+    assertEquals(total - ladderRows, 23);
   });
 
   it("names a table's tile with its form where the kernel takes it and without it elsewhere, and adds no tile the ladder holds (fault: the table's tile taken as it is written)", () => {
