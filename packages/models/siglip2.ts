@@ -16,7 +16,12 @@
  */
 
 export { Pipeline } from "./src/siglip2/pipeline.ts";
-export type { Assets, FromPretrainedOptions, PipelineOptions } from "./src/siglip2/pipeline.ts";
+export type {
+  Assets,
+  FromPretrainedOptions,
+  PipelineOptions,
+  SessionSettingChoicesOptions,
+} from "./src/siglip2/pipeline.ts";
 /**
  * **The table of sources verified with this package version** (one table per family; keys are the
  * Hugging Face repository name without `karume-`, values are pinned commit SHAs — ADR 0073 / 0092).

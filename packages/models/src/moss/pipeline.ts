@@ -46,6 +46,7 @@ import {
   type DistributionSource,
   type GpuFeaturesSpec,
   type HubRepoRef,
+  type LoadedManifest,
   loadManifest,
   type Manifest,
   type Quant,
@@ -60,7 +61,10 @@ import {
   type FromPretrainedComponentOptions,
   type FromPretrainedHubOptions,
   hubLoadOptions,
+  type SessionSettingChoicesFetchOptions,
 } from "../hub/load-options.ts";
+import { presetChoice, type PresetLoad, presetSettingChoices } from "../hub/setting-choices.ts";
+import type { SessionSettingChoices, SettingsJudgement } from "../session/setting-choices.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import type { PipelineFusionRules } from "../session/fusion-rules.ts";
 import { type ReceivingSession, receivingSessions } from "../session/options.ts";
@@ -108,6 +112,8 @@ import {
 
 /** The public name in messages (ADR 0136 decision 5). */
 const OWNER = "moss.Pipeline";
+/** The published source a call without `ref` is told to pass. */
+const SOURCES_EXAMPLE = 'SOURCES["moss-image"] (@karume/models/moss)';
 
 /** The family name the shared stages and contracts put in their messages. */
 const FAMILY = "MOSS-Image";
@@ -216,6 +222,13 @@ export type FromPretrainedOptions = PipelineOptions &
   FromPretrainedHubOptions &
   FromPretrainedComponentOptions;
 
+/**
+ * The options of {@link Pipeline.sessionSettingChoices}: the preset, and the fetch options of
+ * `fromPretrained` (no option of this family changes which Sessions a load opens).
+ */
+export type SessionSettingChoicesOptions = Pick<FromPretrainedOptions, "model" | "quant"> &
+  SessionSettingChoicesFetchOptions;
+
 /** What the manifest alone settles ({@link mossManifestSelection}). */
 type MossManifestSelection = {
   readonly config: MossPipelineConfig;
@@ -227,6 +240,8 @@ type MossManifestSelection = {
 export type MossSelection = MossManifestSelection & {
   readonly preset: MossPreset;
   readonly gpuFeatures: GpuFeaturesSpec | undefined;
+  /** What the preset was judged on (read by {@link Pipeline.sessionSettingChoices}). */
+  readonly judged: SettingsJudgement;
 };
 
 /** What the admission ({@link admitMoss}) settles before the weights are fetched. */
@@ -361,7 +376,12 @@ const mossPresetSelection = (
   const { quantName, quant } = selected;
   const where = `${OWNER}: quant '${quantName}'`;
   const preset = mossPresetOf(quantName, quant.session, receivers, where);
-  return { ...selected, preset, gpuFeatures: sessionGpuFeatures(quant.gpuFeatures, preset.dit) };
+  return {
+    ...selected,
+    preset,
+    gpuFeatures: sessionGpuFeatures(quant.gpuFeatures, preset.dit),
+    judged: { receivers, declared: quant.session },
+  };
 };
 
 /**
@@ -415,30 +435,38 @@ export const admitMoss = async (
   return { ...selection, dit, vae };
 };
 
+/**
+ * What a load of `options`' preset opens and its admission — shared by {@link loadMoss} and
+ * {@link Pipeline.sessionSettingChoices}.
+ */
+const mossLoad = (
+  loaded: LoadedManifest,
+  options: Pick<PipelineOptions, "model" | "quant" | "gpu" | "signal">,
+): PresetLoad<MossAdmission> => ({
+  selection: resolveSelection(loaded.manifest, presetChoice(options)),
+  componentKeys: COMPONENT_KEYS,
+  admit: async (opener) => {
+    await settleAbort(options.signal);
+    return await admitMoss(loaded.manifest, opener, options);
+  },
+});
+
 /** Fetches and builds (the body of {@link Pipeline.fromPretrained} — module doc "Construction"). */
 const loadMoss = async (
   ref: string | HubRepoRef | DistributionSource,
   options: FromPretrainedOptions,
 ): Promise<MossPipelineState> => {
-  const source = toManifestSource(
-    ref,
-    `${OWNER}.fromPretrained`,
-    'SOURCES["moss-image"] (@karume/models/moss)',
-  );
+  const source = toManifestSource(ref, `${OWNER}.fromPretrained`, SOURCES_EXAMPLE);
   const hubOptions = hubLoadOptions(options);
   const loaded = await loadManifest(source, hubOptions);
-  const selection = resolveSelection(loaded.manifest, {
-    ...(options.model === undefined ? {} : { model: options.model }),
-    ...(options.quant === undefined ? {} : { quant: options.quant }),
-  });
+  const { selection, componentKeys, admit } = mossLoad(loaded, options);
   const { admitted, assets, open } = await loadContainerComponents(
     `${OWNER}.fromPretrained`,
     loaded,
     selection,
-    COMPONENT_KEYS,
+    componentKeys,
     async (opener) => {
-      await settleAbort(options.signal);
-      const admission = await admitMoss(loaded.manifest, opener, options);
+      const admission = await admit(opener);
       // The limits the distribution declares, before the weight parts are fetched (ADR 0089
       // decision 5 — a shared GPU's limits, or the adapter's on the path that acquires its own).
       await assertRequiredLimitsBeforeDownload(
@@ -541,6 +569,33 @@ export class Pipeline {
     options: FromPretrainedOptions = {},
   ): Promise<Pipeline> {
     return new Pipeline(await loadMoss(ref, options));
+  }
+
+  /**
+   * Which values of each Session setting the preset `options` names accepts on the DiT pair —
+   * answered without a GPU, from the manifest and part 0 of the components (and the small assets
+   * admission reads), with the same admission as {@link Pipeline.fromPretrained} (no weight part is
+   * fetched; no adapter is read). Each value's verdict is that of the preset's declaration with that
+   * one setting set to it. This family takes no explicit setting, so the answer describes what its
+   * presets run and what its graphs could take.
+   *
+   * SPEC: docs/spec/numerics.md#the-per-preset-query
+   */
+  static async sessionSettingChoices(
+    ref: string | HubRepoRef | DistributionSource,
+    options: SessionSettingChoicesOptions = {},
+  ): Promise<SessionSettingChoices> {
+    return await presetSettingChoices(
+      `${OWNER}.sessionSettingChoices`,
+      ref,
+      SOURCES_EXAMPLE,
+      options,
+      (loaded, choice) =>
+        mossLoad(loaded, {
+          ...choice,
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+        }),
+    );
   }
 
   /**

@@ -145,7 +145,10 @@ import {
   type FromPretrainedComponentOptions,
   type FromPretrainedHubOptions,
   hubLoadOptions,
+  type SessionSettingChoicesFetchOptions,
 } from "../hub/load-options.ts";
+import { presetChoice, type PresetLoad, presetSettingChoices } from "../hub/setting-choices.ts";
+import type { SessionSettingChoices, SettingsJudgement } from "../session/setting-choices.ts";
 import {
   assetComponentOpener,
   type ComponentOpener,
@@ -191,6 +194,8 @@ const ROPE_BASE = "rope_base";
 
 /** This family's weight components (also the role names component replacement accepts). */
 const COMPONENT_KEYS = [TEXT_ENCODER, TEXT_CONDITIONER, TRANSFORMER, VAE_DECODER] as const;
+/** The published source a call without `ref` is told to pass. */
+const SOURCES_EXAMPLE = 'SOURCES["anima"] (@karume/models/anima)';
 
 /**
  * The weights label of Anima's float containers: every float weight of the distribution is bf16
@@ -529,6 +534,13 @@ export type PipelineOptions = {
 export type FromPretrainedOptions = PipelineOptions &
   FromPretrainedHubOptions &
   FromPretrainedComponentOptions;
+
+/**
+ * The options of {@link Pipeline.sessionSettingChoices}: the preset, and the fetch options of
+ * `fromPretrained` (no option of this family changes which Sessions a load opens).
+ */
+export type SessionSettingChoicesOptions = Pick<FromPretrainedOptions, "model" | "quant"> &
+  SessionSettingChoicesFetchOptions;
 
 /**
  * Options of {@link Pipeline.fromSingleFile}: those of {@link Pipeline.fromPretrained}, with the
@@ -1230,20 +1242,14 @@ export class Pipeline {
       | Promise<Readonly<Record<string, ConvertedComponent>>>,
   ): Promise<Pipeline> {
     assertNoFlatSessionSettings(options, where);
-    const source = toManifestSource(ref, where, 'SOURCES["anima"] (@karume/models/anima)');
+    const source = toManifestSource(ref, where, SOURCES_EXAMPLE);
     const hubOptions = hubLoadOptions(options);
     const loaded = await loadManifest(source, hubOptions);
-    const choice = {
-      ...(options.model === undefined ? {} : { model: options.model }),
-      ...(options.quant === undefined ? {} : { quant: options.quant }),
-    };
-    const selection = resolveSelection(loaded.manifest, choice);
-    const fromFile = await converted(loaded, selection, hubOptions);
     // The signal goes to **both** the fetch layer and the build (no window where aborting stops
     // working the moment the download ends).
     const buildOptions: PipelineOptions = {
       ...(options.gpu === undefined ? {} : { gpu: options.gpu }),
-      ...choice,
+      ...presetChoice(options),
       ...(options.onRunDiagnostics === undefined
         ? {}
         : { onRunDiagnostics: options.onRunDiagnostics }),
@@ -1252,16 +1258,17 @@ export class Pipeline {
       ...(options.residency === undefined ? {} : { residency: options.residency }),
       ...(options.fusionRules === undefined ? {} : { fusionRules: options.fusionRules }),
     };
+    const { selection, componentKeys, admit } = Pipeline.#shape(loaded, buildOptions);
+    const fromFile = await converted(loaded, selection, hubOptions);
     // The family checks run in the admission hook (before the weight parts are fetched —
     // `src/hub/components.ts`).
     const { admitted, assets, open } = await loadContainerComponents(
       where,
       loaded,
       selection,
-      COMPONENT_KEYS,
+      componentKeys,
       async (open) => {
-        const admitted = Pipeline.#admit(loaded.manifest, buildOptions);
-        Pipeline.#judge(admitted, open, buildOptions);
+        const admitted = await admit(open);
         // The `requiredLimits` the distribution declares are checked here **before the weight parts
         // are fetched** (ADR 0089 decision 5 — the limits of a shared GPU, or the adapter's
         // measured values on the path that acquires its own).
@@ -1280,6 +1287,52 @@ export class Pipeline {
       },
     );
     return await Pipeline.#build(admitted, assets, open, buildOptions);
+  }
+
+  /**
+   * What a load of `options`' preset opens and its admission ({@link Pipeline.#admit} then
+   * {@link Pipeline.#judge}) — shared by {@link Pipeline.#load} and
+   * {@link Pipeline.sessionSettingChoices}.
+   */
+  static #shape(
+    loaded: LoadedManifest,
+    options: PipelineOptions,
+  ): PresetLoad<AnimaAdmission & { readonly judged: SettingsJudgement }> {
+    return {
+      selection: resolveSelection(loaded.manifest, presetChoice(options)),
+      componentKeys: COMPONENT_KEYS,
+      admit: (open) => {
+        const admitted = Pipeline.#admit(loaded.manifest, options);
+        return { ...admitted, judged: Pipeline.#judge(admitted, open, options) };
+      },
+    };
+  }
+
+  /**
+   * Which values of each Session setting the preset `options` names accepts — answered without a
+   * GPU, from the manifest and part 0 of the components, with the same admission as
+   * {@link Pipeline.fromPretrained} (no weight part is fetched; no adapter is read). Each value's
+   * verdict is that of the preset's declaration with that one setting set to it, as
+   * `fromPretrained(ref, { quant, session: { [key]: value } })` would judge it on the transformer
+   * ({@link PipelineOptions.session}).
+   *
+   * SPEC: docs/spec/numerics.md#the-per-preset-query
+   */
+  static async sessionSettingChoices(
+    ref: string | HubRepoRef | DistributionSource,
+    options: SessionSettingChoicesOptions = {},
+  ): Promise<SessionSettingChoices> {
+    return await presetSettingChoices(
+      "anima.Pipeline.sessionSettingChoices",
+      ref,
+      SOURCES_EXAMPLE,
+      options,
+      (loaded, choice) =>
+        Pipeline.#shape(loaded, {
+          ...choice,
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+        }),
+    );
   }
 
   /**
@@ -1377,15 +1430,22 @@ export class Pipeline {
    * Judges the admitted settings on the transformer's graph (its part 0 — the one Session that
    * receives them, {@link ANIMA_SESSION_ROUTING}): a value it cannot run, or one with no place in
    * it, fails here, before the weight parts are fetched (the same function as every family,
-   * `resolveSessionOptions`, which composes the same value `#admit` did).
+   * `resolveSessionOptions`, which composes the same value `#admit` did). Returns what it judged
+   * on (read by {@link Pipeline.sessionSettingChoices}).
    */
-  static #judge(admitted: AnimaAdmission, open: ComponentOpener, options: PipelineOptions): void {
+  static #judge(
+    admitted: AnimaAdmission,
+    open: ComponentOpener,
+    options: PipelineOptions,
+  ): SettingsJudgement {
+    const receivers = receivingSessions(ANIMA_SESSION_ROUTING, open, [TRANSFORMER]);
     resolveSessionOptions(
-      receivingSessions(ANIMA_SESSION_ROUTING, open, [TRANSFORMER]),
+      receivers,
       admitted.quant.session,
       options.session ?? {},
       `anima.Pipeline: quant '${admitted.quantName}'`,
     );
+    return { receivers, declared: admitted.quant.session };
   }
 
   /**

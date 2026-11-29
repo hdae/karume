@@ -80,6 +80,7 @@ import {
   type DistributionSource,
   type GpuFeaturesSpec,
   type HubRepoRef,
+  type LoadedManifest,
   loadManifest,
   type Manifest,
   type ModelEntry,
@@ -110,12 +111,15 @@ import {
   resolveSessionOptions,
   type SessionRouting,
 } from "../session/options.ts";
+import type { SessionSettingChoices, SettingsJudgement } from "../session/setting-choices.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import {
   type FromPretrainedComponentOptions,
   type FromPretrainedHubOptions,
   hubLoadOptions,
+  type SessionSettingChoicesFetchOptions,
 } from "../hub/load-options.ts";
+import { presetChoice, type PresetLoad, presetSettingChoices } from "../hub/setting-choices.ts";
 import {
   assetComponentOpener,
   type ComponentOpener,
@@ -128,6 +132,8 @@ import { assertGraphInputDim, assertGraphInputDtype } from "../hub/graph-gates.t
 
 /** Component name in the manifest's weights table (the conventional name of ADR 0041 §3). */
 const MATTE = "matte";
+/** The published source a call without `ref` is told to pass. */
+const SOURCES_EXAMPLE = 'SOURCES["birefnet-hr"] (@karume/models/birefnet)';
 
 /** This family's weights components (also the role names component replacement accepts). */
 const COMPONENT_KEYS = [MATTE] as const;
@@ -181,6 +187,13 @@ export type FromPretrainedOptions = PipelineOptions &
   FromPretrainedComponentOptions & {
     readonly signal?: AbortSignal;
   };
+
+/**
+ * The options of {@link Pipeline.sessionSettingChoices}: the preset, and the fetch options of
+ * `fromPretrained` (no option of this family changes which Sessions a load opens).
+ */
+export type SessionSettingChoicesOptions = Pick<FromPretrainedOptions, "model" | "quant"> &
+  SessionSettingChoicesFetchOptions;
 
 /** Input for building directly from fetched assets (pass the hub's `fetchAssets` result as is). */
 export type Assets = {
@@ -343,6 +356,8 @@ type BirefnetAdmission = {
    * check read this).
    */
   readonly gpuFeatures: GpuFeaturesSpec | undefined;
+  /** What the settings were judged on (read by {@link Pipeline.sessionSettingChoices}). */
+  readonly judged: SettingsJudgement;
 };
 
 /**
@@ -398,8 +413,9 @@ const admitBirefnet = (
   const matte = open(MATTE);
   // A declaration the matte's graph cannot take fails here, on part 0, before any weight part is
   // fetched (one path shared by every family).
+  const receivers = receivingSessions(BIREFNET_SESSION_ROUTING, open, [MATTE]);
   const sessionOptions = resolveSessionOptions(
-    receivingSessions(BIREFNET_SESSION_ROUTING, open, [MATTE]),
+    receivers,
     quant.session,
     {},
     `birefnet.Pipeline: quant '${quantName}'`,
@@ -436,8 +452,28 @@ const admitBirefnet = (
     );
   }
 
-  return { config, quantName, quant, sessionOptions, gpuFeatures };
+  return {
+    config,
+    quantName,
+    quant,
+    sessionOptions,
+    gpuFeatures,
+    judged: { receivers, declared: quant.session },
+  };
 };
+
+/**
+ * What a load of `options`' preset opens and its admission — shared by
+ * {@link loadBirefnetState} and {@link Pipeline.sessionSettingChoices}.
+ */
+const birefnetLoad = (
+  loaded: LoadedManifest,
+  options: PipelineOptions,
+): PresetLoad<BirefnetAdmission> => ({
+  selection: resolveSelection(loaded.manifest, presetChoice(options)),
+  componentKeys: COMPONENT_KEYS,
+  admit: (open) => admitBirefnet(loaded.manifest, open, options),
+});
 
 /**
  * Builds the execution state from the materials that passed admission (GPU acquisition and Session
@@ -566,34 +602,26 @@ export const loadBirefnetState = async (
   ref: string | HubRepoRef | DistributionSource,
   options: FromPretrainedOptions = {},
 ): Promise<BirefnetState> => {
-  const source = toManifestSource(
-    ref,
-    "birefnet.Pipeline.fromPretrained",
-    'SOURCES["birefnet-hr"] (@karume/models/birefnet)',
-  );
+  const source = toManifestSource(ref, "birefnet.Pipeline.fromPretrained", SOURCES_EXAMPLE);
   const hubOptions = hubLoadOptions(options);
   const loaded = await loadManifest(source, hubOptions);
-  const choice = {
-    ...(options.model === undefined ? {} : { model: options.model }),
-    ...(options.quant === undefined ? {} : { quant: options.quant }),
-  };
-  const selection = resolveSelection(loaded.manifest, choice);
   const buildOptions: PipelineOptions = {
     ...(options.gpu === undefined ? {} : { gpu: options.gpu }),
-    ...choice,
+    ...presetChoice(options),
     ...(options.onRunDiagnostics === undefined
       ? {}
       : { onRunDiagnostics: options.onRunDiagnostics }),
   };
+  const { selection, componentKeys, admit } = birefnetLoad(loaded, buildOptions);
   // The family checks run in the admission hook (before weight parts are fetched —
   // `hub/components.ts`).
   const { admitted, open } = await loadContainerComponents(
     "birefnet.Pipeline.fromPretrained",
     loaded,
     selection,
-    COMPONENT_KEYS,
+    componentKeys,
     async (open) => {
-      const admitted = admitBirefnet(loaded.manifest, open, buildOptions);
+      const admitted = await admit(open);
       // The `requiredLimits` the distribution declared are checked here, **before weight parts are
       // fetched** (ADR 0089 decision 5 — a shared GPU's limits, or the adapter's measured values on
       // the path that acquires its own).
@@ -659,6 +687,28 @@ export class Pipeline {
     options: FromPretrainedOptions = {},
   ): Promise<Pipeline> {
     return new Pipeline(await loadBirefnetState(ref, options));
+  }
+
+  /**
+   * Which values of each Session setting the preset `options` names accepts — answered without a
+   * GPU, from the manifest and part 0 of the component (the graph), with the same admission as
+   * {@link Pipeline.fromPretrained} (no weight part is fetched; no adapter is read). Each value's
+   * verdict is that of the preset's declaration with that one setting set to it. This family takes
+   * no explicit setting, so the answer describes what its preset runs and what its graph could take.
+   *
+   * SPEC: docs/spec/numerics.md#the-per-preset-query
+   */
+  static async sessionSettingChoices(
+    ref: string | HubRepoRef | DistributionSource,
+    options: SessionSettingChoicesOptions = {},
+  ): Promise<SessionSettingChoices> {
+    return await presetSettingChoices(
+      "birefnet.Pipeline.sessionSettingChoices",
+      ref,
+      SOURCES_EXAMPLE,
+      options,
+      birefnetLoad,
+    );
   }
 
   /**

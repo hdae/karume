@@ -31,6 +31,26 @@
         "kind": "typeAlias"
       },
       {
+        "name": "SessionSettingChoices",
+        "kind": "typeAlias"
+      },
+      {
+        "name": "SessionSettingChoicesFetchOptions",
+        "kind": "typeAlias"
+      },
+      {
+        "name": "SessionSettingReceiver",
+        "kind": "typeAlias"
+      },
+      {
+        "name": "SessionSettingVerdict",
+        "kind": "typeAlias"
+      },
+      {
+        "name": "SessionSettingVerdicts",
+        "kind": "typeAlias"
+      },
+      {
         "name": "SessionSettings",
         "kind": "typeAlias"
       },
@@ -177,6 +197,10 @@
         "kind": "typeAlias"
       },
       {
+        "name": "SessionSettingChoicesOptions",
+        "kind": "typeAlias"
+      },
+      {
         "name": "SingleFileSource",
         "kind": "typeAlias"
       },
@@ -241,6 +265,10 @@
       {
         "name": "SOURCES",
         "kind": "variable"
+      },
+      {
+        "name": "SessionSettingChoicesOptions",
+        "kind": "typeAlias"
       }
     ],
     "./depth-anything": [
@@ -275,6 +303,10 @@
       {
         "name": "SOURCES",
         "kind": "variable"
+      },
+      {
+        "name": "SessionSettingChoicesOptions",
+        "kind": "typeAlias"
       }
     ],
     "./embeddinggemma": [
@@ -317,6 +349,10 @@
       {
         "name": "SOURCES",
         "kind": "variable"
+      },
+      {
+        "name": "SessionSettingChoicesOptions",
+        "kind": "typeAlias"
       },
       {
         "name": "TokenizeOptions",
@@ -589,6 +625,10 @@
         "kind": "typeAlias"
       },
       {
+        "name": "SessionSettingChoicesOptions",
+        "kind": "typeAlias"
+      },
+      {
         "name": "SpeculationGateOptions",
         "kind": "typeAlias"
       },
@@ -815,6 +855,10 @@
         "kind": "typeAlias"
       },
       {
+        "name": "SessionSettingChoicesOptions",
+        "kind": "typeAlias"
+      },
+      {
         "name": "chatPrompt",
         "kind": "function"
       },
@@ -893,6 +937,10 @@
         "kind": "variable"
       },
       {
+        "name": "SessionSettingChoicesOptions",
+        "kind": "typeAlias"
+      },
+      {
         "name": "SpeakerInput",
         "kind": "typeAlias"
       }
@@ -933,6 +981,10 @@
       {
         "name": "SOURCES",
         "kind": "variable"
+      },
+      {
+        "name": "SessionSettingChoicesOptions",
+        "kind": "typeAlias"
       },
       {
         "name": "imageToRgba",
@@ -989,6 +1041,10 @@
         "kind": "variable"
       },
       {
+        "name": "SessionSettingChoicesOptions",
+        "kind": "typeAlias"
+      },
+      {
         "name": "Utterance",
         "kind": "typeAlias"
       },
@@ -1029,6 +1085,10 @@
       {
         "name": "SOURCES",
         "kind": "variable"
+      },
+      {
+        "name": "SessionSettingChoicesOptions",
+        "kind": "typeAlias"
       }
     ],
     "./umt5": [
@@ -1063,6 +1123,10 @@
       {
         "name": "SOURCES",
         "kind": "variable"
+      },
+      {
+        "name": "SessionSettingChoicesOptions",
+        "kind": "typeAlias"
       }
     ],
     "./wan": [
@@ -1121,6 +1185,10 @@
       {
         "name": "SOURCES",
         "kind": "variable"
+      },
+      {
+        "name": "SessionSettingChoicesOptions",
+        "kind": "typeAlias"
       },
       {
         "name": "Ti2vGenerateRequest",

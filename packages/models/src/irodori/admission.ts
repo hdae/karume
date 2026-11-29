@@ -14,7 +14,14 @@
  */
 
 import type { SessionOptions } from "@karume/runtime";
-import type { GpuFeaturesSpec, Manifest, ModelEntry, Quant } from "@karume/hub";
+import {
+  type GpuFeaturesSpec,
+  type LoadedManifest,
+  type Manifest,
+  type ModelEntry,
+  type Quant,
+  resolveSelection,
+} from "@karume/hub";
 
 import {
   IRODORI_PIPELINE_MAJOR,
@@ -35,6 +42,8 @@ import {
   type SessionRouting,
 } from "../session/options.ts";
 import { assetComponentOpener, type ComponentOpener, type GraphOwner } from "../hub/components.ts";
+import { presetChoice, type PresetLoad } from "../hub/setting-choices.ts";
+import type { SettingsJudgement } from "../session/setting-choices.ts";
 import { readAssetBuffer, readAssetJson } from "../hub/asset-readers.ts";
 import { assertGraphInputDim } from "../hub/graph-gates.ts";
 
@@ -322,6 +331,8 @@ export type IrodoriAdmission = {
    * check read this).
    */
   readonly gpuFeatures: GpuFeaturesSpec | undefined;
+  /** What the settings were judged on (read by `Pipeline.sessionSettingChoices`). */
+  readonly judged: SettingsJudgement;
 };
 
 /**
@@ -396,8 +407,9 @@ export const admitIrodori = async (
   // Explicit > quant declaration > runtime default (one function shared by every family). Both a
   // declaration and an explicit option the graphs of `dit` and `dit_context` cannot take fail here,
   // on part 0, before the weight parts are fetched.
+  const receivers = receivingSessions(IRODORI_SESSION_ROUTING, open, [DIT, DIT_CONTEXT]);
   const ditSessionOptions = resolveSessionOptions(
-    receivingSessions(IRODORI_SESSION_ROUTING, open, [DIT, DIT_CONTEXT]),
+    receivers,
     quant.session,
     options.session ?? {},
     `irodori.Pipeline: quant '${quantName}'`,
@@ -492,5 +504,19 @@ export const admitIrodori = async (
     ditContextOutputs,
     ditSessionOptions,
     gpuFeatures,
+    judged: { receivers, declared: quant.session },
   };
 };
+
+/**
+ * What a load of `options`' preset opens and its admission — shared by `Pipeline.fromPretrained`
+ * and `Pipeline.sessionSettingChoices`.
+ */
+export const irodoriLoad = (
+  loaded: LoadedManifest,
+  options: PipelineOptions,
+): PresetLoad<IrodoriAdmission> => ({
+  selection: resolveSelection(loaded.manifest, presetChoice(options)),
+  componentKeys: COMPONENT_KEYS,
+  admit: (open) => admitIrodori(loaded.manifest, open, options),
+});

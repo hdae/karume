@@ -35,6 +35,7 @@ export { Pipeline } from "./src/embeddinggemma/pipeline.ts";
 export type {
   Assets,
   FromPretrainedOptions,
+  SessionSettingChoicesOptions,
   PipelineOptions,
 } from "./src/embeddinggemma/pipeline.ts";
 /**

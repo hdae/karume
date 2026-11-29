@@ -10,7 +10,11 @@
  * DECIDED: [ADR 0097](../../docs/decisions/0097-gemma4-qat-integration.md).
  */
 export { Pipeline } from "./src/gemma/qat-pipeline.ts";
-export type { FromPretrainedOptions, PipelineOptions } from "./src/gemma/qat.ts";
+export type {
+  FromPretrainedOptions,
+  PipelineOptions,
+  SessionSettingChoicesOptions,
+} from "./src/gemma/qat.ts";
 export { ropeInputs } from "./src/gemma/qat.ts";
 /**
  * **The table of sources verified with this package version** (one table per family; keys are the

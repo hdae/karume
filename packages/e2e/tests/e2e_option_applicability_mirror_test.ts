@@ -20,12 +20,19 @@
 //   least one preset), {@link NEWLY_REJECTED} (the table accepted the key, the check refuses at least
 //   one) and {@link UNCHANGED};
 // - a borrower's own places: true on its graph alone, not only through the union with its lender;
-// - the same on the Sessions a **default load** opens (no option that opens a component —
-//   `OPENED_ON_REQUEST` in `helpers/preset-receivers.ts`): every declared `session` is accepted
-//   there too, and the cells where its verdicts differ from those with every component opened are
-//   pinned in {@link DEFAULT_LOAD} (Gemma 4 opens its drafter only under `speculative`, so its
-//   float-target presets accept `linearCompute: "a8"` only with the int8 drafter, and accept `"f16"`
-//   without it).
+// - the same on the Sessions a **default load** opens (no option that opens a component — the
+//   Sessions the family's own `sessionSettingChoices` reports for the preset, its load shape): every
+//   declared `session` is accepted there too, and the cells where its verdicts differ from those with
+//   every component opened are pinned in {@link DEFAULT_LOAD} (Gemma 4 opens its drafter only under
+//   `speculative`, so its float-target presets accept `linearCompute: "a8"` only with the int8
+//   drafter, and accept `"f16"` without it);
+// - the per-preset query agrees with admission: for every candidate value of every setting the
+//   family's `sessionSettingChoices` reports (read through the hub from the same mirror), the
+//   preset's declaration with that one setting (and the settings it is judged with) is accepted by
+//   `resolveSessionOptions` on the gate's own receivers exactly when the query says so, a refusal
+//   carries the same text, and an accepted value has the places the runtime gives; its Sessions are
+//   the receivers; and Gemma 4's query with `speculative` and without counts `linearCompute` as
+//   the two loads' rows pin.
 //
 // `numerics` is not judged (a level admits strategies and demands none), so `numerics: "reorder"`
 // is accepted by every family, where the tables accepted it for Gemma 4 only.
@@ -33,16 +40,26 @@
 // On a machine without the mirrors it **SKIPs explicitly** with a reason (the shape with no mirror
 // at all is FAILed by `runtime/tests/distribution_gate_test.ts`).
 
+import { fileURLToPath } from "node:url";
 import { isNotFound, readDir, readTextFile } from "@karume/test-support/fs";
 import { test } from "vite-plus/test";
 import { assertEquals } from "@std/assert";
+import type { DistributionSource } from "@karume/hub";
+import { nodeDirectory } from "@karume/hub/node";
 import type { IrGraph } from "../../runtime/src/format/ir.ts";
 import { sessionOptionApplicability } from "../../runtime/src/runtime/option-applicability.ts";
 import type { SessionOptions } from "../../runtime/src/runtime/session-types.ts";
 import { planWeightResidency } from "../../runtime/src/runtime/weight-residency.ts";
 import type { ContainerManifest } from "../../runtime/tests/helpers/container-graph.ts";
-import { type ReceivingSession, resolveSessionOptions } from "../../models/src/session/options.ts";
-import { type PresetLoad, presetReceivers } from "./helpers/preset-receivers.ts";
+import type { SessionSettingChoices } from "../../models/mod.ts";
+import {
+  composeSessionOptions,
+  type ReceivingSession,
+  resolveSessionOptions,
+  type SessionSettings,
+} from "../../models/src/session/options.ts";
+import { presetReceivers } from "./helpers/preset-receivers.ts";
+import { settingChoicesOf } from "./helpers/setting-choices.ts";
 
 const MODELS_ROOT = new URL("../../../models/", import.meta.url);
 
@@ -239,6 +256,106 @@ const DEFAULT_LOAD: readonly Row[] = [
 
 type Verdict = "accepted" | "noPlace" | "structural";
 
+/** Which load the receivers are those of: one that opens every component, or a default one. */
+type PresetLoad = "every component" | "default";
+
+/** The verdict a refusal's text gives (the kind admission's messages name). */
+const verdictOfRefusal = (refusal: string | undefined): Verdict =>
+  refusal === undefined
+    ? "accepted"
+    : refusal.includes(" cannot run on '")
+      ? "structural"
+      : refusal.includes(" has no effect: ")
+        ? "noPlace"
+        : (() => {
+            throw new Error(`not a judgement's refusal: ${refusal}`);
+          })();
+
+/** One setting at one value, as a caller outside the types would give it. */
+const settingOf = (key: string, value: unknown): SessionSettings => {
+  const setting: SessionSettings = {};
+  Object.defineProperty(setting, key, { value, enumerable: true });
+  return setting;
+};
+
+/**
+ * Where the query disagrees with admission on one preset (empty when it agrees): its Sessions
+ * against the gate's receivers, and per reported value the verdict, the refusal's text and an
+ * accepted value's places against `resolveSessionOptions` and the runtime's judgement on them.
+ */
+const queryDisagreements = (
+  choices: SessionSettingChoices,
+  receivers: readonly ReceivingSession[],
+  declared: SessionOptions,
+  where: string,
+): readonly string[] => {
+  const found: string[] = [];
+  const sessions = receivers.map(({ role, receives, lender }) => ({
+    role,
+    receives,
+    ...(lender === undefined ? {} : { lender: lender.role }),
+  }));
+  if (JSON.stringify(choices.sessions) !== JSON.stringify(sessions)) {
+    found.push(`${where}: sessions ${JSON.stringify(choices.sessions)}`);
+  }
+  if (choices.settings.length === 0) found.push(`${where}: no setting reported`);
+  for (const { key, values } of choices.settings) {
+    for (const choice of values) {
+      const cell = `${where} ${key}=${String(choice.value)}`;
+      const explicit: SessionSettings = { ...choice.judgedWith, ...settingOf(key, choice.value) };
+      let refusal: string | undefined;
+      try {
+        resolveSessionOptions(receivers, declared, explicit, where);
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        refusal = error.message.slice(`${where}: `.length);
+      }
+      if (choice.accepted !== (refusal === undefined) || choice.refusal !== refusal) {
+        found.push(
+          `${cell}: query ${choice.refusal ?? "accepted"} / admission ${refusal ?? "accepted"}`,
+        );
+        continue;
+      }
+      if (!choice.accepted || choice.reference) continue;
+      const effective = composeSessionOptions(declared, explicit, where);
+      const places = receivers
+        .filter(({ receives }) => receives === "all" || receives.some((name) => name === key))
+        .map((receiver) => ({
+          role: receiver.role,
+          places:
+            sessionOptionApplicability(
+              receiver.graph,
+              planWeightResidency(receiver.graph),
+              effective,
+              receiver.lender?.graph,
+            ).find((judgement) => judgement.key === key)?.places ?? 0,
+        }));
+      if (JSON.stringify(choice.places) !== JSON.stringify(places)) {
+        found.push(`${cell}: places ${JSON.stringify(choice.places)} / ${JSON.stringify(places)}`);
+      }
+    }
+  }
+  return found;
+};
+
+/** The query's verdicts of Gemma 4's `linearCompute` cells, as `family\tcase` → counts. */
+const countLinearCompute = (
+  counts: Map<string, [number, number, number]>,
+  family: string,
+  choices: SessionSettingChoices,
+): void => {
+  const linear = choices.settings.find(({ key }) => key === "linearCompute");
+  for (const value of ["a8", "f16"]) {
+    const choice = linear?.values.find((one) => one.value === value);
+    if (choice === undefined) throw new Error(`${family}: no linearCompute "${value}" reported`);
+    const cell = `${family}\tlinearCompute=${value}`;
+    const count = counts.get(cell) ?? [0, 0, 0];
+    const verdict = verdictOfRefusal(choice.refusal);
+    count[verdict === "accepted" ? 0 : verdict === "noPlace" ? 1 : 2] += 1;
+    counts.set(cell, count);
+  }
+};
+
 /** The verdict of one admission call, read from what it throws. */
 const verdictOfCall = (call: () => unknown): Verdict => {
   try {
@@ -331,6 +448,20 @@ test.skipIf(MIRRORS.length === 0)(
       default: new Map(),
     };
     const declaredRefusals: string[] = [];
+    // The query read through the hub from the same mirrors (a cross-repository part from its own).
+    const crossRepo = Object.fromEntries(
+      MIRRORS.map(([name]) => [
+        `${MIRROR_OWNER}/${name}`,
+        nodeDirectory(fileURLToPath(new URL(`${name}/`, MODELS_ROOT))),
+      ]),
+    );
+    const disagreements: string[] = [];
+    // Gemma 4's `linearCompute` verdicts as the query gives them, with and without the drafter.
+    const queried: Readonly<Record<PresetLoad, Map<string, [number, number, number]>>> = {
+      "every component": new Map(),
+      default: new Map(),
+    };
+    const timings: (readonly [string, number])[] = [];
     // A borrower's own a8 places (the DiT pair's `dit_skip22`, the Wan `_32` decoders): true on its
     // own graph, not only through the union with its lender.
     const borrowerPlaces: string[] = [];
@@ -342,17 +473,47 @@ test.skipIf(MIRRORS.length === 0)(
         mirrors: roots,
         cache: new Map<string, IrGraph>(),
       };
+      const distribution: DistributionSource = nodeDirectory(fileURLToPath(source.root), {
+        crossRepo,
+      });
       for (const [model, entry] of Object.entries(manifest.models)) {
         const family = entry.pipeline.split("/")[0];
+        // The family's query (an unknown pipeline name fails there rather than SKIPs).
+        const query = settingChoicesOf(family, mirror);
         for (const [quantName, quant] of Object.entries(entry.quants)) {
           presets += 1;
           const where = `${mirror} ${model} '${quantName}'`;
           // The family's routing (an unknown pipeline name fails there rather than SKIPs).
           const receivers = await presetReceivers(source, family, model, quant.weights);
+          // The default load opens what the family's own load shape opens without an option that
+          // opens a component: the Sessions its query reports.
+          const started = performance.now();
+          const choices = await query(distribution, { model, quant: quantName });
+          timings.push([where, performance.now() - started]);
           const loads: Readonly<Record<PresetLoad, readonly ReceivingSession[]>> = {
             "every component": receivers,
-            default: await presetReceivers(source, family, model, quant.weights, "default"),
+            default: await presetReceivers(
+              source,
+              family,
+              model,
+              quant.weights,
+              choices.sessions.map(({ role }) => role),
+            ),
           };
+          disagreements.push(
+            ...queryDisagreements(choices, loads.default, quant.session ?? {}, `${where} (query)`),
+          );
+          if (family === "gemma4") {
+            countLinearCompute(queried.default, family, choices);
+            // With the drafter where the preset has one: the load that opens every component.
+            const full = Object.hasOwn(quant.weights, "drafter")
+              ? await query(distribution, { model, quant: quantName, speculative: true })
+              : choices;
+            disagreements.push(
+              ...queryDisagreements(full, receivers, quant.session ?? {}, `${where} (speculative)`),
+            );
+            countLinearCompute(queried["every component"], family, full);
+          }
           for (const receiver of receivers) {
             const option = Object.hasOwn(BORROWER_OPTIONS, receiver.role)
               ? BORROWER_OPTIONS[receiver.role]
@@ -384,6 +545,13 @@ test.skipIf(MIRRORS.length === 0)(
       }
     }
     assertEquals(declaredRefusals, []);
+    assertEquals(disagreements, []);
+    const slowest = timings.toSorted(([, a], [, b]) => b - a).slice(0, 5);
+    console.log(
+      `[karume] sessionSettingChoices on ${timings.length} presets: ` +
+        `${timings.reduce((sum, [, ms]) => sum + ms, 0).toFixed(0)} ms in all; slowest ` +
+        slowest.map(([where, ms]) => `${where} ${ms.toFixed(0)} ms`).join(", "),
+    );
     // Do not let a run that read no preset go green.
     if (presets === 0) throw new Error("mirrors exist but not one preset was judged");
     // Every borrower on i8 weights has places of its own (the two MOSS-Image presets' `dit_skip22`,
@@ -415,5 +583,23 @@ test.skipIf(MIRRORS.length === 0)(
       lines(DEFAULT_LOAD).filter((line) => lines(every).includes(line)),
       [],
     );
+    // Gemma 4's query, without and with the drafter, counts `linearCompute` as the two loads' rows
+    // pin (its presets' declarations set no linear key, so the declaration changes no count).
+    const gemmaLinear = (rows: readonly Row[]) =>
+      lines(
+        rows.filter(
+          ([family, option]) => family === "gemma4" && option.startsWith("linearCompute"),
+        ),
+      );
+    for (const [load, rows] of [
+      ["default", DEFAULT_LOAD],
+      ["every component", every],
+    ] as const) {
+      assertEquals(
+        [...queried[load]].map(([cell, count]) => `${cell}\t${count.join("/")}`).sort(),
+        gemmaLinear(rows).sort(),
+        load,
+      );
+    }
   },
 );

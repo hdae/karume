@@ -64,6 +64,25 @@ export type { ComponentSource } from "./src/hub/components.ts";
 export type { SessionSettings } from "./src/session/options.ts";
 
 /**
+ * The answer of every family's `sessionSettingChoices` — which values of each setting a preset
+ * accepts on the Sessions a load builds, from the manifest and part 0 alone (no GPU, no weight
+ * part): the preset and its declaration, the receiving Sessions, and per setting and per value the
+ * verdict (accepted, or admission's refusal), the places, the settings it is judged with and the
+ * device features it requires or uses when available. Plain data.
+ */
+export type {
+  SessionSettingChoices,
+  SessionSettingReceiver,
+  SessionSettingVerdict,
+  SessionSettingVerdicts,
+} from "./src/session/setting-choices.ts";
+/**
+ * The fetch options every family's `SessionSettingChoicesOptions` shares (the fetch-layer knobs of
+ * `fromPretrained` without `onProgress`, the component replacement and `signal`).
+ */
+export type { SessionSettingChoicesFetchOptions } from "./src/hub/load-options.ts";
+
+/**
  * A failure caused by the input (the request itself cannot be accepted = fixing the input makes it
  * pass). **One type across all families**, so a host serving every family can tell 400 from 500
  * with this one type. Broken internal invariants, asset mismatches and GPU capacity are thrown as

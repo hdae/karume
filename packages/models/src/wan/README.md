@@ -53,7 +53,9 @@ the addendum on the stage 10c GPU gates and the stage 10d-4 results); Chrome has
 The distribution is `karume-wan2.2` (ADR 0121 stage 8), published on Hugging Face as the
 `"wan2.2"` key of the `wan.SOURCES` table (`config.ts`). `wan.Ti2vPipeline.fromPretrained` loads it
 through `@karume/hub` (a local mirror is passed as a `denoDirectory` source handle), and
-`fromAssets` takes the manifest and the bytes. Both go through the same admission. The
+`fromAssets` takes the manifest and the bytes. Both go through the same admission, and so does
+`wan.Ti2vPipeline.sessionSettingChoices` (no GPU, no weight part), which answers which values of each
+Session setting a preset accepts on the DiT and the VAE decoders. The
 distribution's text assets are the ones built from the Wan2.1 T2V 1.3B checkpoint (the umT5
 embeddings and tokenizer, ADR 0121 decision 9). The
 `text_encoder` component is a cross-repository reference to the umT5 distribution

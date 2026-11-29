@@ -441,12 +441,11 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
    * @param target The target's container (default the one without the packed branch).
    * @param drafterInput The drafter's container (default the one that borrows the target's table).
    */
-  const load = async (
-    options: PipelineOptions,
+  const serve = async (
     session: Readonly<Record<string, unknown>> = {},
     target: ModelInput = targetComponent(),
     drafterInput: ModelInput = drafterComponent(),
-  ): Promise<Pipeline> => {
+  ) => {
     const model = await serveContainer("model/model.f32", target, BLOCKS);
     const drafter = await serveContainer("drafter/model.f32", drafterInput, BLOCKS);
     const tokenizer = tokenizerBytes();
@@ -473,6 +472,16 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
       new Map([...model.files, ...drafter.files, ["tokenizer.json", tokenizer]]),
       { model: model.parts, drafter: drafter.parts },
     );
+    return { rig, parts: [...model.parts, ...drafter.parts].map((part) => part.path) };
+  };
+
+  const load = async (
+    options: PipelineOptions,
+    session: Readonly<Record<string, unknown>> = {},
+    target: ModelInput = targetComponent(),
+    drafterInput: ModelInput = drafterComponent(),
+  ): Promise<Pipeline> => {
+    const { rig } = await serve(session, target, drafterInput);
     return await Pipeline.fromPretrained(
       { repo: REPO, revision: SHA, hubUrl: HUB_URL },
       {
@@ -485,6 +494,48 @@ describe("gemma.Pipeline attentionRowBlockMaxBytes", () => {
       },
     );
   };
+
+  /**
+   * The query opens what a load with the same `speculative` opens (the drafter only under it), with
+   * the same admission, and reads part 0 alone. Fault: build the query's component keys without the
+   * drafter — the speculative answer lists the target alone.
+   */
+  describe("sessionSettingChoices", () => {
+    it("answers on the target alone by default and on the target and its drafter under speculative, reading part 0 only", async () => {
+      const { rig, parts } = await serve({}, targetComponent(true));
+      const ref = { repo: REPO, revision: SHA, hubUrl: HUB_URL };
+      const hub = { fetch: rig.mock.fetch, caches: rig.hubOptions.caches };
+      const plain = await Pipeline.sessionSettingChoices(ref, hub);
+      const speculative = await Pipeline.sessionSettingChoices(ref, { ...hub, speculative: {} });
+      assertEquals(plain.sessions, [{ role: "model", receives: "all" }]);
+      assertEquals(speculative.sessions, [
+        { role: "model", receives: "all" },
+        { role: "drafter", receives: "all", lender: "model" },
+      ]);
+      assertEquals([plain.model, plain.quant], ["test", "f32"]);
+      // The packed branch's int4 linear is the place "a8" has.
+      const a8 = plain.settings
+        .find(({ key }) => key === "linearCompute")
+        ?.values.find(({ value }) => value === "a8");
+      assertEquals(a8?.accepted, true);
+      assertEquals(a8?.places, [{ role: "model", places: 1 }]);
+      // The full slots of the target take f16 storage.
+      const kv16 = speculative.settings
+        .find(({ key }) => key === "fullStateStorage")
+        ?.values.find(({ value }) => value === "f16");
+      assertEquals(kv16?.accepted, true);
+      // Part 0 of each container and the manifest, no weight part and no tokenizer.
+      const read = rig.mock.paths.filter(
+        (path) => parts.includes(path) || path === "tokenizer.json",
+      );
+      assertEquals(
+        [...new Set(read)].toSorted((a, b) => a.localeCompare(b)),
+        [parts[0], parts.find((path) => path.startsWith("drafter/")) ?? ""].toSorted((a, b) =>
+          a.localeCompare(b),
+        ),
+      );
+    });
+  });
 
   describe("the Sessions", () => {
     it("the target Session and the drafter Session both get the value", async () => {

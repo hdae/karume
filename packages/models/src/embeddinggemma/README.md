@@ -166,6 +166,10 @@ the count first; `embed` still refuses both.
 
 ## Construction checks
 
+`Pipeline.sessionSettingChoices` runs the same admission without a GPU and without the weight parts
+(with the same `vision` / `audio`, so on the same Sessions) and answers which values of each Session
+setting the preset accepts.
+
 `admitEmbeddingGemma` runs before a weight part is fetched: the pipeline name and major, the
 `pipelineConfig` schema, the quant (its `session` judged on the graphs of the Sessions this load
 builds — `EMBEDDINGGEMMA_SESSION_ROUTING`), the tokenizer asset's declaration, a shared GPU's features and

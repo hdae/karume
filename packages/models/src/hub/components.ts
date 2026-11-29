@@ -177,6 +177,29 @@ export type ComponentSource = {
  */
 export type FamilyAdmission<Admitted> = (open: ComponentOpener) => Admitted | Promise<Admitted>;
 
+/**
+ * What the first half of a load leaves ({@link admitContainerComponents}): the opened components
+ * and the material family admission settled, with what the second half
+ * ({@link fetchContainerComponents}) fetches.
+ */
+export type AdmittedComponents<Admitted> = {
+  /** Opener for the weights components (anything outside the given `componentKeys` fails loudly). */
+  readonly open: ComponentOpener;
+  /** The material that family admission ({@link FamilyAdmission}) settled. */
+  readonly admitted: Admitted;
+  /**
+   * The weight parts and assets left to fetch, and how (read only by
+   * {@link fetchContainerComponents}).
+   */
+  readonly rest: {
+    readonly loaded: LoadedManifest;
+    readonly selection: ResolvedSelection;
+    readonly seats: readonly Seat[];
+    readonly weightParts: ReadonlyMap<Seat, readonly FileRef[]>;
+    readonly hubOptions: FetchAssetsOptions;
+  };
+};
+
 /** Return value of {@link loadContainerComponents}. */
 export type ContainerComponents<Admitted> = {
   /** Opener for the weights components (anything outside the given `componentKeys` fails loudly). */
@@ -491,17 +514,14 @@ const prefetchSeats = async (
 /**
  * Fetches only each component's descriptor (part 0) and runs admission (merge + capability +
  * family); once that passes, downloads the weight parts into the persistent cache and fetches the
- * remaining assets (the manifest's `assets`) in full.
+ * remaining assets (the manifest's `assets`) in full — {@link admitContainerComponents}, then
+ * {@link fetchContainerComponents}.
  *
  * MUST: `admit` ({@link FamilyAdmission}) is a parameter that cannot be omitted — "do not download
  * a single byte of weights for a model that cannot run" is not met by the runtime's capability
  * check alone; it holds as written only once the family's checks (pipeline name / major, the
  * `pipelineConfig` schema, the graph-vs-config check, the features of the shared GPU) all sit in
  * the early step.
- *
- * MUST: the checks of the replacement option ({@link LoadContainerOptions.components}) (the role
- * exists, the graph descriptor is identical) finish before any descriptor is fetched — reading the
- * other repo's manifest is enough to decide them.
  */
 export const loadContainerComponents = async <Admitted>(
   where: string,
@@ -510,7 +530,30 @@ export const loadContainerComponents = async <Admitted>(
   componentKeys: readonly string[],
   admit: FamilyAdmission<Admitted>,
   options: LoadContainerOptions = {},
-): Promise<ContainerComponents<Admitted>> => {
+): Promise<ContainerComponents<Admitted>> =>
+  await fetchContainerComponents(
+    await admitContainerComponents(where, loaded, selection, componentKeys, admit, options),
+  );
+
+/**
+ * The first half of a load ({@link loadContainerComponents}): fetches only each component's
+ * descriptor (part 0), opens it (merge + capability) and runs family admission on the opener. It
+ * reads nothing of a weight part; family admission may read an asset that shares no part with
+ * weight blocks (module doc). The per-preset query (`sessionSettingChoices`) runs this half
+ * alone, with its family's own admission, so the two cannot disagree.
+ *
+ * MUST: the checks of the replacement option ({@link LoadContainerOptions.components}) (the role
+ * exists, the graph descriptor is identical) finish before any descriptor is fetched — reading the
+ * other repo's manifest is enough to decide them.
+ */
+export const admitContainerComponents = async <Admitted>(
+  where: string,
+  loaded: LoadedManifest,
+  selection: ResolvedSelection,
+  componentKeys: readonly string[],
+  admit: FamilyAdmission<Admitted>,
+  options: LoadContainerOptions = {},
+): Promise<AdmittedComponents<Admitted>> => {
   const { components: replacements = {}, converted = {}, ...streamOptions } = options;
   for (const key of Object.keys(replacements)) {
     if (!componentKeys.includes(key)) {
@@ -659,7 +702,18 @@ export const loadContainerComponents = async <Admitted>(
   // same opener** that is returned below (opening differently in the early step alone would check
   // different components from the ones the later step holds).
   const admitted = await admit(open);
+  return { open, admitted, rest: { loaded, selection, seats, weightParts, hubOptions } };
+};
 
+/**
+ * The second half of a load ({@link loadContainerComponents}), on what admission left
+ * ({@link admitContainerComponents}): downloads the weight parts and fetches the manifest's assets.
+ */
+export const fetchContainerComponents = async <Admitted>(
+  components: AdmittedComponents<Admitted>,
+): Promise<ContainerComponents<Admitted>> => {
+  const { open, admitted, rest } = components;
+  const { loaded, selection, seats, weightParts, hubOptions } = rest;
   // 3. Download the weight parts (for every component, once per source — removes the shape where
   // a family that builds its Sessions lazily "delays the weight download until the first run, and
   // it never shows in the load progress").

@@ -73,7 +73,9 @@ import {
   type FetchAssetsOptions,
   type GpuFeaturesSpec,
   type HubRepoRef,
+  type LoadedManifest,
   loadManifest,
+  type RequiredLimitsSpec,
   resolveSelection,
 } from "@karume/hub";
 
@@ -89,7 +91,10 @@ import {
   type FromPretrainedComponentOptions,
   type FromPretrainedHubOptions,
   hubLoadOptions,
+  type SessionSettingChoicesFetchOptions,
 } from "../hub/load-options.ts";
+import { presetChoice, type PresetLoad, presetSettingChoices } from "../hub/setting-choices.ts";
+import type { SessionSettingChoices } from "../session/setting-choices.ts";
 import { readAssetBuffer } from "../hub/asset-readers.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
@@ -693,6 +698,18 @@ export type FromPretrainedOptions = PipelineOptions &
      */
     readonly signal?: AbortSignal;
   };
+
+/**
+ * The options of `Pipeline.sessionSettingChoices`: the preset, what decides which Sessions a load
+ * builds ({@link PipelineOptions.speculative} — the drafter's Session receives the settings —, and
+ * {@link PipelineOptions.vision}, whose embedder receives none but is admitted with the load), and
+ * the fetch options of `fromPretrained`.
+ */
+export type SessionSettingChoicesOptions = Pick<
+  FromPretrainedOptions,
+  "model" | "quant" | "speculative" | "vision"
+> &
+  SessionSettingChoicesFetchOptions;
 
 /**
  * The options of {@link Pipeline.sequence} (the only knobs that apply to one conversation's
@@ -1602,6 +1619,188 @@ const embedRows = (state: Gemma4State, rows: ImageRows): Promise<ImageEmbedding>
   return runImageEmbedder(vision.session, rows, vision.output, vision.config.hiddenSize);
 };
 
+/** Both families share the load body, so each names its own table in the omitted-ref hint. */
+const gemmaSourcesExample = (family: GemmaFamily): string =>
+  family === "gemma4"
+    ? 'SOURCES["gemma4"] (@karume/models/gemma)'
+    : 'SOURCES["gemma4-qat-mobile"] (@karume/models/gemma4-qat-mobile)';
+
+/** The checks of a load that read a device: a shared GPU's features, and the adapter's limits or the shared GPU's. */
+type Gemma4DeviceCheck = (check: {
+  readonly gpuFeatures: GpuFeaturesSpec | undefined;
+  readonly requiredLimits: RequiredLimitsSpec | undefined;
+  readonly where: string;
+}) => Promise<void>;
+
+/**
+ * Gemma's family admission on the fetch surface (the hook of `loadContainerComponents`, before any
+ * weight part is fetched), shared by `GemmaPipeline.loadPretrained` and
+ * `GemmaPipeline.settingChoices`. `device` runs the checks that read a device at their place in
+ * the order; the query passes none.
+ */
+const admitGemma4Pretrained = async (
+  open: ComponentOpener,
+  load: Gemma4PretrainedLoad,
+  device: Gemma4DeviceCheck | undefined,
+) => {
+  const { loaded, choice, family, options, entry, where, componentKeys, vision } = load;
+  const { config, quantName, quant } = gemma4ManifestConfig(loaded.manifest, choice, family);
+  const model = open(MODEL);
+  // MUST: the family's graph contract runs before the settings are judged on the graphs — the
+  // judgement reads a drafter with its target's weights, so a drafter that does not pair with
+  // the target would otherwise fail there, with the runtime's message instead of the family's.
+  const admitted = admitGemma4(
+    model,
+    config,
+    options.speculative === undefined ? undefined : open(DRAFTER),
+    entry,
+  );
+  // Settings the target's (and under speculation the drafter's) graph cannot take are never
+  // ignored in order to run anyway. They are rejected here, on part 0, before fetching the
+  // weight parts.
+  const receivers = receivingSessions(GEMMA_SESSION_ROUTING, open, componentKeys);
+  const quantSession = resolveSessionOptions(
+    receivers,
+    quant.session,
+    options.session ?? {},
+    `${where}: quant '${quantName}'`,
+  );
+  const quantWhere = `${entry}: quant '${quantName}'`;
+  const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, quantSession);
+  const visionAdmission = vision
+    ? assertGemma4Vision(model, open(VISION), config, admitted.vocabSize, entry)
+    : undefined;
+  if (visionAdmission !== undefined) {
+    assertGemma4VisionChunkLength(
+      options.chunkLength ?? config.chunkLength,
+      config,
+      visionAdmission.config,
+      entry,
+    );
+  }
+  // MUST: **carry, not discard,** the model name settled from the graph (the PLE check does not
+  // re-derive it from the layer count).
+  const admission: GemmaFamilyAdmission =
+    family === "gemma4-qat"
+      ? {
+          family,
+          model: admitGemma4Qat(model.graph, choice.model ?? loaded.manifest.defaultModel),
+        }
+      : { family };
+  // Whether the model has PLE is settled from the declarations (graph + container), and a
+  // PLE-free model refuses the PLE placement options here — before any weight part.
+  const hasPle = admitGemma4Ple(model, entry);
+  if (!hasPle) assertGemma4PleFreeOptions(where, options);
+  // The cache's graph checks (expert_linear, the slots, the chunk rows) — before any weight part.
+  resolveGemma4ExpertCache(where, model.graph, options, config.chunkLength);
+  // The checks that read a device, at their place in the order (a load's — the query reads no
+  // device).
+  if (device !== undefined) {
+    await device({ gpuFeatures, requiredLimits: quant.requiredLimits, where: quantWhere });
+  }
+  // The PLE index is **an asset of the container** (ADR 0109 decision 4), so it can be read and
+  // fully matched at this step — enumerating every entry: whether each block the index points
+  // to is in the container, and whether its role and length are as declared.
+  //
+  // MUST: placed **after every check** that can fail on the declaration alone. This is the only
+  // step that touches a component's bytes (one index of a few KB — not a single `values` /
+  // `scales` block is read). "Not fetching a single byte of weights" holds because of the
+  // writer's convention that whole-read assets **do not share a part with weight blocks**
+  // (ADR 0109 decision 4 / container-v1 §4.2), so fetching the index's part does not reach the
+  // weight parts.
+  const pleIndex = hasPle ? await readGemma4PleIndex(where, model) : undefined;
+  return {
+    ...admitted,
+    ...(pleIndex === undefined ? {} : { pleIndex }),
+    ...(visionAdmission === undefined ? {} : { vision: visionAdmission }),
+    quantSession,
+    admission,
+    requested: { gpuFeatures, where: quantWhere },
+    judged: { receivers, declared: quant.session },
+  };
+};
+
+/**
+ * What a load of `options`' preset opens — the target, the drafter under `speculative`, the image
+ * embedder under `vision` — and its admission, shared by `GemmaPipeline.loadPretrained` and
+ * `GemmaPipeline.settingChoices`. `vision` is what {@link gemma4LoadShape} settled.
+ */
+const gemma4Load = (
+  loaded: LoadedManifest,
+  family: GemmaFamily,
+  options: PipelineOptions & { readonly model?: string; readonly quant?: string },
+  where: string,
+  vision: boolean,
+  device: Gemma4DeviceCheck | undefined,
+): PresetLoad<Awaited<ReturnType<typeof admitGemma4Pretrained>>> => {
+  const choice = presetChoice(options);
+  // MUST: narrow the weights to fetch by role (`ResolveOptions.weights`). If the drafter stayed in
+  // the table for a load that does not use speculation, its descriptor and weight parts would be
+  // downloaded too.
+  const componentKeys = [
+    MODEL,
+    ...(options.speculative === undefined ? [] : [DRAFTER]),
+    ...(vision ? [VISION] : []),
+  ];
+  const context: Gemma4PretrainedLoad = {
+    loaded,
+    choice,
+    family,
+    options,
+    entry: gemmaEntryName(family),
+    where,
+    componentKeys,
+    vision,
+  };
+  return {
+    selection: resolveSelection(loaded.manifest, { ...choice, weights: componentKeys }),
+    componentKeys,
+    admit: (open) => admitGemma4Pretrained(open, context, device),
+  };
+};
+
+/** What {@link admitGemma4Pretrained} reads of the load. */
+type Gemma4PretrainedLoad = {
+  readonly loaded: LoadedManifest;
+  readonly choice: { readonly model?: string; readonly quant?: string };
+  readonly family: GemmaFamily;
+  readonly options: PipelineOptions;
+  readonly entry: string;
+  readonly where: string;
+  readonly componentKeys: readonly string[];
+  readonly vision: boolean;
+};
+
+/**
+ * The checks of the options that decide what a load opens, before anything is fetched (the mobile
+ * QAT line has no drafter and no image embedder; `speculative` is checked) — shared by
+ * `GemmaPipeline.loadPretrained` and `GemmaPipeline.settingChoices`. Returns whether the image
+ * embedder is asked for.
+ */
+const gemma4LoadShape = (
+  family: GemmaFamily,
+  where: string,
+  options: Pick<PipelineOptions, "speculative" | "vision">,
+): boolean => {
+  if (family === "gemma4-qat" && options.speculative !== undefined) {
+    throw new Error(
+      `${where}: MTP is not supported for the mobile QAT line (it ships no drafter; the q4_0` +
+        " QAT line's drafters run through gemma.Pipeline)",
+    );
+  }
+  const vision = wantsGemma4Vision(where, options);
+  if (family === "gemma4-qat" && vision) {
+    throw new Error(
+      `${where}: vision is not supported for the mobile QAT line (it ships no image embedder; ` +
+        "12B of the q4_0 QAT line runs through gemma.Pipeline)",
+    );
+  }
+  if (options.speculative !== undefined) {
+    assertSpeculative(where, options.speculative);
+  }
+  return vision;
+};
+
 /**
  * The gemma4 chat pipeline (one product graph + host PLE + tokenizer).
  *
@@ -1637,22 +1836,7 @@ export class GemmaPipeline {
   ): Promise<Gemma4State> {
     const entry = gemmaEntryName(family);
     const where = `${entry}.fromPretrained`;
-    if (family === "gemma4-qat" && options.speculative !== undefined) {
-      throw new Error(
-        `${where}: MTP is not supported for the mobile QAT line (it ships no drafter; the q4_0` +
-          " QAT line's drafters run through gemma.Pipeline)",
-      );
-    }
-    const vision = wantsGemma4Vision(where, options);
-    if (family === "gemma4-qat" && vision) {
-      throw new Error(
-        `${where}: vision is not supported for the mobile QAT line (it ships no image embedder; ` +
-          "12B of the q4_0 QAT line runs through gemma.Pipeline)",
-      );
-    }
-    if (options.speculative !== undefined) {
-      assertSpeculative(where, options.speculative);
-    }
+    const vision = gemma4LoadShape(family, where, options);
     // MUST: the placement option is checked **before reading a single byte of the assets** (`#build`
     // goes through the same function too, but that is after the GB-scale load).
     assertNoFlatSessionSettings(options, where);
@@ -1660,89 +1844,16 @@ export class GemmaPipeline {
     assertGemma4DecodeAheadOptions(where, options);
     assertGemma4FullStateStorage(where, options);
     assertGemma4ExpertCacheOptions(where, options);
-    // Both families share this load body, so each names its own table in the omitted-ref hint.
-    const source = toManifestSource(
-      ref,
-      where,
-      family === "gemma4"
-        ? 'SOURCES["gemma4"] (@karume/models/gemma)'
-        : 'SOURCES["gemma4-qat-mobile"] (@karume/models/gemma4-qat-mobile)',
-    );
+    const source = toManifestSource(ref, where, gemmaSourcesExample(family));
     const hubOptions: FetchAssetsOptions = hubLoadOptions(options);
     const loaded = await loadManifest(source, hubOptions);
-    const choice = {
-      ...(options.model === undefined ? {} : { model: options.model }),
-      ...(options.quant === undefined ? {} : { quant: options.quant }),
-    };
-    // MUST: narrow the weights to fetch by role (`ResolveOptions.weights`). If the drafter stayed in
-    // the table for a load that does not use speculation, its descriptor and weight parts would be
-    // downloaded too.
-    const componentKeys = [
-      MODEL,
-      ...(options.speculative === undefined ? [] : [DRAFTER]),
-      ...(vision ? [VISION] : []),
-    ];
-    const selection = resolveSelection(loaded.manifest, {
-      ...choice,
-      weights: componentKeys,
-    });
-    const { admitted, assets, open } = await loadContainerComponents(
-      where,
+    const { selection, componentKeys, admit } = gemma4Load(
       loaded,
-      selection,
-      componentKeys,
-      // The family check runs at the admission step (before fetching the weight parts —
-      // `src/hub/components.ts`).
-      async (open) => {
-        const { config, quantName, quant } = gemma4ManifestConfig(loaded.manifest, choice, family);
-        const model = open(MODEL);
-        // MUST: the family's graph contract runs before the settings are judged on the graphs — the
-        // judgement reads a drafter with its target's weights, so a drafter that does not pair with
-        // the target would otherwise fail there, with the runtime's message instead of the family's.
-        const admitted = admitGemma4(
-          model,
-          config,
-          options.speculative === undefined ? undefined : open(DRAFTER),
-          entry,
-        );
-        // Settings the target's (and under speculation the drafter's) graph cannot take are never
-        // ignored in order to run anyway. They are rejected here, on part 0, before fetching the
-        // weight parts.
-        const receivers = receivingSessions(GEMMA_SESSION_ROUTING, open, componentKeys);
-        const quantSession = resolveSessionOptions(
-          receivers,
-          quant.session,
-          options.session ?? {},
-          `${where}: quant '${quantName}'`,
-        );
-        const quantWhere = `${entry}: quant '${quantName}'`;
-        const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, quantSession);
-        const visionAdmission = vision
-          ? assertGemma4Vision(model, open(VISION), config, admitted.vocabSize, entry)
-          : undefined;
-        if (visionAdmission !== undefined) {
-          assertGemma4VisionChunkLength(
-            options.chunkLength ?? config.chunkLength,
-            config,
-            visionAdmission.config,
-            entry,
-          );
-        }
-        // MUST: **carry, not discard,** the model name settled from the graph (the PLE check does not
-        // re-derive it from the layer count).
-        const admission: GemmaFamilyAdmission =
-          family === "gemma4-qat"
-            ? {
-                family,
-                model: admitGemma4Qat(model.graph, choice.model ?? loaded.manifest.defaultModel),
-              }
-            : { family };
-        // Whether the model has PLE is settled from the declarations (graph + container), and a
-        // PLE-free model refuses the PLE placement options here — before any weight part.
-        const hasPle = admitGemma4Ple(model, entry);
-        if (!hasPle) assertGemma4PleFreeOptions(where, options);
-        // The cache's graph checks (expert_linear, the slots, the chunk rows) — before any weight part.
-        resolveGemma4ExpertCache(where, model.graph, options, config.chunkLength);
+      family,
+      options,
+      where,
+      vision,
+      async ({ gpuFeatures, requiredLimits, where: quantWhere }) => {
         // MUST: a shared GPU's missing features fail at this step (unlike a device acquired here,
         // they cannot be requested, and this is the only check that knows before downloading the
         // weights — the later check is the same one in `session/gpu-features.ts`).
@@ -1750,31 +1861,21 @@ export class GemmaPipeline {
           assertGpuFeaturesGranted(gpuFeatures, options.gpu, quantWhere);
         }
         // The `requiredLimits` the distribution declared are checked here **before fetching the
-        // weight parts** (ADR 0089 decision 5 — the limits of a shared GPU, or the adapter's measured
-        // values on the path that acquires its own).
-        // Unlike the other families this sits in the closure because {@link admitGemma4} takes no
-        // construction options (it is decided by the graph alone).
-        await assertRequiredLimitsBeforeDownload(quant.requiredLimits, options.gpu, quantWhere);
-        // The PLE index is **an asset of the container** (ADR 0109 decision 4), so it can be read and
-        // fully matched at this step — enumerating every entry: whether each block the index points
-        // to is in the container, and whether its role and length are as declared.
-        //
-        // MUST: placed **after every check** that can fail on the declaration alone. This is the only
-        // step that touches a component's bytes (one index of a few KB — not a single `values` /
-        // `scales` block is read). "Not fetching a single byte of weights" holds because of the
-        // writer's convention that whole-read assets **do not share a part with weight blocks**
-        // (ADR 0109 decision 4 / container-v1 §4.2), so fetching the index's part does not reach the
-        // weight parts.
-        const pleIndex = hasPle ? await readGemma4PleIndex(where, model) : undefined;
-        return {
-          ...admitted,
-          ...(pleIndex === undefined ? {} : { pleIndex }),
-          ...(visionAdmission === undefined ? {} : { vision: visionAdmission }),
-          quantSession,
-          admission,
-          requested: { gpuFeatures, where: quantWhere },
-        };
+        // weight parts** (ADR 0089 decision 5 — the limits of a shared GPU, or the adapter's
+        // measured values on the path that acquires its own). Unlike the other families this sits
+        // in the admission because {@link admitGemma4} takes no construction options (it is
+        // decided by the graph alone).
+        await assertRequiredLimitsBeforeDownload(requiredLimits, options.gpu, quantWhere);
       },
+    );
+    const { admitted, assets, open } = await loadContainerComponents(
+      where,
+      loaded,
+      selection,
+      componentKeys,
+      // The family check runs at the admission step (before fetching the weight parts —
+      // `src/hub/components.ts`).
+      admit,
       {
         ...hubOptions,
         ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
@@ -1791,6 +1892,39 @@ export class GemmaPipeline {
         ...(admitted.pleIndex === undefined ? {} : { pleIndex: admitted.pleIndex }),
       },
       { ...options, session: admitted.quantSession },
+    );
+  }
+
+  /**
+   * The body of both entry points' `sessionSettingChoices`: the same load shape and admission as
+   * {@link GemmaPipeline.loadPretrained}, less the checks that read a device, on the first half of
+   * the load (no weight part).
+   */
+  protected static async settingChoices(
+    family: GemmaFamily,
+    ref: string | HubRepoRef | DistributionSource,
+    options: SessionSettingChoicesOptions = {},
+  ): Promise<SessionSettingChoices> {
+    const where = `${gemmaEntryName(family)}.sessionSettingChoices`;
+    const vision = gemma4LoadShape(family, where, options);
+    return await presetSettingChoices(
+      where,
+      ref,
+      gemmaSourcesExample(family),
+      options,
+      (loaded, choice) =>
+        gemma4Load(
+          loaded,
+          family,
+          {
+            ...choice,
+            ...(options.speculative === undefined ? {} : { speculative: options.speculative }),
+            ...(vision ? { vision: true } : {}),
+          },
+          where,
+          vision,
+          undefined,
+        ),
     );
   }
 
@@ -2945,6 +3079,24 @@ export class Pipeline extends GemmaPipeline {
     options: FromPretrainedOptions = {},
   ): Promise<Pipeline> {
     return new Pipeline(await super.loadPretrained(GEMMA4_PIPELINE_NAME, ref, options));
+  }
+  /**
+   * Which values of each Session setting the preset `options` names accepts on the Sessions a load
+   * with the same `speculative` / `vision` builds (the target, and the drafter under
+   * `speculative`) — answered without a GPU, from the manifest, part 0 of those components and the
+   * PLE index (the asset admission reads), with the same admission as {@link Pipeline.fromPretrained}
+   * (no weight part is fetched; no adapter is read). Each value's verdict is that of the preset's
+   * declaration with that one setting set to it, as `fromPretrained(ref, { quant, session: { [key]:
+   * value } })` would judge it ({@link PipelineOptions.session}) — on a float target,
+   * `linearCompute: "a8"` is accepted only with `speculative` (the int8 drafter takes it).
+   *
+   * SPEC: docs/spec/numerics.md#the-per-preset-query
+   */
+  static async sessionSettingChoices(
+    ref: string | HubRepoRef | DistributionSource,
+    options: SessionSettingChoicesOptions = {},
+  ): Promise<SessionSettingChoices> {
+    return await super.settingChoices(GEMMA4_PIPELINE_NAME, ref, options);
   }
   /**
    * Builds from fetched assets. Interpreting the assets, matching them against the graph and

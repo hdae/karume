@@ -28,6 +28,7 @@ export type {
   EncoderOptions,
   Encoding,
   FromPretrainedOptions,
+  SessionSettingChoicesOptions,
 } from "./src/umt5/encoder.ts";
 /**
  * **The table of sources verified with this package version** (one table per family; keys are the

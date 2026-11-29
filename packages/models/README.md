@@ -27,6 +27,23 @@ import { Pipeline, SOURCES } from "@karume/models/anima";
 const painter = await Pipeline.fromSingleFile(file, SOURCES["anima"], { model: "anima-v1.0" });
 ```
 
+Which compute and storage settings a preset takes is answered without a GPU and without
+fetching its weights: `sessionSettingChoices` beside `fromPretrained` reads the manifest and the
+graph declarations, and gives, for each Session setting, every value with the verdict a load would
+reach (accepted, or the refusal it would throw), its places in the graphs and the device features
+it needs. Gemma 4, Anima and Irodori take explicit settings as one `session` option
+([spec](https://github.com/hdae/karume/blob/main/docs/spec/numerics.md#the-per-preset-query)):
+
+```ts
+import { Pipeline, SOURCES } from "@karume/models/irodori";
+
+const choices = await Pipeline.sessionSettingChoices(SOURCES["irodori-v4.1-small"], { quant: "i8" });
+const tts = await Pipeline.fromPretrained(SOURCES["irodori-v4.1-small"], {
+  quant: "i8",
+  session: { linearCompute: "a8" },
+});
+```
+
 ## Install
 
 ```sh

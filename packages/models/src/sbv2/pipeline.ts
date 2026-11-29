@@ -61,6 +61,7 @@ import {
   type DistributionSource,
   type GpuFeaturesSpec,
   type HubRepoRef,
+  type LoadedManifest,
   loadManifest,
   type Manifest,
   type ModelEntry,
@@ -110,12 +111,15 @@ import {
   resolveSessionOptions,
   type SessionRouting,
 } from "../session/options.ts";
+import type { SessionSettingChoices, SettingsJudgement } from "../session/setting-choices.ts";
+import { presetChoice, type PresetLoad, presetSettingChoices } from "../hub/setting-choices.ts";
 import { withSession } from "../session/with-session.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import {
   type FromPretrainedComponentOptions,
   type FromPretrainedHubOptions,
   hubLoadOptions,
+  type SessionSettingChoicesFetchOptions,
 } from "../hub/load-options.ts";
 import {
   assetComponentOpener,
@@ -218,6 +222,13 @@ export type FromPretrainedOptions = PipelineOptions &
   FromPretrainedComponentOptions & {
     readonly signal?: AbortSignal;
   };
+
+/**
+ * The options of {@link Pipeline.sessionSettingChoices}: the preset, and the fetch options of
+ * `fromPretrained` (no option of this family changes which Sessions a load opens).
+ */
+export type SessionSettingChoicesOptions = Pick<FromPretrainedOptions, "model" | "quant"> &
+  SessionSettingChoicesFetchOptions;
 
 /**
  * Input for building directly from fetched assets (pass the return value of hub's `fetchAssets` as
@@ -663,6 +674,8 @@ type Sbv2Admission = {
    * check look at this).
    */
   readonly gpuFeatures: GpuFeaturesSpec | undefined;
+  /** What the settings were judged on (read by {@link Pipeline.sessionSettingChoices}). */
+  readonly judged: SettingsJudgement;
 };
 
 /**
@@ -726,8 +739,9 @@ const admitSbv2 = (
   for (const key of COMPONENT_KEYS) open(key);
   // A declaration the graphs of front and voice cannot take fails here, on part 0, before the
   // weight parts are fetched (the one function shared by every family).
+  const receivers = receivingSessions(SBV2_SESSION_ROUTING, open, COMPONENT_KEYS);
   const sessionOptions = resolveSessionOptions(
-    receivingSessions(SBV2_SESSION_ROUTING, open, COMPONENT_KEYS),
+    receivers,
     quant.session,
     {},
     `sbv2.Pipeline: quant '${quantName}'`,
@@ -748,8 +762,25 @@ const admitSbv2 = (
     );
   }
 
-  return { config, quantName, quant, sessionOptions, gpuFeatures };
+  return {
+    config,
+    quantName,
+    quant,
+    sessionOptions,
+    gpuFeatures,
+    judged: { receivers, declared: quant.session },
+  };
 };
+
+/**
+ * What a load of `options`' preset opens and its admission — shared by
+ * {@link Pipeline.fromPretrained} and {@link Pipeline.sessionSettingChoices}.
+ */
+const sbv2Load = (loaded: LoadedManifest, options: PipelineOptions): PresetLoad<Sbv2Admission> => ({
+  selection: resolveSelection(loaded.manifest, presetChoice(options)),
+  componentKeys: COMPONENT_KEYS,
+  admit: (open) => admitSbv2(loaded.manifest, open, options),
+});
 
 /**
  * Builds the run state from the material that passed admission + the assets.
@@ -1110,27 +1141,23 @@ export class Pipeline {
     );
     const hubOptions = hubLoadOptions(options);
     const loaded = await loadManifest(source, hubOptions);
-    const choice = {
-      ...(options.model === undefined ? {} : { model: options.model }),
-      ...(options.quant === undefined ? {} : { quant: options.quant }),
-    };
-    const selection = resolveSelection(loaded.manifest, choice);
     const buildOptions: PipelineOptions = {
       ...(options.gpu === undefined ? {} : { gpu: options.gpu }),
-      ...choice,
+      ...presetChoice(options),
       ...(options.onRunDiagnostics === undefined
         ? {}
         : { onRunDiagnostics: options.onRunDiagnostics }),
     };
+    const { selection, componentKeys, admit } = sbv2Load(loaded, buildOptions);
     // The family's checks run in the admission hook (before fetching the weight parts —
     // `hub/components.ts`).
     const { admitted, assets, open } = await loadContainerComponents(
       "sbv2.Pipeline.fromPretrained",
       loaded,
       selection,
-      COMPONENT_KEYS,
+      componentKeys,
       async (open) => {
-        const admitted = admitSbv2(loaded.manifest, open, buildOptions);
+        const admitted = await admit(open);
         // The `requiredLimits` the distribution declares are checked here **before fetching the
         // weight parts** (ADR 0089 decision 5 — the limits of a shared GPU, or the adapter's
         // measured values on the path that acquires its own).
@@ -1148,6 +1175,29 @@ export class Pipeline {
       },
     );
     return new Pipeline(await buildSbv2State(admitted, assets, open, buildOptions));
+  }
+
+  /**
+   * Which values of each Session setting the preset `options` names accepts — answered without a
+   * GPU, from the manifest and part 0 of the components, with the same admission as
+   * {@link Pipeline.fromPretrained} (no weight part is fetched; no adapter is read). Each value's
+   * verdict is that of the preset's declaration with that one setting set to it. This family takes
+   * no explicit setting, so the answer describes what its presets run and what its graphs could
+   * take.
+   *
+   * SPEC: docs/spec/numerics.md#the-per-preset-query
+   */
+  static async sessionSettingChoices(
+    ref: string | HubRepoRef | DistributionSource,
+    options: SessionSettingChoicesOptions = {},
+  ): Promise<SessionSettingChoices> {
+    return await presetSettingChoices(
+      "sbv2.Pipeline.sessionSettingChoices",
+      ref,
+      'SOURCES["sbv2-jvnv"] (@karume/models/sbv2)',
+      options,
+      sbv2Load,
+    );
   }
 
   /**

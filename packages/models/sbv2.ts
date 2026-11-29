@@ -25,6 +25,7 @@ export type {
   GeneratedAudio,
   Assets,
   FromPretrainedOptions,
+  SessionSettingChoicesOptions,
   GenerateOptions,
   PipelineOptions,
   RunComponent,

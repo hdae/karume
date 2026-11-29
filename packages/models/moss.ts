@@ -21,6 +21,7 @@
 export { Pipeline } from "./src/moss/pipeline.ts";
 export type {
   FromPretrainedOptions,
+  SessionSettingChoicesOptions,
   GeneratedImage,
   GenerateRequest,
   PipelineOptions,

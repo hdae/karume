@@ -66,6 +66,7 @@ export type {
   GeneratedVideo,
   Assets,
   FromPretrainedOptions,
+  SessionSettingChoicesOptions,
   GenerateEvent,
   GenerateRequest,
   LatentSnapshot,

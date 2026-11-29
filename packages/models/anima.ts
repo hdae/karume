@@ -19,6 +19,7 @@ export { Pipeline } from "./src/anima/pipeline.ts";
 export type {
   Assets,
   FromPretrainedOptions,
+  SessionSettingChoicesOptions,
   FromSingleFileOptions,
   GenerateEvent,
   GenerateRequest,

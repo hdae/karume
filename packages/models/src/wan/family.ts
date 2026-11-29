@@ -26,6 +26,7 @@ import {
   type DistributionSource,
   type GpuFeaturesSpec,
   type HubRepoRef,
+  type LoadedManifest,
   loadManifest,
   type Manifest,
   type ModelEntry,
@@ -57,6 +58,8 @@ import {
 } from "../hub/components.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import { hubLoadOptions } from "../hub/load-options.ts";
+import { presetChoice, type PresetLoad, presetSettingChoices } from "../hub/setting-choices.ts";
+import type { SessionSettingChoices, SettingsJudgement } from "../session/setting-choices.ts";
 import {
   parseWanPipelineConfig,
   WAN_TI2V_PIPELINE_MAJOR,
@@ -89,6 +92,7 @@ import type {
   GenerateRequest,
   PipelineOptions,
   RunComponent,
+  SessionSettingChoicesOptions,
 } from "./types.ts";
 import type { Ti2vGenerateRequest } from "./ti2v-pipeline.ts";
 import {
@@ -297,6 +301,8 @@ type WanAdmission = {
    */
   readonly sessionOptions: SessionOptions;
   readonly gpuFeatures: GpuFeaturesSpec | undefined;
+  /** What the settings were judged on (read by `Ti2vPipeline.sessionSettingChoices`). */
+  readonly judged: SettingsJudgement;
   readonly layout: WanVaeChunkLayout;
   /** The 32-latent decoder pair's contract (undefined when the preset's weights carry no `_32` roles). */
   readonly vaeTile32: WanVaeTile32Contract | undefined;
@@ -339,6 +345,53 @@ export type WanState = {
 };
 
 /**
+ * What a load of `options`' preset opens — the route's text encoder, and the 32-latent decoder pair
+ * when the preset carries it — and its admission, shared by {@link loadWanFromPretrained} and
+ * {@link wanSettingChoices}.
+ */
+const wanLoad = (
+  spec: WanFamilySpec,
+  loaded: LoadedManifest,
+  options: PipelineOptions,
+): PresetLoad<WanAdmission> => {
+  const route = textEncoderRouteOf(options, spec.owner);
+  assertTextEncoderDeclared(loaded.manifest, options, route, spec.owner);
+  const choice = presetChoice(options);
+  return {
+    selection: resolveSelection(loaded.manifest, choice),
+    componentKeys: wanComponentKeys(
+      route,
+      selectionCarriesVaeTile32(loaded.manifest, choice, spec.owner),
+    ),
+    admit: (open) => admitWan(spec, loaded.manifest, open, options),
+  };
+};
+
+/**
+ * The body of the class's `sessionSettingChoices` (the doc of `Ti2vPipeline.sessionSettingChoices`):
+ * the route is decided before the manifest is fetched, as in {@link loadWanFromPretrained}.
+ */
+export const wanSettingChoices = async (
+  spec: WanFamilySpec,
+  ref: string | HubRepoRef | DistributionSource,
+  options: SessionSettingChoicesOptions,
+): Promise<SessionSettingChoices> => {
+  const route = textEncoderRouteOf(options, spec.owner);
+  return await presetSettingChoices(
+    `${spec.owner}.sessionSettingChoices`,
+    ref,
+    spec.sourcesExample,
+    options,
+    (loaded, choice) =>
+      wanLoad(spec, loaded, {
+        ...choice,
+        textEncoder: route,
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      }),
+  );
+};
+
+/**
  * Fetches from the distribution and builds (the body of the class's `fromPretrained` — the procedure
  * and MUSTs are in the doc of `Ti2vPipeline.fromPretrained`).
  */
@@ -356,16 +409,9 @@ export const loadWanFromPretrained = async (
   // irodori).
   const hubOptions = hubLoadOptions(options);
   const loaded = await loadManifest(source, hubOptions);
-  assertTextEncoderDeclared(loaded.manifest, options, route, spec.owner);
-  const choice = {
-    ...(options.model === undefined ? {} : { model: options.model }),
-    ...(options.quant === undefined ? {} : { quant: options.quant }),
-  };
-  const selection = resolveSelection(loaded.manifest, choice);
-  const vaeTile32 = selectionCarriesVaeTile32(loaded.manifest, choice, spec.owner);
   const buildOptions: PipelineOptions = {
     ...(options.gpu === undefined ? {} : { gpu: options.gpu }),
-    ...choice,
+    ...presetChoice(options),
     textEncoder: route,
     ...(options.onRunDiagnostics === undefined
       ? {}
@@ -373,15 +419,16 @@ export const loadWanFromPretrained = async (
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...(options.fusionRules === undefined ? {} : { fusionRules: options.fusionRules }),
   };
+  const { selection, componentKeys, admit } = wanLoad(spec, loaded, buildOptions);
   // The family checks run in the admission callback (before the weight parts are fetched —
   // `src/hub/components.ts`).
   const { admitted, assets, open } = await loadContainerComponents(
     `${spec.owner}.fromPretrained`,
     loaded,
     selection,
-    wanComponentKeys(route, vaeTile32),
+    componentKeys,
     async (open) => {
-      const admitted = await admitWan(spec, loaded.manifest, open, buildOptions);
+      const admitted = await admit(open);
       // The `requiredLimits` the distribution declares are checked here, **before the weight parts are
       // fetched** (ADR 0089 decision 5 — a shared GPU's limits, or the adapter's measured values on the
       // path that acquires its own).
@@ -510,13 +557,14 @@ const admitWan = async (
     : undefined;
   // A declaration the receiving graphs cannot take fails here, on part 0, before the weight parts
   // are fetched (one function shared by every family).
+  const receivers = receivingSessions(WAN_SESSION_ROUTING, open, [
+    TRANSFORMER,
+    VAE_DECODER_FIRST,
+    VAE_DECODER_NEXT,
+    ...(vaeTile32 === undefined ? [] : [VAE_DECODER_FIRST_32, VAE_DECODER_NEXT_32]),
+  ]);
   const sessionOptions = resolveSessionOptions(
-    receivingSessions(WAN_SESSION_ROUTING, open, [
-      TRANSFORMER,
-      VAE_DECODER_FIRST,
-      VAE_DECODER_NEXT,
-      ...(vaeTile32 === undefined ? [] : [VAE_DECODER_FIRST_32, VAE_DECODER_NEXT_32]),
-    ]),
+    receivers,
     quant.session,
     {},
     `${spec.owner}: quant '${quantName}'`,
@@ -560,6 +608,7 @@ const admitWan = async (
     quant,
     sessionOptions,
     gpuFeatures,
+    judged: { receivers, declared: quant.session },
     layout,
     vaeTile32,
     ropeBase,

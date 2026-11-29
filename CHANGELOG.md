@@ -167,6 +167,28 @@ measurements in `docs/research/`.
   accepts (`linearCompute`, `convCompute`, `attentionCompute`, `attentionScoreStorage`, `fullStateStorage`), the
   reference value first — a frozen view of the sets `sessionOptionsViolation` checks, which `@karume/models` reads in
   place of its own copy.
+- `@karume/models`: `sessionSettingChoices(ref, options)` on every class that has `fromPretrained` — which values of
+  each Session setting one preset accepts, answered without a GPU from the manifest, part 0 of the components the load
+  opens and the assets admission reads (no weight part is fetched, no adapter is requested), with the same load shape
+  and admission as `fromPretrained`. Its options are the preset, what decides which Sessions a load opens (Gemma 4's
+  `speculative` and `vision`, EmbeddingGemma's `vision` and `audio`, Wan's `textEncoder`), `components` and the fetch
+  knobs (each family's `SessionSettingChoicesOptions`, over the shared `SessionSettingChoicesFetchOptions`). The answer,
+  plain data (`SessionSettingChoices`, `SessionSettingReceiver`, `SessionSettingVerdicts`, `SessionSettingVerdict`),
+  names the preset, its declaration and the receiving Sessions, and for each setting but `numerics` and each value of
+  the runtime's vocabulary the verdict of the declaration with that one setting set — accepted, or refused with the text
+  admission gives —, the places per Session, the settings a value is judged with (`attentionScoreStorage: "none"` with
+  `attentionCompute: "a8"`; the packed activations with linear at `reorder`), and the device features it requires
+  (`shader-f16`) or uses when available (`subgroups`, `packed_4x8_integer_dot_product`). `numerics` has no verdict (a
+  level admits strategies and demands none); a device's switches are not reported.
+
+  ```ts
+  const choices = await gemma.Pipeline.sessionSettingChoices(gemma.SOURCES["gemma4-qat"], {
+    model: "e2b",
+    quant: "i4-fast",
+    speculative: {},
+  });
+  // choices.settings[0] — { key: "linearCompute", values: [{ value: "f32", accepted: true, … }, …] }
+  ```
 
 ### Changed
 

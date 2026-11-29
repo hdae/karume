@@ -3,7 +3,8 @@
  * components of the preset's weights that its family's routing lists, with the graph of the
  * component each borrows from — the Sessions a load judges the settings on (`receivingSessions` in
  * `packages/models/src/session/options.ts`), for a load that opens every component of the preset or
- * for a default load ({@link OPENED_ON_REQUEST}). No weight block is read.
+ * for the roles a load opens (what the family's `sessionSettingChoices` reports for a load with
+ * its options — the family's own load shape, not a copy of it). No weight block is read.
  */
 
 import type { IrGraph } from "../../../runtime/src/format/ir.ts";
@@ -22,42 +23,25 @@ export type PresetGraphSource = {
 };
 
 /**
- * The routed components a load opens only when the caller asks for them, by manifest pipeline name:
- * Gemma 4's drafter (under `speculative`), EmbeddingGemma's towers (`vision` / `audio`). A default
- * load (no option that opens a component) leaves them out; every other routed component of a preset
- * is opened by every load of its family.
- */
-export const OPENED_ON_REQUEST: Readonly<Record<string, readonly string[]>> = {
-  gemma4: ["drafter"],
-  "gemma4-qat": ["drafter"],
-  embeddinggemma: ["vision", "audio"],
-};
-
-/** Which load the receivers are those of: one that opens every component, or a default one. */
-export type PresetLoad = "every component" | "default";
-
-/**
  * The receiving Sessions of preset `weights` (component → storage label) of `model`, whose
- * manifest pipeline is `family`, on `load`.
+ * manifest pipeline is `family`: every routed component of the preset, or the routed roles
+ * `opened` names (each one a routed component of the preset — a name outside them fails loudly).
  */
 export const presetReceivers = async (
   source: PresetGraphSource,
   family: string,
   model: string,
   weights: Readonly<Record<string, string>>,
-  load: PresetLoad = "every component",
+  opened?: readonly string[],
 ): Promise<readonly ReceivingSession[]> => {
   const routing = familyRouting(family, `${model}`);
-  const onRequest = Object.hasOwn(OPENED_ON_REQUEST, family) ? OPENED_ON_REQUEST[family] : [];
-  // A name the routing does not list would leave the default load equal to the full one, silently.
-  for (const role of onRequest) {
-    if (!Object.hasOwn(routing, role)) {
-      throw new Error(`${model}: '${role}' is not a routed component of '${family}'`);
+  const routed = Object.keys(weights).filter((role) => Object.hasOwn(routing, role));
+  for (const role of opened ?? []) {
+    if (!routed.includes(role)) {
+      throw new Error(`${model}: '${role}' is not a routed component of the preset (${family})`);
     }
   }
-  const roles = Object.keys(weights).filter(
-    (role) => Object.hasOwn(routing, role) && (load !== "default" || !onRequest.includes(role)),
-  );
+  const roles = opened === undefined ? routed : routed.filter((role) => opened.includes(role));
   const needed = new Set(
     roles.flatMap((role) => {
       const { lender } = routing[role];

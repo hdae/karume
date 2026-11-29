@@ -1,0 +1,262 @@
+// The per-preset query (`sessionSettingChoices`) on the largest local distribution mirrors: it
+// reads the manifest, part 0 of the components the load opens and what admission reads before the
+// weights (the PLE index, the RoPE base tables, MOSS-Image's training grid and batch-norm table),
+// and **no part that holds a weight block** and no manifest asset; it **requests no GPU adapter**
+// (`navigator.gpu` is swapped for one that refuses, so the run is the same with Dawn or without).
+// Each run logs its wall time and the bytes it read — the query's cost.
+//
+// Fault (checked 2026-11-29): hand the query the load's admission with its limits check
+// (`assertRequiredLimitsBeforeDownload` reads the adapter) — the swapped GPU's refusal surfaces.
+// Fault: run the query on `loadContainerComponents` instead of its first half — the weight parts are
+// read and the case names them.
+//
+// On a machine without a mirror its case SKIPs explicitly (the shape with no mirror at all is
+// FAILed by `runtime/tests/distribution_gate_test.ts`).
+
+import { open } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { assert, assertEquals } from "@std/assert";
+import { afterEach, beforeEach, describe, it } from "vite-plus/test";
+import { type DistributionSource, localDirectory } from "@karume/hub";
+import { readFile } from "@karume/test-support/fs";
+import * as anima from "../../models/anima.ts";
+import * as gemma from "../../models/gemma.ts";
+import * as gemma4QatMobile from "../../models/gemma4-qat-mobile.ts";
+import type { SessionSettingChoices } from "../../models/mod.ts";
+import * as moss from "../../models/moss.ts";
+import * as wan from "../../models/wan.ts";
+import { parseModelDescriptor } from "../../runtime/src/format/container/descriptor.ts";
+import { readHeader } from "../../runtime/src/format/container/header.ts";
+import { HEADER_BYTES } from "../../runtime/src/format/container/limits.ts";
+import { readMirrorManifest } from "./helpers/weightless-mirror.ts";
+
+const MODELS_ROOT = new URL("../../../models/", import.meta.url);
+
+/** The manifest's shape as far as this file reads it. */
+type Manifest = {
+  readonly defaultModel: string;
+  readonly models: Readonly<
+    Record<
+      string,
+      {
+        readonly defaultQuant: string;
+        readonly weights: Readonly<
+          Record<
+            string,
+            Readonly<
+              Record<
+                string,
+                {
+                  readonly container: {
+                    readonly parts: readonly { readonly path: string; readonly repo?: string }[];
+                  };
+                }
+              >
+            >
+          >
+        >;
+        readonly assets: Readonly<Record<string, { readonly path: string }>>;
+        readonly quants: Readonly<
+          Record<string, { readonly weights: Readonly<Record<string, string>> }>
+        >;
+      }
+    >
+  >;
+};
+
+/** A mirror served through a source that records every read (whole files and ranges). */
+const recordingMirror = (
+  root: URL,
+): {
+  readonly source: DistributionSource;
+  readonly reads: Map<string, number>;
+} => {
+  const reads = new Map<string, number>();
+  const count = (path: string, bytes: number): void => {
+    reads.set(path, (reads.get(path) ?? 0) + bytes);
+  };
+  const source = localDirectory(
+    {
+      readFile: async (path) => {
+        const bytes = await readFile(new URL(path, root));
+        count(path, bytes.byteLength);
+        return bytes;
+      },
+      readFileRange: async (path, offset, length) => {
+        const handle = await open(fileURLToPath(new URL(path, root)));
+        try {
+          const bytes = new Uint8Array(new ArrayBuffer(length));
+          const { bytesRead } = await handle.read(bytes, 0, length, offset);
+          count(path, bytesRead);
+          return bytes.subarray(0, bytesRead).slice();
+        } finally {
+          await handle.close();
+        }
+      },
+    },
+    { label: "recording-mirror" },
+  );
+  return { source, reads };
+};
+
+/**
+ * The paths a query must not read for preset `quant` of `model`: every part of the preset's
+ * containers that holds a weight, scale or zero-point block (read from each part 0's model
+ * descriptor), and the manifest's assets (the tokenizer and the like — a load fetches them after
+ * the weights).
+ */
+const weightPaths = async (root: URL, manifest: Manifest, model: string, quant: string) => {
+  const entry = manifest.models[model];
+  const paths = new Set(Object.values(entry.assets).map(({ path }) => path));
+  for (const [role, dtype] of Object.entries(entry.quants[quant].weights)) {
+    const { parts } = entry.weights[role][dtype].container;
+    if (parts[0].repo !== undefined) continue;
+    const part0 = new URL(parts[0].path, root);
+    const header = readHeader(await readPrefix(part0, HEADER_BYTES));
+    const documents = await readPrefix(
+      part0,
+      HEADER_BYTES + header.graphDescriptorLength + header.modelDescriptorLength,
+    );
+    const descriptor = parseModelDescriptor(
+      documents.slice(HEADER_BYTES + header.graphDescriptorLength),
+    );
+    for (const block of descriptor.blocks) {
+      if (block.role !== "asset") paths.add(parts[block.part].path);
+    }
+  }
+  return paths;
+};
+
+const readPrefix = async (file: URL, length: number): Promise<Uint8Array<ArrayBuffer>> => {
+  const handle = await open(fileURLToPath(file));
+  try {
+    const bytes = new Uint8Array(new ArrayBuffer(length));
+    await handle.read(bytes, 0, length, 0);
+    return bytes;
+  } finally {
+    await handle.close();
+  }
+};
+
+/** One query: the mirror, the preset, and the family's call. */
+type Case = {
+  readonly mirror: string;
+  readonly model: string;
+  readonly quant: string;
+  readonly query: (source: DistributionSource) => Promise<SessionSettingChoices>;
+};
+
+const CASES: readonly Case[] = [
+  {
+    // The largest packed pairing: every verdict plans it (the mobile line declares packed
+    // activations), and admission reads the PLE index.
+    mirror: "karume-gemma4-qat-mobile",
+    model: "e4b",
+    quant: "i4-fast",
+    query: (source) =>
+      gemma4QatMobile.Pipeline.sessionSettingChoices(source, { model: "e4b", quant: "i4-fast" }),
+  },
+  {
+    mirror: "karume-gemma4-qat",
+    model: "26b",
+    quant: "i4-fast",
+    query: (source) =>
+      gemma.Pipeline.sessionSettingChoices(source, { model: "26b", quant: "i4-fast" }),
+  },
+  {
+    mirror: "karume-anima",
+    model: "anima-turbo-v1.1",
+    quant: "bf16+dit8-a8-attn8-s16",
+    query: (source) =>
+      anima.Pipeline.sessionSettingChoices(source, {
+        model: "anima-turbo-v1.1",
+        quant: "bf16+dit8-a8-attn8-s16",
+      }),
+  },
+  {
+    // The precomputed route: umT5 (another repository) is not opened.
+    mirror: "karume-wan2.2",
+    model: "ti2v-5b",
+    quant: "i8-a8-attn8-online-conv8",
+    query: (source) =>
+      wan.Ti2vPipeline.sessionSettingChoices(source, {
+        quant: "i8-a8-attn8-online-conv8",
+        textEncoder: "precomputed",
+      }),
+  },
+  {
+    mirror: "karume-moss-image",
+    model: "sft",
+    quant: "f32+dit8-a8-attn8-online",
+    query: (source) =>
+      moss.Pipeline.sessionSettingChoices(source, { quant: "f32+dit8-a8-attn8-online" }),
+  },
+];
+
+/** A `navigator.gpu` that refuses (and counts) every adapter request. */
+let adapterRequests = 0;
+let saved: PropertyDescriptor | undefined;
+beforeEach(() => {
+  adapterRequests = 0;
+  saved = Object.getOwnPropertyDescriptor(navigator, "gpu");
+  Object.defineProperty(navigator, "gpu", {
+    configurable: true,
+    enumerable: true,
+    value: {
+      requestAdapter: () => {
+        adapterRequests += 1;
+        return Promise.reject(new Error("the query requested a GPU adapter"));
+      },
+      getPreferredCanvasFormat: () => "rgba8unorm",
+      wgslLanguageFeatures: new Set<string>(),
+    },
+  });
+});
+afterEach(() => {
+  if (saved === undefined) {
+    Reflect.deleteProperty(navigator, "gpu");
+  } else {
+    Object.defineProperty(navigator, "gpu", saved);
+  }
+});
+
+/** Each case's mirror manifest (`undefined` when the mirror is absent). */
+const MANIFESTS = new Map(
+  await Promise.all(
+    CASES.map(
+      async ({ mirror }) =>
+        [mirror, await readMirrorManifest(new URL(`${mirror}/`, MODELS_ROOT))] as const,
+    ),
+  ),
+);
+
+describe("sessionSettingChoices reads no weight part and no GPU", () => {
+  for (const { mirror, model, quant, query } of CASES) {
+    const root = new URL(`${mirror}/`, MODELS_ROOT);
+    const text = MANIFESTS.get(mirror);
+    it.skipIf(text === undefined)(`${mirror} ${model} '${quant}'`, async () => {
+      assert(text !== undefined);
+      const manifest: Manifest = JSON.parse(text);
+      const heavy = await weightPaths(root, manifest, model, quant);
+      assert(heavy.size > 0, "the preset has no weight part to guard");
+      const { source, reads } = recordingMirror(root);
+      const started = performance.now();
+      const choices = await query(source);
+      const milliseconds = performance.now() - started;
+      assertEquals([choices.model, choices.quant], [model, quant]);
+      assert(choices.settings.length > 0);
+      assertEquals(
+        [...reads.keys()].filter((path) => heavy.has(path)),
+        [],
+        "the query read a weight part or a manifest asset",
+      );
+      assert(reads.has("karume.json"));
+      assertEquals(adapterRequests, 0);
+      const bytes = [...reads.values()].reduce((sum, read) => sum + read, 0);
+      console.log(
+        `[karume] sessionSettingChoices ${mirror} ${model} '${quant}': ` +
+          `${milliseconds.toFixed(0)} ms, ${reads.size} files, ${bytes} bytes read`,
+      );
+    });
+  }
+});

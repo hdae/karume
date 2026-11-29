@@ -59,6 +59,7 @@ import {
   type DistributionSource,
   type GpuFeaturesSpec,
   type HubRepoRef,
+  type LoadedManifest,
   loadManifest,
   type Manifest,
   type ModelEntry,
@@ -88,11 +89,14 @@ import {
   resolveSessionOptions,
   type SessionRouting,
 } from "../session/options.ts";
+import type { SessionSettingChoices, SettingsJudgement } from "../session/setting-choices.ts";
+import { presetChoice, type PresetLoad, presetSettingChoices } from "../hub/setting-choices.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import {
   type FromPretrainedComponentOptions,
   type FromPretrainedHubOptions,
   hubLoadOptions,
+  type SessionSettingChoicesFetchOptions,
 } from "../hub/load-options.ts";
 import {
   assetComponentOpener,
@@ -156,6 +160,13 @@ export type FromPretrainedOptions = PipelineOptions &
   FromPretrainedComponentOptions & {
     readonly signal?: AbortSignal;
   };
+
+/**
+ * The options of {@link Pipeline.sessionSettingChoices}: the preset, and the fetch options of
+ * `fromPretrained` (no option of this family changes which Sessions a load opens).
+ */
+export type SessionSettingChoicesOptions = Pick<FromPretrainedOptions, "model" | "quant"> &
+  SessionSettingChoicesFetchOptions;
 
 /** Input for building directly from fetched assets (pass the hub's `fetchAssets` result as is). */
 export type Assets = {
@@ -327,6 +338,8 @@ type Siglip2Admission = {
    * check read this).
    */
   readonly gpuFeatures: GpuFeaturesSpec | undefined;
+  /** What the settings were judged on (read by {@link Pipeline.sessionSettingChoices}). */
+  readonly judged: SettingsJudgement;
 };
 
 /**
@@ -382,8 +395,9 @@ const admitSiglip2 = (
   const vision = open(VISION);
   // A declaration the vision tower cannot take fails here, on part 0, before any weight part is
   // fetched (one path shared by every family).
+  const receivers = receivingSessions(SIGLIP2_SESSION_ROUTING, open, [VISION]);
   const sessionOptions = resolveSessionOptions(
-    receivingSessions(SIGLIP2_SESSION_ROUTING, open, [VISION]),
+    receivers,
     quant.session,
     {},
     `siglip2.Pipeline: quant '${quantName}'`,
@@ -421,8 +435,28 @@ const admitSiglip2 = (
     );
   }
 
-  return { config, quantName, quant, sessionOptions, gpuFeatures };
+  return {
+    config,
+    quantName,
+    quant,
+    sessionOptions,
+    gpuFeatures,
+    judged: { receivers, declared: quant.session },
+  };
 };
+
+/**
+ * What a load of `options`' preset opens and its admission — shared by
+ * {@link Pipeline.fromPretrained} and {@link Pipeline.sessionSettingChoices}.
+ */
+const siglip2Load = (
+  loaded: LoadedManifest,
+  options: PipelineOptions,
+): PresetLoad<Siglip2Admission> => ({
+  selection: resolveSelection(loaded.manifest, presetChoice(options)),
+  componentKeys: COMPONENT_KEYS,
+  admit: (open) => admitSiglip2(loaded.manifest, open, options),
+});
 
 /**
  * Builds the execution state from the materials that passed admission (GPU acquisition and Session
@@ -554,27 +588,23 @@ export class Pipeline {
     );
     const hubOptions = hubLoadOptions(options);
     const loaded = await loadManifest(source, hubOptions);
-    const choice = {
-      ...(options.model === undefined ? {} : { model: options.model }),
-      ...(options.quant === undefined ? {} : { quant: options.quant }),
-    };
-    const selection = resolveSelection(loaded.manifest, choice);
     const buildOptions: PipelineOptions = {
       ...(options.gpu === undefined ? {} : { gpu: options.gpu }),
-      ...choice,
+      ...presetChoice(options),
       ...(options.onRunDiagnostics === undefined
         ? {}
         : { onRunDiagnostics: options.onRunDiagnostics }),
     };
+    const { selection, componentKeys, admit } = siglip2Load(loaded, buildOptions);
     // The family checks run in the admission hook (before weight parts are fetched —
     // `hub/components.ts`).
     const { admitted, open } = await loadContainerComponents(
       "siglip2.Pipeline.fromPretrained",
       loaded,
       selection,
-      COMPONENT_KEYS,
+      componentKeys,
       async (open) => {
-        const admitted = admitSiglip2(loaded.manifest, open, buildOptions);
+        const admitted = await admit(open);
         // The `requiredLimits` the distribution declared are checked here, **before weight parts
         // are fetched** (ADR 0089 decision 5 — a shared GPU's limits, or the adapter's measured
         // values on the path that acquires its own).
@@ -592,6 +622,29 @@ export class Pipeline {
       },
     );
     return new Pipeline(await openSiglip2State(admitted, open, buildOptions));
+  }
+
+  /**
+   * Which values of each Session setting the preset `options` names accepts — answered without a
+   * GPU, from the manifest and part 0 of the components, with the same admission as
+   * {@link Pipeline.fromPretrained} (no weight part is fetched; no adapter is read). Each value's
+   * verdict is that of the preset's declaration with that one setting set to it. This family takes
+   * no explicit setting, so the answer describes what its presets run and what its graphs could
+   * take.
+   *
+   * SPEC: docs/spec/numerics.md#the-per-preset-query
+   */
+  static async sessionSettingChoices(
+    ref: string | HubRepoRef | DistributionSource,
+    options: SessionSettingChoicesOptions = {},
+  ): Promise<SessionSettingChoices> {
+    return await presetSettingChoices(
+      "siglip2.Pipeline.sessionSettingChoices",
+      ref,
+      'SOURCES["siglip2"] (@karume/models/siglip2)',
+      options,
+      siglip2Load,
+    );
   }
 
   /**

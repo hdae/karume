@@ -87,13 +87,7 @@ import {
   type SessionOptions,
   type Tensor,
 } from "@karume/runtime";
-import {
-  type DistributionSource,
-  type HubRepoRef,
-  loadManifest,
-  type Manifest,
-  resolveSelection,
-} from "@karume/hub";
+import { type DistributionSource, type HubRepoRef, loadManifest, type Manifest } from "@karume/hub";
 
 import {
   admitIrodori,
@@ -103,12 +97,12 @@ import {
   CAPTION_PROJ,
   CODEC_DECODER,
   CODEC_ENCODER,
-  COMPONENT_KEYS,
   DIT,
   DIT_CONTEXT,
   type DitContextOutput,
   DURATION,
   type IrodoriAdmission,
+  irodoriLoad,
   SPEAKER,
   TEXT_PROJ,
   TOKENIZER,
@@ -175,11 +169,14 @@ import {
 } from "../session/gpu-features.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import { assertNoFlatSessionSettings, type SessionSettings } from "../session/options.ts";
+import type { SessionSettingChoices } from "../session/setting-choices.ts";
 import {
   type FromPretrainedComponentOptions,
   type FromPretrainedHubOptions,
   hubLoadOptions,
+  type SessionSettingChoicesFetchOptions,
 } from "../hub/load-options.ts";
+import { presetChoice, presetSettingChoices } from "../hub/setting-choices.ts";
 import {
   type ComponentOpener,
   loadContainerComponents,
@@ -440,6 +437,13 @@ export type PipelineOptions = {
 export type FromPretrainedOptions = PipelineOptions &
   FromPretrainedHubOptions &
   FromPretrainedComponentOptions;
+
+/**
+ * The options of {@link Pipeline.sessionSettingChoices}: the preset, and the fetch options of
+ * `fromPretrained` (no option of this family changes which Sessions a load opens).
+ */
+export type SessionSettingChoicesOptions = Pick<FromPretrainedOptions, "model" | "quant"> &
+  SessionSettingChoicesFetchOptions;
 
 /**
  * Input for building directly from fetched assets (pass the return value of the hub's
@@ -1049,31 +1053,27 @@ export class Pipeline {
     );
     const hubOptions = hubLoadOptions(options);
     const loaded = await loadManifest(source, hubOptions);
-    const choice = {
-      ...(options.model === undefined ? {} : { model: options.model }),
-      ...(options.quant === undefined ? {} : { quant: options.quant }),
-    };
-    const selection = resolveSelection(loaded.manifest, choice);
     // The signal goes to **both** the fetch layer and construction (no window where the abort stops
     // working the moment the download ends).
     const buildOptions: PipelineOptions = {
       ...(options.gpu === undefined ? {} : { gpu: options.gpu }),
-      ...choice,
+      ...presetChoice(options),
       ...(options.onRunDiagnostics === undefined
         ? {}
         : { onRunDiagnostics: options.onRunDiagnostics }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(options.session === undefined ? {} : { session: options.session }),
     };
+    const { selection, componentKeys, admit } = irodoriLoad(loaded, buildOptions);
     // The family checks run in the admission hook (before the weight parts are fetched —
     // `hub/components.ts`).
     const { admitted, assets, open } = await loadContainerComponents(
       "irodori.Pipeline.fromPretrained",
       loaded,
       selection,
-      COMPONENT_KEYS,
+      componentKeys,
       async (open) => {
-        const admitted = await admitIrodori(loaded.manifest, open, buildOptions);
+        const admitted = await admit(open);
         // The `requiredLimits` declared by the distribution are checked here, **before the weight
         // parts are fetched** (ADR 0089 decision 5 — the limits of a shared GPU, or the measured
         // adapter values on the path that acquires its own).
@@ -1091,6 +1091,33 @@ export class Pipeline {
       },
     );
     return new Pipeline(await buildIrodoriState(admitted, assets, open, buildOptions));
+  }
+
+  /**
+   * Which values of each Session setting the preset `options` names accepts — answered without a
+   * GPU, from the manifest and part 0 of the components, with the same admission as
+   * {@link Pipeline.fromPretrained} (no weight part is fetched; no adapter is read). Each value's
+   * verdict is that of the preset's declaration with that one setting set to it, as
+   * `fromPretrained(ref, { quant, session: { [key]: value } })` would judge it on `dit` and
+   * `dit_context` ({@link PipelineOptions.session}).
+   *
+   * SPEC: docs/spec/numerics.md#the-per-preset-query
+   */
+  static async sessionSettingChoices(
+    ref: string | HubRepoRef | DistributionSource,
+    options: SessionSettingChoicesOptions = {},
+  ): Promise<SessionSettingChoices> {
+    return await presetSettingChoices(
+      "irodori.Pipeline.sessionSettingChoices",
+      ref,
+      'SOURCES["irodori-v4.1-small"] (@karume/models/irodori)',
+      options,
+      (loaded, choice) =>
+        irodoriLoad(loaded, {
+          ...choice,
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+        }),
+    );
   }
 
   /**

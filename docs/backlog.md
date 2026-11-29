@@ -483,10 +483,20 @@ maintainer's ruling of 2026-11-06).
        receiving Sessions' part 0 (`resolveSessionOptions` over the family's `*_SESSION_ROUTING` —
        [spec/numerics.md](spec/numerics.md#which-options-a-graph-accepts)), with fetch-spy tests for anima, MOSS-Image and
        Gemma; the tables are gone.
-    5. The public applicability query API (user story, export diff, surface snapshot, CHANGELOG) and one line on how to query
-       in the model card; the fixed override type covering every numerics option of `SessionOptions` replaces
-       `SessionOverrides`, and gemma's explicit `fullStateStorage` folds into it (decision 7).
-    6. Device fallbacks become warned switches: f16 without `shader-f16` → `"f32"` (the throw is removed); a warning on
+    5. **Done (2026-11-29).** The fixed override type, `SessionSettings` (the eight numerics options of `SessionOptions`, not
+       narrowed per family), replaces `SessionOverrides` and is the one nested `session` option of Gemma 4, Anima and
+       Irodori (their options of their own removed and refused by name — announced as breaking in the CHANGELOG);
+       Gemma's `fullStateStorage` is composed and judged with the other keys. The public query: every class with
+       `fromPretrained` has `sessionSettingChoices` (no GPU; the manifest, part 0 and what admission reads, on the
+       first half of the load with the family's own load shape and admission —
+       [spec/numerics.md](spec/numerics.md#the-per-preset-query)); the runtime's vocabulary is exported
+       (`SESSION_OPTION_VALUES`); the mirror gate holds the query to admission on every distributed preset and takes the
+       default load's Sessions from it. Left: the model card's one line on how to query; `@karume/hub` keeps its own value lists
+       (`LINEAR_COMPUTE` and the others in `packages/hub/src/manifest.ts` — hub does not depend on the runtime); the
+       device report of decision 7 ("which values would switch on this device") joins the query with item 6.
+    6. Device fallbacks become warned switches, and the query reports them: given a device, `sessionSettingChoices`
+       says which values would switch on it (decision 7's device report, left from item 5). f16 without `shader-f16` →
+       `"f32"` (the throw is removed); a warning on
        online attention's three-dispatch fallback; a shared GPU warns at admission, a self-acquired device requests only the available features;
        a manifest's `gpuFeatures` is a request; the attention dp4a canary with both arms outside the band warns and runs that
        attention in f32, and its `emu-exact` verdict warns once (decision 8). The subgroup forms are no public option

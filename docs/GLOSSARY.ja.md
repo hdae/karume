@@ -73,7 +73,8 @@
 | canary | カナリア | 実行時に小さな入力で正しさを確かめる仕組み | — | ADR 0147 決定 6・9 |
 | known-answer canary △ | 既知解カナリア | 事前に計算した答えと比べるカナリア | — | ADR 0147 決定 6・9 |
 | applicability check △ | 適用可否の判定 | オプションがグラフに効く場所を持つか、構造的に不可能かを admission で判定する | 受理表 | ADR 0147 決定 7 |
-| applicability query △ | 適用可否の問い合わせ | 同じ判定を公開 API で返す（manifest と part 0 だけで） | — | ADR 0147 決定 7 |
+| applicability query (`sessionSettingChoices`) △ | 適用可否の問い合わせ | 同じ判定をプリセットごとに公開 API で返す（manifest と part 0 だけで・GPU も重みも読まない）。設定ごと・値ごとに、プリセットの宣言にその設定だけを足したときの判定 | — | spec/numerics.md、ADR 0147 決定 7 |
+| session settings (`SessionSettings`) △ | セッション設定 | 呼び出し側が Session に渡す数値オプション 8 つ。`session` オプション 1 つにまとめて渡し（Gemma 4・Anima・Irodori）、プリセットの `session` に重ねる | — | spec/numerics.md |
 | place (of an option) △ | 置き場 | オプションの値が、ある束縛でカーネルを選ぶ演算。受け取る Session のどれにも置き場がない値は admission で拒否する（何も変えないため） | — | spec/numerics.md |
 | receiving Session, routing (`SessionRouting`) △ | 受け取る Session、ルーティング | ファミリーが合成した設定を渡すコンポーネントと、それぞれが受け取るキー、借り手の貸し手。admission はこれらの Session のグラフで設定を判定する | — | spec/numerics.md |
 | device-capability switch △ | 機能不足による切り替え | adapter に機能が無いとき定めた経路へ移る（警告とパイプラインキー） | 縮退・沈黙縮退 | ADR 0147 決定 8 |

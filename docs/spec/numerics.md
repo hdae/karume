@@ -201,3 +201,40 @@ receives them, before any weight part is fetched (`resolveSessionOptions` in
   own), whatever else the caller set, and a `ModelInputError` when the caller set it. A broken
   combination involves several keys: it is an `Error` when the declaration alone breaks it the same
   way, and a `ModelInputError` otherwise.
+
+## The per-preset query
+
+Every class of `@karume/models` that builds from a distribution (`fromPretrained`) answers, without a GPU, which values of
+each setting one preset accepts: `sessionSettingChoices(ref, options)` (`gemma.Pipeline`, `gemma4QatMobile.Pipeline`,
+`anima.Pipeline`, `irodori.Pipeline`, `moss.Pipeline`, `wan.Ti2vPipeline`, `embeddinggemma.Pipeline`, `birefnet.Pipeline`,
+`depthAnything.Pipeline`, `siglip2.Pipeline`, `sbv2.Pipeline`, `umt5.Encoder`).
+
+- **Its options.** The same source argument as `fromPretrained`; the preset (`model`, `quant`, each defaulting as there);
+  the options that decide which Sessions a load opens — Gemma 4's `speculative` and `vision`, EmbeddingGemma's `vision` and
+  `audio`, Wan's `textEncoder` route; the component replacement (`components`); and the fetch-layer knobs of
+  `fromPretrained` and `signal` (`SessionSettingChoicesFetchOptions`), without `onProgress`.
+- **What it reads.** The manifest, part 0 of each component the load opens, and the assets the family's admission reads
+  before the weights (Gemma 4's PLE index, the RoPE base tables of Anima and Wan, MOSS-Image's training grid and
+  batch-norm table): it runs the first half of the load (`admitContainerComponents` in
+  `packages/models/src/hub/components.ts`) with the family's own load shape and admission, the functions its
+  `fromPretrained` uses. No weight part and no manifest asset is fetched. It requests no adapter: the checks that read a
+  device (a shared GPU's features and limits, the adapter's limits) run on the load only.
+- **What a value's verdict is.** The verdict of the preset's declaration with that one setting set to that value — what a
+  load given that one explicit setting would do on the same Sessions (`judgeSessionSettings` in
+  `packages/models/src/session/options.ts`, the judgement `resolveSessionOptions` throws from): accepted, or refused with
+  the text admission gives, without its subject. A value that needs other settings beside it is judged with them and names
+  them (`judgedWith`): `attentionScoreStorage: "none"` with `attentionCompute: "a8"`; `packedStaticQuantize: true` with
+  linear at `reorder` and `linearCompute: "f32"`; `integerGemv: true` with those and `packedStaticQuantize: true`. A family
+  that takes no explicit setting answers what its presets run and what its graphs could take.
+- **The answer** (`SessionSettingChoices`, plain data): the preset (`model`, `quant`); its declaration as settings
+  (`declared`, the declared `numerics` among them); the receiving Sessions of the load (`sessions`: role, the settings each
+  receives, the role it borrows weights from); and, for each setting but `numerics` that one of them receives, every value
+  of the runtime's vocabulary (`SESSION_OPTION_VALUES`; `false` and `true` for the two booleans), the reference value first
+  (`reference`), each with `accepted`, `refusal`, the places on each Session whose route takes the setting (none for the
+  reference value), `judgedWith`, the device features the value requires (`requiresFeatures`: `"shader-f16"` for the f16
+  computes) and those its kernels use when the device has them, running another form of the same numbers without them
+  (`usesFeatures`: `"subgroups"` for the online attention, `"packed_4x8_integer_dot_product"` for the int8 activations).
+- **Not reported.** `numerics` has no verdict: a level admits strategies and demands none, so every level is accepted on
+  every graph. Whether a device would run a value on another path is not reported: the query reads no device.
+- **Cost.** A verdict plans what the runtime's judgement plans; a preset that declares packed activations plans the
+  packed pairing for every value it judges (a judgement repeated within one query is computed once).

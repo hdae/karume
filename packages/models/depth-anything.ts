@@ -22,6 +22,7 @@ export { Pipeline } from "./src/depth-anything/pipeline.ts";
 export type {
   Assets,
   FromPretrainedOptions,
+  SessionSettingChoicesOptions,
   PipelineOptions,
   DepthMap,
 } from "./src/depth-anything/pipeline.ts";

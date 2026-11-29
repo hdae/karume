@@ -129,8 +129,10 @@ import {
   loadWanFromPretrained,
   ownWanRequestLatents,
   WAN22_TI2V_FAMILY,
+  wanSettingChoices,
   type WanState,
 } from "./family.ts";
+import type { SessionSettingChoices } from "../session/setting-choices.ts";
 import type { Rgb8Image } from "../image/preprocess.ts";
 import type {
   GeneratedVideo,
@@ -138,6 +140,7 @@ import type {
   FromPretrainedOptions,
   GenerateRequest,
   PipelineOptions,
+  SessionSettingChoicesOptions,
 } from "./types.ts";
 import type { I2vFit } from "./i2v-preprocess.ts";
 import type { Prompt } from "./text-embeds.ts";
@@ -240,6 +243,24 @@ export class Ti2vPipeline {
     options: FromPretrainedOptions = {},
   ): Promise<Ti2vPipeline> {
     return new Ti2vPipeline(await loadWanFromPretrained(WAN22_TI2V_FAMILY, ref, options));
+  }
+
+  /**
+   * Which values of each Session setting the preset `options` names accepts on the DiT and the VAE
+   * decoders (which receive `convCompute` alone) — answered without a GPU, from the manifest and
+   * part 0 of the components a load with the same `textEncoder` route opens (and the RoPE base
+   * table admission reads), with the same admission as {@link Ti2vPipeline.fromPretrained} (no
+   * weight part is fetched; no adapter is read). Each value's verdict is that of the preset's
+   * declaration with that one setting set to it. This family takes no explicit setting, so the
+   * answer describes what its presets run and what its graphs could take.
+   *
+   * SPEC: docs/spec/numerics.md#the-per-preset-query
+   */
+  static async sessionSettingChoices(
+    ref: string | HubRepoRef | DistributionSource,
+    options: SessionSettingChoicesOptions = {},
+  ): Promise<SessionSettingChoices> {
+    return await wanSettingChoices(WAN22_TI2V_FAMILY, ref, options);
   }
 
   /**

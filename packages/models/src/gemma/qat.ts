@@ -26,6 +26,14 @@ export type FromPretrainedOptions = Omit<gemma.FromPretrainedOptions, "speculati
   readonly speculative?: never;
   readonly model?: "e2b" | "e4b";
 };
+/** The options of `Pipeline.sessionSettingChoices` (no drafter, as for `fromPretrained`). */
+export type SessionSettingChoicesOptions = Omit<
+  gemma.SessionSettingChoicesOptions,
+  "speculative" | "model"
+> & {
+  readonly speculative?: never;
+  readonly model?: "e2b" | "e4b";
+};
 
 /**
  * Per-step f32 rounding, for fixed QAT only. Builds the four RoPE inputs of a physical chunk

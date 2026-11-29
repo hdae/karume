@@ -60,6 +60,7 @@ import {
   type DistributionSource,
   type GpuFeaturesSpec,
   type HubRepoRef,
+  type LoadedManifest,
   loadManifest,
   type Manifest,
   type ModelEntry,
@@ -79,6 +80,7 @@ import {
   type FromPretrainedComponentOptions,
   type FromPretrainedHubOptions,
   hubLoadOptions,
+  type SessionSettingChoicesFetchOptions,
 } from "../hub/load-options.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
@@ -94,6 +96,8 @@ import {
   resolveSessionOptions,
   type SessionRouting,
 } from "../session/options.ts";
+import type { SessionSettingChoices, SettingsJudgement } from "../session/setting-choices.ts";
+import { presetChoice, type PresetLoad, presetSettingChoices } from "../hub/setting-choices.ts";
 import { assertUmt5PipelineConfig, UMT5_PIPELINE_MAJOR, UMT5_PIPELINE_NAME } from "./config.ts";
 import { type Umt5GraphContract, umt5GraphContract } from "./graph-contract.ts";
 import { buildUmt5RelativePositionBuckets, UMT5_MAX_LENGTH } from "./relative-position.ts";
@@ -161,6 +165,13 @@ export type FromPretrainedOptions = EncoderOptions &
   };
 
 /**
+ * The options of {@link Encoder.sessionSettingChoices}: the preset, and the fetch options of
+ * `fromPretrained` (no option of this family changes which Sessions a load opens).
+ */
+export type SessionSettingChoicesOptions = Pick<FromPretrainedOptions, "model" | "quant"> &
+  SessionSettingChoicesFetchOptions;
+
+/**
  * The input for building directly from an already-fetched manifest + assets (a shape that accepts
  * the hub's `fetchAssets` result as is). `assets` holds the component `text_encoder` (the key
  * `text_encoder` of a single-form `krm`, or the part list `text_encoder[0]` / `text_encoder[1]` / …)
@@ -217,6 +228,8 @@ type Umt5Admission = {
    * check read this).
    */
   readonly gpuFeatures: GpuFeaturesSpec | undefined;
+  /** What the settings were judged on (read by {@link Encoder.sessionSettingChoices}). */
+  readonly judged: SettingsJudgement;
   readonly contract: Umt5GraphContract;
 };
 
@@ -307,8 +320,9 @@ const admitUmt5 = (
   }
   // A declaration the encoder's graph cannot take fails here, on part 0, before the weight parts
   // are fetched (the one implementation shared by every family).
+  const receivers = receivingSessions(UMT5_ENCODER_SESSION_ROUTING, open, [TEXT_ENCODER]);
   const sessionOptions = resolveSessionOptions(
-    receivingSessions(UMT5_ENCODER_SESSION_ROUTING, open, [TEXT_ENCODER]),
+    receivers,
     quant.session,
     {},
     `${OWNER}: quant '${quantName}'`,
@@ -328,8 +342,25 @@ const admitUmt5 = (
       `${OWNER}: quant '${quantName}'`,
     );
   }
-  return { quantName, quant, sessionOptions, gpuFeatures, contract };
+  return {
+    quantName,
+    quant,
+    sessionOptions,
+    gpuFeatures,
+    contract,
+    judged: { receivers, declared: quant.session },
+  };
 };
+
+/**
+ * What a load of `options`' preset opens and its admission — shared by
+ * {@link Encoder.fromPretrained} and {@link Encoder.sessionSettingChoices}.
+ */
+const umt5Load = (loaded: LoadedManifest, options: EncoderOptions): PresetLoad<Umt5Admission> => ({
+  selection: resolveSelection(loaded.manifest, presetChoice(options)),
+  componentKeys: COMPONENT_KEYS,
+  admit: (open) => admitUmt5(loaded.manifest, open, options),
+});
 
 /**
  * Builds the run state from the admitted material + assets (parse the tokenizer asset → acquire the
@@ -481,27 +512,23 @@ export class Encoder {
     );
     const hubOptions = hubLoadOptions(options);
     const loaded = await loadManifest(source, hubOptions);
-    const choice = {
-      ...(options.model === undefined ? {} : { model: options.model }),
-      ...(options.quant === undefined ? {} : { quant: options.quant }),
-    };
-    const selection = resolveSelection(loaded.manifest, choice);
     const buildOptions: EncoderOptions = {
       ...(options.gpu === undefined ? {} : { gpu: options.gpu }),
-      ...choice,
+      ...presetChoice(options),
       ...(options.onRunDiagnostics === undefined
         ? {}
         : { onRunDiagnostics: options.onRunDiagnostics }),
     };
+    const { selection, componentKeys, admit } = umt5Load(loaded, buildOptions);
     // The family checks run in the admission hook (before the weight parts are fetched —
     // `hub/components.ts`).
     const { admitted, assets, open } = await loadContainerComponents(
       `${OWNER}.fromPretrained`,
       loaded,
       selection,
-      COMPONENT_KEYS,
+      componentKeys,
       async (open) => {
-        const admitted = admitUmt5(loaded.manifest, open, buildOptions);
+        const admitted = await admit(open);
         // The `requiredLimits` the distribution declares are checked here **before the weight parts
         // are fetched** (ADR 0089 decision 5 — the limits of a shared GPU, or the measured adapter
         // values on the path that acquires its own).
@@ -519,6 +546,29 @@ export class Encoder {
       },
     );
     return new Encoder(await buildUmt5(admitted, assets, open, buildOptions));
+  }
+
+  /**
+   * Which values of each Session setting the preset `options` names accepts — answered without a
+   * GPU, from the manifest and part 0 of the components, with the same admission as
+   * {@link Encoder.fromPretrained} (no weight part is fetched; no adapter is read). Each value's
+   * verdict is that of the preset's declaration with that one setting set to it. This family takes
+   * no explicit setting, so the answer describes what its presets run and what its graphs could
+   * take.
+   *
+   * SPEC: docs/spec/numerics.md#the-per-preset-query
+   */
+  static async sessionSettingChoices(
+    ref: string | HubRepoRef | DistributionSource,
+    options: SessionSettingChoicesOptions = {},
+  ): Promise<SessionSettingChoices> {
+    return await presetSettingChoices(
+      `${OWNER}.sessionSettingChoices`,
+      ref,
+      'SOURCES["umt5-xxl"] (@karume/models/umt5)',
+      options,
+      umt5Load,
+    );
   }
 
   /**

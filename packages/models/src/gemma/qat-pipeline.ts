@@ -7,7 +7,12 @@
  */
 import type { DistributionSource, HubRepoRef } from "@karume/hub";
 import { type Assets, type Gemma4State, GemmaPipeline } from "./pipeline.ts";
-import type { FromPretrainedOptions, PipelineOptions } from "./qat.ts";
+import type { SessionSettingChoices } from "../session/setting-choices.ts";
+import type {
+  FromPretrainedOptions,
+  PipelineOptions,
+  SessionSettingChoicesOptions,
+} from "./qat.ts";
 
 /**
  * Fixed QAT E2B/E4B at the experimental stage. Full CPU/GPU bit agreement and broad quality are not
@@ -31,6 +36,22 @@ export class Pipeline extends GemmaPipeline {
     options: FromPretrainedOptions = {},
   ): Promise<Pipeline> {
     return new Pipeline(await super.loadPretrained("gemma4-qat", ref, options));
+  }
+  /**
+   * Which values of each Session setting the preset `options` names accepts — answered without a
+   * GPU, from the manifest, part 0 of the model's container and its PLE index (the asset admission
+   * reads), with the same admission as {@link Pipeline.fromPretrained} (no weight part is fetched;
+   * no adapter is read). Each value's verdict is that of the preset's declaration with that one
+   * setting set to it, as `fromPretrained(ref, { quant, session: { [key]: value } })` would judge
+   * it.
+   *
+   * SPEC: docs/spec/numerics.md#the-per-preset-query
+   */
+  static async sessionSettingChoices(
+    ref: string | HubRepoRef | DistributionSource,
+    options: SessionSettingChoicesOptions = {},
+  ): Promise<SessionSettingChoices> {
+    return await super.settingChoices("gemma4-qat", ref, options);
   }
   /**
    * Checks and builds from fetched fixed-QAT assets. The model is determined from the graph and the

@@ -95,3 +95,16 @@ export const hubLoadOptions = (
   ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
   ...(options.caches === undefined ? {} : { caches: options.caches }),
 });
+
+/**
+ * The fetch options every family's `sessionSettingChoices` shares — each family's
+ * `SessionSettingChoicesOptions` is this with its preset (`model` / `quant`) and the options that
+ * decide which of its Sessions a load opens: the fetch-layer knobs of `fromPretrained`, the
+ * component replacement and `signal`. Not `onProgress`: the query fetches no weight part, so a
+ * load's progress would never complete.
+ */
+export type SessionSettingChoicesFetchOptions = Omit<FromPretrainedHubOptions, "onProgress"> &
+  FromPretrainedComponentOptions & {
+    /** Cancels the fetches (the manifest, the descriptors and what admission reads). */
+    readonly signal?: AbortSignal;
+  };

@@ -97,6 +97,7 @@ import {
   type DistributionSource,
   type GpuFeaturesSpec,
   type HubRepoRef,
+  type LoadedManifest,
   loadManifest,
   type Manifest,
   type ModelEntry,
@@ -121,7 +122,10 @@ import {
   type FromPretrainedComponentOptions,
   type FromPretrainedHubOptions,
   hubLoadOptions,
+  type SessionSettingChoicesFetchOptions,
 } from "../hub/load-options.ts";
+import { presetChoice, type PresetLoad, presetSettingChoices } from "../hub/setting-choices.ts";
+import type { SessionSettingChoices, SettingsJudgement } from "../session/setting-choices.ts";
 import { toManifestSource } from "../hub/repo-ref.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
 import {
@@ -174,6 +178,8 @@ import {
 
 /** The message prefix (the class name). */
 const OWNER = "embeddinggemma.Pipeline";
+/** The published source a call without `ref` is told to pass. */
+const SOURCES_EXAMPLE = 'SOURCES["embeddinggemma-2"] (@karume/models/embeddinggemma)';
 
 /**
  * The component names in the manifest's weights table (also the roles the replacement option
@@ -320,6 +326,17 @@ export type FromPretrainedOptions = PipelineOptions &
     /** Cancels fetching (the manifest, the weights, the tokenizer asset). Not carried past construction. */
     readonly signal?: AbortSignal;
   };
+
+/**
+ * The options of {@link Pipeline.sessionSettingChoices}: the preset, the towers a load opens
+ * ({@link PipelineOptions.vision} / {@link PipelineOptions.audio} — a tower's Session receives the
+ * settings), and the fetch options of `fromPretrained`.
+ */
+export type SessionSettingChoicesOptions = Pick<
+  FromPretrainedOptions,
+  "model" | "quant" | "vision" | "audio"
+> &
+  SessionSettingChoicesFetchOptions;
 
 /**
  * The input for building directly from an already-fetched manifest + assets (a shape that accepts
@@ -1013,6 +1030,8 @@ type EmbeddingGemmaAdmission = {
   readonly sessionOptions: SessionOptions;
   /** The quant declaration plus the features the effective settings need. */
   readonly gpuFeatures: GpuFeaturesSpec | undefined;
+  /** What the settings were judged on (read by {@link Pipeline.sessionSettingChoices}). */
+  readonly judged: SettingsJudgement;
   /** The tower graph's contract, settled only when {@link PipelineOptions.vision} asks for it. */
   readonly vision?: EmbeddingGemmaVisionContract;
   /** The audio graph's contract, settled only when {@link PipelineOptions.audio} asks for it. */
@@ -1204,12 +1223,13 @@ const admitEmbeddingGemma = (
   const audio = towers.audio ? admitAudio(open, config, contract) : undefined;
   // A declaration the graphs this load builds Sessions for cannot take fails here, on part 0,
   // before the weight parts are fetched (the one implementation shared by every family).
+  const receivers = receivingSessions(EMBEDDINGGEMMA_SESSION_ROUTING, open, [
+    MODEL,
+    ...(towers.vision ? [VISION] : []),
+    ...(towers.audio ? [AUDIO] : []),
+  ]);
   const sessionOptions = resolveSessionOptions(
-    receivingSessions(EMBEDDINGGEMMA_SESSION_ROUTING, open, [
-      MODEL,
-      ...(towers.vision ? [VISION] : []),
-      ...(towers.audio ? [AUDIO] : []),
-    ]),
+    receivers,
     quant.session,
     {},
     `${OWNER}: quant '${quantName}'`,
@@ -1234,8 +1254,28 @@ const admitEmbeddingGemma = (
     quant,
     sessionOptions,
     gpuFeatures,
+    judged: { receivers, declared: quant.session },
     ...(vision === undefined ? {} : { vision }),
     ...(audio === undefined ? {} : { audio }),
+  };
+};
+
+/**
+ * What a load of `options`' preset opens — the model and the towers `options` asks for — and its
+ * admission, shared by {@link Pipeline.fromPretrained} and {@link Pipeline.sessionSettingChoices}.
+ *
+ * MUST: narrow the weights to fetch by role — every preset maps the `vision` and `audio` roles,
+ * so without this their descriptors and parts would be fetched for a pipeline that never runs them.
+ */
+const embeddingGemmaLoad = (
+  loaded: LoadedManifest,
+  options: PipelineOptions,
+): PresetLoad<EmbeddingGemmaAdmission> => {
+  const keys = componentKeys(wantedTowers(OWNER, options));
+  return {
+    selection: resolveSelection(loaded.manifest, { ...presetChoice(options), weights: keys }),
+    componentKeys: keys,
+    admit: (open) => admitEmbeddingGemma(loaded.manifest, open, options),
   };
 };
 
@@ -1348,32 +1388,20 @@ export class Pipeline {
     ref: string | HubRepoRef | DistributionSource,
     options: FromPretrainedOptions = {},
   ): Promise<Pipeline> {
-    const source = toManifestSource(
-      ref,
-      `${OWNER}.fromPretrained`,
-      'SOURCES["embeddinggemma-2"] (@karume/models/embeddinggemma)',
-    );
+    const source = toManifestSource(ref, `${OWNER}.fromPretrained`, SOURCES_EXAMPLE);
     const towers = wantedTowers(`${OWNER}.fromPretrained`, options);
     const hubOptions = hubLoadOptions(options);
     const loaded = await loadManifest(source, hubOptions);
-    const choice = {
-      ...(options.model === undefined ? {} : { model: options.model }),
-      ...(options.quant === undefined ? {} : { quant: options.quant }),
-    };
-    // MUST: narrow the weights to fetch by role — every preset maps the `vision` and `audio` roles,
-    // so without this their descriptors and parts would be fetched for a pipeline that never runs
-    // them.
-    const keys = componentKeys(towers);
-    const selection = resolveSelection(loaded.manifest, { ...choice, weights: keys });
     const buildOptions: PipelineOptions = {
       ...(options.gpu === undefined ? {} : { gpu: options.gpu }),
-      ...choice,
+      ...presetChoice(options),
       ...(towers.vision ? { vision: true } : {}),
       ...(towers.audio ? { audio: true } : {}),
       ...(options.onRunDiagnostics === undefined
         ? {}
         : { onRunDiagnostics: options.onRunDiagnostics }),
     };
+    const { selection, componentKeys: keys, admit } = embeddingGemmaLoad(loaded, buildOptions);
     // The family checks run in the admission hook (before the weight parts are fetched —
     // `hub/components.ts`).
     const { admitted, assets, open } = await loadContainerComponents(
@@ -1382,7 +1410,7 @@ export class Pipeline {
       selection,
       keys,
       async (open) => {
-        const admitted = admitEmbeddingGemma(loaded.manifest, open, buildOptions);
+        const admitted = await admit(open);
         // The `requiredLimits` the distribution declares are checked here **before the weight parts
         // are fetched** (ADR 0089 decision 5).
         await assertRequiredLimitsBeforeDownload(
@@ -1399,6 +1427,32 @@ export class Pipeline {
       },
     );
     return new Pipeline(await buildEmbedder(admitted, assets, open, buildOptions));
+  }
+
+  /**
+   * Which values of each Session setting the preset `options` names accepts on the Sessions a load
+   * with the same towers builds (the model's, and the tower's with `vision` / `audio`) — answered
+   * without a GPU, from the manifest and part 0 of those components, with the same admission as
+   * {@link Pipeline.fromPretrained} (no weight part is fetched; no adapter is read). Each value's
+   * verdict is that of the preset's declaration with that one setting set to it. This family takes
+   * no explicit setting, so the answer describes what its presets run and what its graphs could
+   * take.
+   *
+   * SPEC: docs/spec/numerics.md#the-per-preset-query
+   */
+  static async sessionSettingChoices(
+    ref: string | HubRepoRef | DistributionSource,
+    options: SessionSettingChoicesOptions = {},
+  ): Promise<SessionSettingChoices> {
+    const where = `${OWNER}.sessionSettingChoices`;
+    const towers = wantedTowers(where, options);
+    return await presetSettingChoices(where, ref, SOURCES_EXAMPLE, options, (loaded, choice) =>
+      embeddingGemmaLoad(loaded, {
+        ...choice,
+        ...(towers.vision ? { vision: true } : {}),
+        ...(towers.audio ? { audio: true } : {}),
+      }),
+    );
   }
 
   /**

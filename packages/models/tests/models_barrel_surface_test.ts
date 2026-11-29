@@ -1,7 +1,7 @@
 // The named gate of the barrel (`mod.ts`) and the subpaths. Needs neither a GPU nor real assets.
 //
 // The barrel exports two kinds of thing: the shared surface, flat (`SHARED_VALUES` +
-// the six shared types), and one namespace per family that **is** the subpath's module
+// the shared types), and one namespace per family that **is** the subpath's module
 // (`export * as sbv2 from "./sbv2.ts"`). The gate holds the shape:
 //
 // ① every `exports` key of `package.json` other than `.` has a namespace in the barrel, named by
@@ -32,6 +32,11 @@ import type {
   FromPretrainedHubOptions,
   gemma,
   Rgb8Image,
+  SessionSettingChoices,
+  SessionSettingChoicesFetchOptions,
+  SessionSettingReceiver,
+  SessionSettingVerdict,
+  SessionSettingVerdicts,
   SessionSettings,
 } from "../mod.ts";
 import type { FromPretrainedOptions as SubpathFromPretrained } from "../gemma.ts";
@@ -110,8 +115,9 @@ test("barrel: its own values are exactly the shared values plus the family names
   );
 });
 
-// The six shared types (`ComponentSource`, `DecodedWav`, `FromPretrainedComponentOptions`,
-// `FromPretrainedHubOptions`, `Rgb8Image`, `SessionSettings`) cannot be observed at run time. The gate is the
+// The shared types (`ComponentSource`, `DecodedWav`, `FromPretrainedComponentOptions`,
+// `FromPretrainedHubOptions`, `Rgb8Image`, `SessionSettings`, the answer of the per-preset query
+// and its fetch options) cannot be observed at run time. The gate is the
 // annotations below — a missing flat export is a type error in `vp check` (its type check covers
 // `tests/`; `vp test` does not type-check) — and the snapshot gate holds the exact set; the
 // asserts only keep the bindings from reading as unused locals.
@@ -125,6 +131,29 @@ test("barrel: the shared types are exported flat", () => {
   const settings: SessionSettings = { linearCompute: "a8" };
   const gemmaSession: gemma.PipelineOptions["session"] = settings;
   assertEquals(gemmaSession, { linearCompute: "a8" });
+  // The answer of `sessionSettingChoices` is plain data, typed from the barrel.
+  const verdict: SessionSettingVerdict = {
+    value: "a8",
+    reference: false,
+    accepted: true,
+    places: [{ role: "model", places: 1 }],
+    judgedWith: {},
+    requiresFeatures: [],
+    usesFeatures: [],
+  };
+  const verdicts: SessionSettingVerdicts = { key: "linearCompute", values: [verdict] };
+  const receiver: SessionSettingReceiver = { role: "model", receives: "all" };
+  const answer: SessionSettingChoices = {
+    model: "m",
+    quant: "q",
+    declared: settings,
+    sessions: [receiver],
+    settings: [verdicts],
+  };
+  const fetchOptions: SessionSettingChoicesFetchOptions = { components: { model: source } };
+  const query: gemma.SessionSettingChoicesOptions = { ...fetchOptions, speculative: {} };
+  assertEquals(JSON.parse(JSON.stringify(answer)), answer);
+  assertEquals(Object.keys(query), ["components", "speculative"]);
   assertEquals(Object.keys(hub), []);
   assertEquals(components.components?.["model"], source);
   assertEquals([image.width, wav.sampleRate], [1, 16_000]);
@@ -139,6 +168,29 @@ test("barrel: types through a namespace are the subpath's types", () => {
     components: { model: source },
   } satisfies SubpathFromPretrained;
   assertEquals(Object.keys(options.components ?? {}), ["model"]);
+});
+
+/**
+ * Every class a subpath exports that builds from a distribution (`fromPretrained`) answers the
+ * per-preset query too. Fault: leave the static off one family — that family is named.
+ */
+test("subpaths: every class with fromPretrained has sessionSettingChoices", async () => {
+  const missing: string[] = [];
+  let classes = 0;
+  for (const { subpath, module } of await subpathModules()) {
+    for (const [name, value] of Object.entries(module)) {
+      if (typeof value !== "function" || !("fromPretrained" in value)) continue;
+      classes += 1;
+      if (
+        !("sessionSettingChoices" in value) ||
+        typeof value.sessionSettingChoices !== "function"
+      ) {
+        missing.push(`${subpath} ${name}`);
+      }
+    }
+  }
+  assertEquals(missing, []);
+  assertEquals(classes, 12);
 });
 
 test("barrel: the generation loop is not public (ADR 0083 decision 9)", async () => {

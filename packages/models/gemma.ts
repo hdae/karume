@@ -32,6 +32,7 @@ export type {
    */
   EstimateOptions,
   FromPretrainedOptions,
+  SessionSettingChoicesOptions,
   PipelineOptions,
   /** The specification of `sequence()` (the capacity this conversation allocates). */
   SequenceOptions,

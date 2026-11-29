@@ -18,7 +18,12 @@
 
 export { Pipeline } from "./src/birefnet/pipeline.ts";
 export { SOURCES } from "./src/birefnet/config.ts";
-export type { Assets, FromPretrainedOptions, PipelineOptions } from "./src/birefnet/pipeline.ts";
+export type {
+  Assets,
+  FromPretrainedOptions,
+  PipelineOptions,
+  SessionSettingChoicesOptions,
+} from "./src/birefnet/pipeline.ts";
 export type { AlphaMatte } from "./src/birefnet/matte.ts";
 export type { Rgb8Image } from "./src/image/preprocess.ts";
 

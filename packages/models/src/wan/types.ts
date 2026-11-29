@@ -18,6 +18,7 @@ import type { Manifest } from "@karume/hub";
 import type {
   FromPretrainedComponentOptions,
   FromPretrainedHubOptions,
+  SessionSettingChoicesFetchOptions,
 } from "../hub/load-options.ts";
 import type { PipelineFusionRules } from "../session/fusion-rules.ts";
 
@@ -285,6 +286,17 @@ export type PipelineOptions = {
 export type FromPretrainedOptions = PipelineOptions &
   FromPretrainedHubOptions &
   FromPretrainedComponentOptions;
+
+/**
+ * The options of `Ti2vPipeline.sessionSettingChoices`: the preset, the text-encoder route (it
+ * decides whether umT5's descriptor is read — its Session receives no setting), and the fetch
+ * options of `fromPretrained`.
+ */
+export type SessionSettingChoicesOptions = Pick<
+  FromPretrainedOptions,
+  "model" | "quant" | "textEncoder"
+> &
+  SessionSettingChoicesFetchOptions;
 
 /**
  * An already-fetched manifest + assets (a shape that accepts hub's `fetchAssets` result as is). The

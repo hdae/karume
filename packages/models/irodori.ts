@@ -23,6 +23,7 @@ export { Pipeline } from "./src/irodori/pipeline.ts";
 export type {
   Assets,
   FromPretrainedOptions,
+  SessionSettingChoicesOptions,
   GeneratedAudio,
   GeneratedLatent,
   GenerateEvent,

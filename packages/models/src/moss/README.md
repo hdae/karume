@@ -80,7 +80,7 @@ has them, for the online kernel's subgroup form — never required).
 | `preset.ts`        | 5     | the two checked presets, `mossPreset` / `MOSS_PRESET_NAMES`, `mossPresetOf` (a manifest's quant → its preset, with the knobs it declares), `mossAcquireGpuOptions` |
 | `text-stage.ts`    | —     | the prompt form: the text encoder's admission (`mossTextEncoderContract`), the prompt ids (chat template + tokenizer), the text-encoder stage `encodeMossPrompts` and its headroom need |
 | `config.ts`        | —     | the manifest contract: the pipeline name `moss-image/1`, the `pipelineConfig` schema (upstream's defaults), the tokenizer asset's name |
-| `pipeline.ts`      | —     | the public `Pipeline` (`fromPretrained`, `generate`, `dispose`): the manifest's preset and defaults, the admission before the weights are fetched |
+| `pipeline.ts`      | —     | the public `Pipeline` (`fromPretrained`, `sessionSettingChoices`, `generate`, `dispose`): the manifest's preset and defaults, the admission before the weights are fetched, which the query runs alone |
 | `image.ts`         | —     | `imageToRgba` (the image → 8-bit RGBA) |
 | `ew-chain.ts`      | —     | the fusion rule `models/ew_chain` (a run of f32 elementwise nodes in one dispatch, class E), written against `@karume/runtime/kernel` alone |
 | `fusion-rules.ts`  | —     | `mossFusionRules`: the rule list of the image graphs' Sessions and estimates (`models/ew_chain`, then the caller's experimental `fusionRules`) |
