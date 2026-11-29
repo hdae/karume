@@ -727,8 +727,7 @@ const sessionWith = (key: string, value: unknown): PipelineOptions => {
 };
 
 /**
- * A setting given as an option of its own (the form before the settings moved under `session`) is
- * refused, not ignored. Fault: drop the check from `fromAssets` — the load opens the containers
+ * A setting given as an option of its own beside `session` is refused, not ignored. Fault: drop the check from `fromAssets` — the load opens the containers
  * and goes on.
  */
 test("fromAssets: a setting beside session is a ModelInputError naming session.<key>, before any container is opened", async () => {

@@ -339,8 +339,7 @@ describe("gemma4 fromAssets: config goes through the same check as fromPretraine
 });
 
 /**
- * A setting given as an option of its own (the form before the settings moved under `session`) is
- * refused, not ignored. Fault: drop the check from `fromAssets` — the load goes on to the config
+ * A setting given as an option of its own beside `session` is refused, not ignored. Fault: drop the check from `fromAssets` — the load goes on to the config
  * and the containers.
  */
 test("gemma4 fromAssets: a setting beside session is a ModelInputError naming session.<key>, before the assets are opened", async () => {
