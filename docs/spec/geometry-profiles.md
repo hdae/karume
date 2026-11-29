@@ -178,10 +178,10 @@ generator's `--grid-records`, [below](#the-command)).
   below, ×1.05 by default): a form moves the pipeline keys of every case it runs on, so a gain within noise does not
   take it. Among those forms, the one of the largest such gain; otherwise the step stays plain. A record without the
   forms' rows leaves every step plain.
-- **A pair qualifies** when, on every case of the grid set, its tile — the step's tile of that ladder, with the step's
-  form — wrote the default's words and did not fail in any record that timed it, has readings that are evidence
-  against today's tile, and is not slower than today in any of them (a case where the pair takes today's tile has a
-  gain of 1); and when the census-weighted GEMM time under it — each case weighted by its `censusCount` × today's
+- **A pair qualifies** when, on every case of the grid set, its tile — the step's tile of the ladder it is weighed over
+  (below), with the step's form on the ladder with the forms — wrote the default's words and did not fail in any
+  record that timed it, has readings that are evidence against today's tile, and is not slower than today in any of
+  them (a case where the pair takes today's tile has a gain of 1); and when the census-weighted GEMM time under it — each case weighted by its `censusCount` × today's
   time, its time divided by the geometric mean of its readings' gains — is at most `1 ÷ minSpeedup` of today's
   (`minSpeedup` ×1.05 by default, the generator's `--min-speedup`). The ×1.05 of the tile derivation stays as this
   threshold on the total; no case needs a gain of its own.

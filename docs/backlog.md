@@ -351,9 +351,15 @@ maintainer's ruling of 2026-11-06).
        output identical ([research 2026-11-28](research/2026-11-28-gemm-grid-fill.md) §6). Left:
        - G6: other devices. Built (2026-11-29): the grid set times the ladder with the skeleton forms where a case's
          kernel takes them and every registered table's own tile of a case's M, and the derivation gives each ladder
-         step a form or keeps it plain and names a tile as its kernel runs it, so the grid records of a device whose
-         table carries forms or a tile off the ladder derive its field (the RTX 3080 Ti's five-tile records of
-         2026-11-28 still derive `nvidia-ampere`'s (256, 48), plain). Waiting, each on that device's own grid records
+         step a form (only at a geometric-mean gain of at least the pairs' ×1.05) or keeps it plain, weighs the pairs
+         over that ladder and over the plain ladder (always a candidate; the lower weighted time is written, the plain
+         one on a tie) and names a tile as its kernel runs it, so the grid records of a device whose table carries
+         forms or a tile off the ladder derive its field (the RTX 3080 Ti's five-tile records of 2026-11-28 still
+         derive `nvidia-ampere`'s (256, 48), plain). Dry run on its two records of the new set (2026-11-29, against
+         the table without the field, not written): step 0 takes `tas-tb-un` (×1.304), steps 1 to 4 stay plain
+         (`tb-un` ×0.994 to ×1.007), and (128, 48) over that ladder at ×0.772 is written over the plain ladder's
+         (256, 48) at ×0.931 — regenerating `nvidia-ampere` from them waits on the maintainer's go.
+         Waiting, each on that device's own grid records
          of the new set (a record with rounded GPU timestamps is no evidence: Chrome needs its WebGPU developer-features
          flag; the benchmark page's default run takes the set), then a dry run and the maintainer's go to regenerate:
          `nvidia-blackwell` (the RTX 5070 Ti), `apple-metal-3` (the M2) and `apple-m5` (the M5); `apple-metal-3-shared`
