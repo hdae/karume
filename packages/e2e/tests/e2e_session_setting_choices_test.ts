@@ -20,6 +20,7 @@ import { assert, assertEquals, assertRejects } from "@std/assert";
 import { afterEach, beforeEach, describe, it } from "vite-plus/test";
 import { type DistributionSource, localDirectory } from "@karume/hub";
 import { readFile } from "@karume/test-support/fs";
+import type { DeviceFacts } from "@karume/runtime";
 import * as anima from "../../models/anima.ts";
 import * as gemma from "../../models/gemma.ts";
 import * as gemma4QatMobile from "../../models/gemma4-qat-mobile.ts";
@@ -309,6 +310,119 @@ describe("the query and a load agree on Gemma's gate rule", () => {
       assertEquals(gated.refusal, error.message.slice(`${where}: `.length));
       // Without the gate the rule does not refuse it.
       assert((await f16({})).refusal !== gated.refusal);
+    },
+  );
+});
+
+/** A device without a feature, granting `storage` bytes of workgroup storage. */
+const bareDevice = (storage: number): DeviceFacts => ({
+  features: new Set(),
+  wgslLanguageFeatures: new Set(),
+  subgroupLanesLinear: false,
+  limits: { maxComputeWorkgroupStorageSize: storage },
+});
+
+/** The verdict of `key` = `value` in an answer. */
+const verdictIn = (choices: SessionSettingChoices, key: string, value: string | boolean) => {
+  const verdict = choices.settings
+    .find((setting) => setting.key === key)
+    ?.values.find((one) => one.value === value);
+  assert(verdict !== undefined, `${key} ${String(value)}`);
+  return verdict;
+};
+
+/**
+ * Given a device's facts, a verdict says what each receiving Session would run on it, still with
+ * no GPU adapter requested: Anima's f16 preset on a device without shader-f16 runs its f16 compute
+ * as f32 (the declaration computes linear and attention in f16), and Wan's online-attention preset
+ * on a 32 KiB device without subgroups runs its D = 128 attentions as the three dispatches, which
+ * the subgroup form would hold. Faults: report the switches of the value alone, not of its
+ * composition — the declared f16 attention is left out of `linearCompute`'s; read the device's
+ * subgroups as present — the subgroup form is reported.
+ */
+describe("the device report on the mirrors", () => {
+  const animaF16 = {
+    mirror: "karume-anima",
+    model: "anima-turbo-v1.1",
+    quant: "bf16-c16",
+  } as const;
+  it.skipIf(MANIFESTS.get(animaF16.mirror) === undefined)(
+    `${animaF16.mirror} ${animaF16.model} '${animaF16.quant}': f16 compute runs as f32 without shader-f16`,
+    async () => {
+      const { source } = recordingMirror(new URL(`${animaF16.mirror}/`, MODELS_ROOT));
+      const ask = (device: DeviceFacts) =>
+        anima.Pipeline.sessionSettingChoices(source, {
+          model: animaF16.model,
+          quant: animaF16.quant,
+          device,
+        });
+      const without = verdictIn(await ask(bareDevice(32768)), "linearCompute", "f16");
+      assertEquals(without.accepted, true);
+      assertEquals(
+        without.device?.map(({ role, switches }) => ({ role, switches })),
+        [
+          {
+            role: "transformer",
+            switches: [
+              { key: "linearCompute", value: "f16", runs: "f32" },
+              { key: "attentionCompute", value: "f16", runs: "f32" },
+            ],
+          },
+        ],
+      );
+      const withF16 = await ask({ ...bareDevice(32768), features: new Set(["shader-f16"]) });
+      assertEquals(verdictIn(withF16, "linearCompute", "f16").device?.[0]?.switches, []);
+      assertEquals(adapterRequests, 0);
+    },
+  );
+
+  const wanOnline = {
+    mirror: "karume-wan2.2",
+    model: "ti2v-5b",
+    quant: "i8-a8-attn8-online-conv8",
+  } as const;
+  it.skipIf(MANIFESTS.get(wanOnline.mirror) === undefined)(
+    `${wanOnline.mirror} ${wanOnline.model} '${wanOnline.quant}': the three dispatches at D = 128 on a 32 KiB device without subgroups`,
+    async () => {
+      const { source } = recordingMirror(new URL(`${wanOnline.mirror}/`, MODELS_ROOT));
+      const ask = (device: DeviceFacts) =>
+        wan.Ti2vPipeline.sessionSettingChoices(source, {
+          quant: wanOnline.quant,
+          textEncoder: "precomputed",
+          device,
+        });
+      const transformerOf = (choices: SessionSettingChoices) => {
+        const report = verdictIn(choices, "attentionScoreStorage", "none").device?.find(
+          ({ role }) => role === "transformer",
+        );
+        assert(report !== undefined, "no report on the transformer");
+        return report;
+      };
+      const bare = transformerOf(await ask(bareDevice(32768)));
+      assertEquals(
+        bare.onlineAttention.map(({ depth, runs }) => ({ depth, runs })),
+        [{ depth: 128, runs: "three-dispatch" }],
+      );
+      assert(bare.onlineAttention[0].count > 0);
+      assert(bare.onlineAttention[0].message?.includes("the device grants 32768 B"));
+      assertEquals(
+        bare.features.find(({ feature }) => feature === "subgroups"),
+        { feature: "subgroups", present: false },
+      );
+      // The same device with usable subgroups runs the subgroup form.
+      const subgroups = transformerOf(
+        await ask({
+          ...bareDevice(32768),
+          features: new Set(["subgroups", "subgroup-size-control"]),
+          wgslLanguageFeatures: new Set(["subgroup_id"]),
+          subgroupLanesLinear: true,
+        }),
+      );
+      assertEquals(
+        subgroups.onlineAttention.map(({ depth, runs }) => ({ depth, runs })),
+        [{ depth: 128, runs: "sg32" }],
+      );
+      assertEquals(adapterRequests, 0);
     },
   );
 });

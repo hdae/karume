@@ -33,7 +33,12 @@
 //   carries the same text, and an accepted value has the places the runtime gives; its Sessions are
 //   the gate's receivers of the same load (a load shape that starts opening a component by default
 //   — a drafter, a tower — turns red here, as the table does not open it); and Gemma 4's query with
-//   `speculative` and without counts `linearCompute` as the two loads' rows pin.
+//   `speculative` and without counts `linearCompute` as the two loads' rows pin;
+// - the query's device report: without a device no verdict carries one (the answer is the
+//   device-free one); on the first preset of each family, the answer given a device's facts is the
+//   device-free answer plus the report, and each receiving Session's report is the runtime's
+//   `deviceReport` on the gate's own receivers, given the settings their routes hand them
+//   (`routedSessionOptions` of the composition admission accepts).
 //
 // `numerics` is not judged (a level admits strategies and demands none), so `numerics: "reorder"`
 // is accepted by every family, where the tables accepted it for Gemma 4 only.
@@ -48,6 +53,8 @@ import { assertEquals } from "@std/assert";
 import type { DistributionSource } from "@karume/hub";
 import { nodeDirectory } from "@karume/hub/node";
 import type { IrGraph } from "../../runtime/src/format/ir.ts";
+import { deviceReport } from "../../runtime/src/runtime/device-report.ts";
+import type { DeviceFacts } from "../../runtime/src/runtime/device-switches.ts";
 import { sessionOptionApplicability } from "../../runtime/src/runtime/option-applicability.ts";
 import type { SessionOptions } from "../../runtime/src/runtime/session-types.ts";
 import { planWeightResidency } from "../../runtime/src/runtime/weight-residency.ts";
@@ -57,10 +64,11 @@ import {
   composeSessionOptions,
   type ReceivingSession,
   resolveSessionOptions,
+  routedSessionOptions,
   type SessionSettings,
 } from "../../models/src/session/options.ts";
 import { type PresetLoad, presetReceivers } from "./helpers/preset-receivers.ts";
-import { settingChoicesOf } from "./helpers/setting-choices.ts";
+import { FAMILY_SETTING_CHOICES, settingChoicesOf } from "./helpers/setting-choices.ts";
 
 const MODELS_ROOT = new URL("../../../models/", import.meta.url);
 
@@ -337,6 +345,93 @@ const queryDisagreements = (
   return found;
 };
 
+/**
+ * The device the report is asked about: no feature (no shader-f16, no subgroups, no WGSL dp4a) and
+ * 32 KiB of workgroup storage (D3D12 and Metal) — every row of the switches and the online fallback
+ * at D = 128 apply where a preset asks for them.
+ */
+const BARE_DEVICE: DeviceFacts = {
+  features: new Set(),
+  wgslLanguageFeatures: new Set(),
+  subgroupLanesLinear: false,
+  limits: { maxComputeWorkgroupStorageSize: 32768 },
+};
+
+/** `choices` with every verdict's device report left out. */
+const withoutDeviceReports = (choices: SessionSettingChoices): SessionSettingChoices => ({
+  ...choices,
+  settings: choices.settings.map(({ key, values }) => ({
+    key,
+    values: values.map(({ device: _report, ...verdict }) => verdict),
+  })),
+});
+
+/**
+ * Where the device report of `withDevice` (the query given {@link BARE_DEVICE}) departs from the
+ * device-free answer `choices` or from the runtime's `deviceReport` on the gate's receivers (empty
+ * when it agrees): the answers apart from the reports, and per verdict each receiving Session's
+ * report against the runtime's on the settings its route hands it of the composition admission
+ * accepts (a value refused before a composition has none).
+ */
+const deviceReportDisagreements = (
+  choices: SessionSettingChoices,
+  withDevice: SessionSettingChoices,
+  receivers: readonly ReceivingSession[],
+  declared: SessionOptions,
+  where: string,
+): readonly string[] => {
+  const found: string[] = [];
+  if (JSON.stringify(withoutDeviceReports(withDevice)) !== JSON.stringify(choices)) {
+    found.push(`${where}: the answer given a device differs beyond its reports`);
+  }
+  for (const { key, values } of withDevice.settings) {
+    for (const choice of values) {
+      const cell = `${where} ${key}=${String(choice.value)}`;
+      const explicit: SessionSettings = { ...choice.judgedWith, ...settingOf(key, choice.value) };
+      let effective: SessionOptions | undefined;
+      try {
+        effective = composeSessionOptions(declared, explicit, where);
+      } catch {
+        effective = undefined;
+      }
+      const expected =
+        effective === undefined
+          ? []
+          : receivers.map((receiver) => {
+              const given: Readonly<Record<string, unknown>> = routedSessionOptions(
+                effective,
+                receiver.receives,
+              );
+              const report = deviceReport(receiver.graph, given, BARE_DEVICE);
+              const ran: Readonly<Record<string, unknown>> = report.options;
+              return {
+                role: receiver.role,
+                switches: Object.keys(given)
+                  .filter((name) => name !== "numerics" && given[name] !== ran[name])
+                  .map((name) => ({ key: name, value: given[name], runs: ran[name] })),
+                onlineAttention: report.onlineAttention,
+                features: report.features,
+                attentionCanary: report.attentionCanary,
+              };
+            });
+      // The switches in the order of the keys (the routing table and the composition order them
+      // otherwise).
+      const ordered = (reports: unknown): string =>
+        JSON.stringify(reports, (field, value: unknown) =>
+          field === "switches" && Array.isArray(value)
+            ? value.toSorted((x, y) => String(x.key).localeCompare(String(y.key)))
+            : value,
+        );
+      if (ordered(choice.device) !== ordered(expected)) {
+        found.push(
+          `${cell}: device ${JSON.stringify(choice.device)} / ${JSON.stringify(expected)}`,
+        );
+      }
+    }
+  }
+  return found;
+};
+
 /** The query's verdicts of Gemma 4's `linearCompute` cells, as `family\tcase` → counts. */
 const countLinearCompute = (
   counts: Map<string, [number, number, number]>,
@@ -464,6 +559,8 @@ test.skipIf(MIRRORS.length === 0)(
     // A borrower's own a8 places (the DiT pair's `dit_skip22`, the Wan `_32` decoders): true on its
     // own graph, not only through the union with its lender.
     const borrowerPlaces: string[] = [];
+    // The families whose first preset the device report was held on.
+    const reportedFamilies = new Set<string>();
     let presets = 0;
     for (const [mirror, manifest] of MIRRORS) {
       const source = {
@@ -494,6 +591,28 @@ test.skipIf(MIRRORS.length === 0)(
           disagreements.push(
             ...queryDisagreements(choices, loads.default, quant.session ?? {}, `${where} (query)`),
           );
+          // Without a device the answer carries no device report.
+          const reported = choices.settings.flatMap(({ key, values }) =>
+            values.filter((choice) => Object.hasOwn(choice, "device")).map(() => key),
+          );
+          if (reported.length > 0) disagreements.push(`${where}: device reports on ${reported}`);
+          if (!reportedFamilies.has(family)) {
+            reportedFamilies.add(family);
+            const withDevice = await query(distribution, {
+              model,
+              quant: quantName,
+              device: BARE_DEVICE,
+            });
+            disagreements.push(
+              ...deviceReportDisagreements(
+                choices,
+                withDevice,
+                loads.default,
+                quant.session ?? {},
+                `${where} (device)`,
+              ),
+            );
+          }
           if (family === "gemma4") {
             countLinearCompute(queried.default, family, choices);
             // With the drafter where the preset has one: the load that opens every component.
@@ -553,6 +672,8 @@ test.skipIf(MIRRORS.length === 0)(
       borrowerPlaces.join("\n"),
     );
     assertEquals(borrowerPlaces.length, 6, borrowerPlaces.join("\n"));
+    // The device report was held on a preset of every family the query answers.
+    assertEquals([...reportedFamilies].sort(), Object.keys(FAMILY_SETTING_CHOICES).sort());
     const lines = (rows: readonly Row[]) =>
       rows.map(([family, option, ...count]) => `${family}\t${option}\t${count.join("/")}`);
     const every = [...NEWLY_ACCEPTED, ...NEWLY_REJECTED, ...UNCHANGED];

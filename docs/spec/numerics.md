@@ -328,8 +328,10 @@ each setting the graphs of one preset take: `sessionSettingChoices(ref, options)
 
 - **Its options.** The same source argument as `fromPretrained`; the preset (`model`, `quant`, each defaulting as there);
   the options that decide which Sessions a load opens — Gemma 4's `speculative` and `vision`, EmbeddingGemma's `vision` and
-  `audio`, Wan's `textEncoder` route; the component replacement (`components`); and the fetch-layer knobs of
-  `fromPretrained` and `signal` (`SessionSettingChoicesFetchOptions`), without `onProgress`. Options that carry `session`
+  `audio`, Wan's `textEncoder` route; the component replacement (`components`); the fetch-layer knobs of
+  `fromPretrained` and `signal`, without `onProgress`; and `device`, a device's facts to report on (`DeviceFacts` —
+  `deviceFacts(gpu)` of `@karume/runtime`, or facts given by hand), read once at the call — all of
+  `SessionSettingChoicesFetchOptions`, which every class's options include. Options that carry `session`
   or any of the eight settings as an option of its own are refused with a `ModelInputError` naming them, before
   anything is fetched (`assertNoSettingsInQuery` in `packages/models/src/session/options.ts`, called by every class's
   query): the query judges the declaration with one setting at a time, and a caller's settings are not an input.
@@ -359,14 +361,25 @@ each setting the graphs of one preset take: `sessionSettingChoices(ref, options)
   (`SESSION_OPTION_VALUES`; `false` and `true` for the two booleans), the reference value — what an omitted setting reads
   as — first, each (`SessionSettingVerdict`) with `accepted`, `refusal`, the places on each Session whose route takes the
   setting (`places`: the role and the `count` of ops; none for the reference value), `judgedWith`, and the device
-  features the value's composed settings require (`requiresFeatures`) — the declaration's settings with the value and
-  `judgedWith` (`"shader-f16"` for an f16 compute, one the declared settings leave in place included; the preset's
-  declared `gpuFeatures` are not part of it, a load requests them besides), none for a value refused before a
-  composition exists (a broken combination).
+  features the value's composed settings need to run as requested (`requiresFeatures`; without them it switches — see
+  the device report) — the declaration's settings with the value and `judgedWith` (`"shader-f16"` for an f16 compute,
+  one the declared settings leave in place included; the preset's declared `gpuFeatures` are not part of it, a load
+  requests them besides), none for a value refused before a composition exists (a broken combination).
+- **The device report.** Given `device`, each verdict also has `device`: per receiving Session of the load
+  (`SessionSettingDeviceReport`), what it would run on that device with the value's composed settings — the runtime's
+  device report ([above](#the-device-report)) on the settings its route hands it, the ones a load gives that Session:
+  `switches`, the settings it is given that run as another value (`key`, `value`, `runs` — `linearCompute: "f16"` runs
+  `"f32"` on a device without `shader-f16`; `attentionCompute: "a8"` keeps its value without dp4a, which runs emulated
+  and shows under `features`); `onlineAttention`, how its online attentions run per head depth (`"sg32"`, `"wg"`, or
+  `"three-dispatch"` with the warning a load gives); `features`, the device features its kernels use where the device has
+  them, each with whether this device has it (`"subgroups"` for the online attention's subgroup form,
+  `"packed_4x8_integer_dot_product"` for the int8 activations' dot product); and `attentionCanary`, whether the attention
+  canary decides part of its a8 attention — decided at the first a8 Session on the device, not by the query. A value
+  refused before a composition exists has no Session to report on (`[]`). Without `device` no verdict has the field: the
+  answer is the device-free one. `@karume/models` keeps no table of which value switches.
 - **Not reported.** `numerics` has no verdict: a level admits strategies and demands none, so every level is accepted on
-  every graph. Whether a device would run a value on another path, and which device features a value's kernels use
-  when the device has them (running another form of the same numbers without them), are not reported: the query reads
-  no device (backlog).
+  every graph. The attention canary's verdict (a measurement on the device) and the geometry profile's choices (forms of
+  identical numbers, chosen from the adapter) are not part of the device report.
 - **Cost.** A verdict plans what the runtime's judgement plans; a preset that declares packed activations plans the
   packed pairing. Within one query a judgement repeated is computed once, and the graphs are judged by
   `memoizedOptionApplicability` (`@karume/runtime`, the judgements `sessionOptionApplicability` gives): each graph is

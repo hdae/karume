@@ -68,12 +68,15 @@ export type { SessionSettings } from "./src/session/options.ts";
  * accepts on the Sessions a load builds, from the manifest and part 0 alone (no GPU, no weight
  * part): the preset and its declaration, the receiving Sessions, and per setting and per value the
  * verdict (accepted, or admission's refusal), the places, the settings it is judged with and the
- * device features it requires. Plain data.
+ * device features it requires — and, given a device's facts (`deviceFacts(gpu)` of
+ * `@karume/runtime`), what each receiving Session would run on that device. Plain data.
  */
 export type {
   SessionSettingChoice,
   SessionSettingChoices,
+  SessionSettingDeviceReport,
   SessionSettingReceiver,
+  SessionSettingSwitch,
   SessionSettingVerdict,
 } from "./src/session/setting-choices.ts";
 /**
@@ -82,8 +85,9 @@ export type {
  */
 export type { GpuFeatureName } from "./src/session/gpu-features.ts";
 /**
- * The fetch options every family's `SessionSettingChoicesOptions` shares (the fetch-layer knobs of
- * `fromPretrained` without `onProgress`, the component replacement and `signal`).
+ * The options every family's `SessionSettingChoicesOptions` shares (the fetch-layer knobs of
+ * `fromPretrained` without `onProgress`, the component replacement, `signal`, and the device to
+ * report on).
  */
 export type { SessionSettingChoicesFetchOptions } from "./src/hub/load-options.ts";
 

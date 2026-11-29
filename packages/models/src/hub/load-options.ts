@@ -19,6 +19,7 @@ import type {
   LoadManifestOptions,
   RetryDiagnostic,
 } from "@karume/hub";
+import type { DeviceFacts } from "@karume/runtime";
 import type { ComponentSource } from "./components.ts";
 
 /**
@@ -97,14 +98,21 @@ export const hubLoadOptions = (
 });
 
 /**
- * The fetch options every family's `sessionSettingChoices` shares — each family's
+ * The options every family's `sessionSettingChoices` shares — each family's
  * `SessionSettingChoicesOptions` is this with its preset (`model` / `quant`) and the options that
  * decide which of its Sessions a load opens: the fetch-layer knobs of `fromPretrained`, the
- * component replacement and `signal`. Not `onProgress`: the query fetches no weight part, so a
- * load's progress would never complete.
+ * component replacement, `signal`, and the device to report on (`device`). Not `onProgress`: the
+ * query fetches no weight part, so a load's progress would never complete.
  */
 export type SessionSettingChoicesFetchOptions = Omit<FromPretrainedHubOptions, "onProgress"> &
   FromPretrainedComponentOptions & {
     /** Cancels the fetches (the manifest, the descriptors and what admission reads). */
     readonly signal?: AbortSignal;
+    /**
+     * A device to report on (`deviceFacts(gpu)` of `@karume/runtime`, or facts given by hand):
+     * each verdict then says what a load given that value would run on it
+     * (`SessionSettingVerdict.device`). Plain data — the query still requests no adapter and runs
+     * nothing on a GPU. Absent: the answer is the device-free one, with no `device` field.
+     */
+    readonly device?: DeviceFacts;
   };

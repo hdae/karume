@@ -10,10 +10,14 @@
  * family's own rule on a caller's settings, which its load throws first, refuses first
  * ({@link SettingsJudgement.familyRefusal}).
  *
- * Not reported: whether a device would switch a value to another path (a device's features are not
- * read; the switches of a missing feature are not built). `numerics` has no verdict: a level admits
- * strategies and demands none, so every level is accepted on every graph — the declared level is
- * the declaration's `numerics`.
+ * Given a device's facts, each verdict also carries the device report: per receiving Session, what
+ * it would run on that device — the settings that switch and to what, how each online attention
+ * runs, the device features its kernels use where the device has them, and whether the attention
+ * canary decides part of its a8 attention. It is the runtime's `deviceReport` on the settings the
+ * Session is given, the functions Session construction calls on the same facts; this module keeps
+ * no table of which value switches. Without facts there is no report and the answer is the
+ * device-free one. `numerics` has no verdict: a level admits strategies and demands none, so every
+ * level is accepted on every graph — the declared level is the declaration's `numerics`.
  *
  * SPEC: docs/spec/numerics.md#the-per-preset-query
  */
@@ -21,7 +25,11 @@
 import type { SessionSpec } from "@karume/hub";
 import {
   type ApplicabilityKey,
+  type DeviceFacts,
+  type DeviceFeatureUse,
+  deviceReport,
   memoizedOptionApplicability,
+  type OnlineAttentionRun,
   planWeightResidency,
   SESSION_OPTION_VALUES,
   type SessionOptions,
@@ -34,6 +42,7 @@ import {
   type GraphJudge,
   judgeSessionSettings,
   type ReceivingSession,
+  routedSessionOptions,
   type SessionJudgements,
   sessionJudgements,
   type SessionRoute,
@@ -93,13 +102,56 @@ export type SessionSettingVerdict = {
    */
   readonly judgedWith: SessionSettings;
   /**
-   * The device features the value's composed settings require — the preset's declared settings
-   * with the value and {@link SessionSettingVerdict.judgedWith} (`"shader-f16"` for an f16 compute,
-   * one the declared settings leave in place included). The preset's declared `gpuFeatures` are not
-   * part of the answer (a load requests them besides). Empty for a value refused before a
+   * The device features the value's composed settings need to run as requested — the preset's
+   * declared settings with the value and {@link SessionSettingVerdict.judgedWith} (`"shader-f16"`
+   * for an f16 compute, one the declared settings leave in place included); on a device without
+   * one they switch (see {@link SessionSettingVerdict.device}). The preset's declared `gpuFeatures`
+   * are not part of the answer (a load requests them besides). Empty for a value refused before a
    * composition exists (a broken combination).
    */
   readonly requiresFeatures: readonly GpuFeatureName[];
+  /**
+   * Present only when the query was given a device's facts: per receiving Session of the load, what
+   * it would run on that device with the value's composed settings (the runtime's device report on
+   * the settings its route hands it). Empty for a value refused before a composition exists.
+   */
+  readonly device?: readonly SessionSettingDeviceReport[];
+};
+
+/** A setting a Session is given that runs as another value on the device. */
+export type SessionSettingSwitch = {
+  readonly key: ApplicabilityKey;
+  /** The value the Session is given. */
+  readonly value: string | boolean;
+  /** The value it runs on the device (toward the reference — the runtime's device switches). */
+  readonly runs: string | boolean;
+};
+
+/** What one receiving Session would run on the device the query was given. */
+export type SessionSettingDeviceReport = {
+  /** The component's role. */
+  readonly role: string;
+  /** The settings it is given that switch on the device (empty: none does). */
+  readonly switches: readonly SessionSettingSwitch[];
+  /**
+   * Its fused attentions that take the online kernel's shape, by head depth and what runs: the
+   * subgroup form (`"sg32"`), the workgroup-memory form (`"wg"` — identical words), or the three
+   * dispatches of a8 attention with S in f32 where the device holds neither form
+   * (`"three-dispatch"`, with the warning the Session gives).
+   */
+  readonly onlineAttention: readonly OnlineAttentionRun[];
+  /**
+   * The device features its kernels use where the device has them, each with whether this device
+   * has it (without it they run another form of the same numbers): `"subgroups"` for the online
+   * attention's subgroup form, `"packed_4x8_integer_dot_product"` for the int8 activations' dot
+   * product.
+   */
+  readonly features: readonly DeviceFeatureUse[];
+  /**
+   * Whether the attention canary decides part of its a8 attention: measured at the first Session
+   * with a8 attention on the device, not reported here (the query runs nothing on a GPU).
+   */
+  readonly attentionCanary: boolean;
 };
 
 /** One setting and every one of its values. */
@@ -273,10 +325,57 @@ const rememberedJudgements = (): Judge => {
   };
 };
 
+/** How one set of composed settings runs on the device, per receiving Session. */
+type DeviceReporter = (
+  receivers: readonly ReceivingSession[],
+  effective: SessionOptions,
+) => readonly SessionSettingDeviceReport[];
+
+/**
+ * The device report of one query on `device`: per receiving Session, the runtime's `deviceReport`
+ * on the settings its route hands it ({@link routedSessionOptions} — what the family's Session is
+ * given), its switches read as the settings whose value the report's options change. A Session's
+ * report is remembered by its role and the settings it is given (the candidates of one query hand
+ * most Sessions the same settings again and again — a pure function, so the report is the same).
+ */
+const deviceReporter = (device: DeviceFacts): DeviceReporter => {
+  const keys = settingCandidates().map(({ key }) => key);
+  const reports = new Map<string, SessionSettingDeviceReport>();
+  return (receivers, effective) =>
+    receivers.map((receiver) => {
+      const given = routedSessionOptions(effective, receiver.receives);
+      const memo = `${receiver.role}\u0000${JSON.stringify(given)}`;
+      const known = reports.get(memo);
+      if (known !== undefined) return known;
+      const report = deviceReport(receiver.graph, given, device);
+      const before: Readonly<Record<string, unknown>> = given;
+      const after: Readonly<Record<string, unknown>> = report.options;
+      const fresh: SessionSettingDeviceReport = {
+        role: receiver.role,
+        switches: keys.flatMap((key): SessionSettingSwitch[] => {
+          const value = before[key];
+          const runs = after[key];
+          if (value === runs || !isSettingValue(value) || !isSettingValue(runs)) return [];
+          return [{ key, value, runs }];
+        }),
+        onlineAttention: report.onlineAttention,
+        features: report.features,
+        attentionCanary: report.attentionCanary,
+      };
+      reports.set(memo, fresh);
+      return fresh;
+    });
+};
+
+/** A setting's value as the answer holds it (a string or a boolean). */
+const isSettingValue = (value: unknown): value is string | boolean =>
+  typeof value === "string" || typeof value === "boolean";
+
 /** The verdict of one candidate on the load's Sessions. */
 const verdictOf = (
   judgement: SettingsJudgement,
   judge: Judge,
+  report: DeviceReporter | undefined,
   key: ApplicabilityKey,
   candidate: Candidate,
   reference: boolean,
@@ -300,24 +399,33 @@ const verdictOf = (
     judgedWith: candidate.with,
     // What the load given the value would request of the device: its composition's needs.
     requiresFeatures: verdict.effective === undefined ? [] : requiredGpuFeatures(verdict.effective),
+    ...(report === undefined
+      ? {}
+      : {
+          device:
+            verdict.effective === undefined ? [] : report(judgement.receivers, verdict.effective),
+        }),
   };
 };
 
 /**
  * Which values of each setting the preset `model` / `quant` accepts on the Sessions its admission
- * judged (`judgement`). Plain data: every field is a string, a number, a boolean or an array or
- * object of them.
+ * judged (`judgement`), with each verdict's device report when `device` is given. Plain data: every
+ * field is a string, a number, a boolean or an array or object of them.
  *
  * MUST: the answer shares no object with anything else. Its parts are read from the family's
- * routing table (`receives`), the candidates' companions and the manifest's declaration, so a
- * caller that edited an answer would otherwise edit what later queries and loads read; the answer
- * is a deep copy (`structuredClone`).
+ * routing table (`receives`), the candidates' companions, the manifest's declaration and the
+ * remembered device reports, so a caller that edited an answer would otherwise edit what later
+ * queries, verdicts and loads read; the answer is a deep copy (`structuredClone`).
+ * MUST: without `device` no verdict has a `device` field — the answer is the device-free one.
  */
 export const sessionSettingChoicesOf = (
   preset: { readonly model: string; readonly quant: string },
   judgement: SettingsJudgement,
+  device?: DeviceFacts,
 ): SessionSettingChoices => {
   const judge = rememberedJudgements();
+  const report = device === undefined ? undefined : deviceReporter(device);
   return structuredClone({
     model: preset.model,
     quant: preset.quant,
@@ -332,7 +440,7 @@ export const sessionSettingChoicesOf = (
       .map(({ key, candidates }) => ({
         key,
         values: candidates.map((candidate, index) =>
-          verdictOf(judgement, judge, key, candidate, index === 0),
+          verdictOf(judgement, judge, report, key, candidate, index === 0),
         ),
       })),
   });

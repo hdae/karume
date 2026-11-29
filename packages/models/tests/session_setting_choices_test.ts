@@ -7,7 +7,12 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { describe, it } from "vite-plus/test";
 import type { SessionSpec } from "@karume/hub";
-import { SESSION_OPTION_VALUES, sessionOptionsViolation } from "@karume/runtime";
+import {
+  type DeviceFacts,
+  deviceReport,
+  SESSION_OPTION_VALUES,
+  sessionOptionsViolation,
+} from "@karume/runtime";
 import { sessionFusionKnobs } from "../../runtime/src/runtime/session-fusion-context.ts";
 import { executionKnobDefaults } from "../../runtime/src/runtime/session-options-check.ts";
 import { mergeGraph } from "../../runtime/tests/helpers/merged-graph.ts";
@@ -28,7 +33,9 @@ import { ModelInputError } from "../src/errors.ts";
 import {
   type ReceivingSession,
   resolveSessionOptions,
+  routedSessionOptions,
   type SessionSettings,
+  toSessionOptions,
 } from "../src/session/options.ts";
 import {
   type SessionSettingChoices,
@@ -278,6 +285,110 @@ describe("sessionSettingChoicesOf", () => {
     ] as const) {
       assertEquals(verdictOf(ruled, key, value), verdictOf(choices, key, value));
     }
+  });
+});
+
+describe("the device report", () => {
+  const DECLARED: SessionSpec = {
+    numerics: { level: "reorder" },
+    linearCompute: "a8",
+    attentionCompute: "f16",
+  };
+  /** No feature at all: no shader-f16, no subgroups, no WGSL dp4a; 32 KiB of workgroup storage. */
+  const BARE: DeviceFacts = {
+    features: new Set(),
+    wgslLanguageFeatures: new Set(),
+    subgroupLanesLinear: false,
+    limits: { maxComputeWorkgroupStorageSize: 32768 },
+  };
+  const judgement = { receivers: RECEIVERS, declared: DECLARED };
+  const plain = sessionSettingChoicesOf({ model: "m", quant: "q" }, judgement);
+  const reported = sessionSettingChoicesOf({ model: "m", quant: "q" }, judgement, BARE);
+
+  /** Fault: give every verdict a report whatever the call — the device-free answer gains a field. */
+  it("is absent without a device, and adds nothing else to the answer with one", () => {
+    for (const { values } of plain.settings) {
+      for (const verdict of values) assertEquals(Object.hasOwn(verdict, "device"), false);
+    }
+    assertEquals(
+      {
+        ...reported,
+        settings: reported.settings.map(({ key, values }) => ({
+          key,
+          values: values.map(({ device: _report, ...verdict }) => verdict),
+        })),
+      },
+      plain,
+    );
+    assertEquals(JSON.parse(JSON.stringify(reported)), reported);
+  });
+
+  /**
+   * Each receiving Session's report is the runtime's on the settings its route hands it of the
+   * value's composition. Faults: report the composition on every Session whatever its route — the
+   * VAE, which receives only `convCompute`, switches the declared f16 attention; report the value
+   * alone — the declared f16 attention is missing from `linearCompute`'s switches.
+   */
+  it("says per receiving Session what switches and to what, from the value's composition and the Session's route", () => {
+    const f16 = verdictOf(reported, "attentionCompute", "f16").device;
+    assertEquals(
+      f16?.map(({ role, switches }) => ({ role, switches })),
+      [
+        { role: "model", switches: [{ key: "attentionCompute", value: "f16", runs: "f32" }] },
+        { role: "skip", switches: [{ key: "attentionCompute", value: "f16", runs: "f32" }] },
+        { role: "vae", switches: [] },
+      ],
+    );
+    // A value that keeps the declared f16 attention switches it too.
+    assertEquals(verdictOf(reported, "linearCompute", "f32").device?.[0]?.switches, [
+      { key: "attentionCompute", value: "f16", runs: "f32" },
+    ]);
+    for (const value of ["f32", "a8"] as const) {
+      const report = verdictOf(reported, "attentionCompute", value).device;
+      assert(report !== undefined);
+      for (const session of report) {
+        const given = routedSessionOptions(
+          { ...toSessionOptions(DECLARED), attentionCompute: value },
+          RECEIVERS.find(({ role }) => role === session.role)?.receives ?? [],
+        );
+        const graph = RECEIVERS.find(({ role }) => role === session.role)?.graph;
+        assert(graph !== undefined);
+        const runtime = deviceReport(graph, given, BARE);
+        assertEquals(
+          [session.onlineAttention, session.features, session.attentionCanary],
+          [runtime.onlineAttention, runtime.features, runtime.attentionCanary],
+          `${session.role} attentionCompute ${value}`,
+        );
+      }
+    }
+  });
+
+  it("names the int8 dot product the a8 kernels use where the device has it, on the Sessions given a8", () => {
+    const conv = verdictOf(reported, "convCompute", "a8").device;
+    assertEquals(
+      conv?.map(({ role, features }) => ({ role, features })),
+      [
+        {
+          role: "model",
+          features: [{ feature: "packed_4x8_integer_dot_product", present: false }],
+        },
+        { role: "skip", features: [{ feature: "packed_4x8_integer_dot_product", present: false }] },
+        { role: "vae", features: [{ feature: "packed_4x8_integer_dot_product", present: false }] },
+      ],
+    );
+    // With the built-in listed, it is present, and the a8 attention's canary decides on it.
+    const dp4a = sessionSettingChoicesOf({ model: "m", quant: "q" }, judgement, {
+      ...BARE,
+      wgslLanguageFeatures: new Set(["packed_4x8_integer_dot_product"]),
+    });
+    const a8 = verdictOf(dp4a, "attentionCompute", "a8").device?.[0];
+    assertEquals(a8?.features, [{ feature: "packed_4x8_integer_dot_product", present: true }]);
+    assertEquals(a8?.attentionCanary, true);
+  });
+
+  it("has no Session to report on for a value refused before a composition exists", () => {
+    const broken = verdictOf(reported, "attentionScoreStorage", "f16");
+    assertEquals([broken.accepted, broken.device], [false, []]);
   });
 });
 

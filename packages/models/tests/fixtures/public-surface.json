@@ -47,7 +47,15 @@
         "kind": "typeAlias"
       },
       {
+        "name": "SessionSettingDeviceReport",
+        "kind": "typeAlias"
+      },
+      {
         "name": "SessionSettingReceiver",
+        "kind": "typeAlias"
+      },
+      {
+        "name": "SessionSettingSwitch",
         "kind": "typeAlias"
       },
       {

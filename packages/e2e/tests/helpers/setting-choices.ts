@@ -8,6 +8,7 @@
  */
 
 import type { DistributionSource } from "@karume/hub";
+import type { DeviceFacts } from "@karume/runtime";
 import * as anima from "../../../models/anima.ts";
 import * as birefnet from "../../../models/birefnet.ts";
 import * as depthAnything from "../../../models/depth-anything.ts";
@@ -22,11 +23,15 @@ import * as umt5 from "../../../models/umt5.ts";
 import * as wan from "../../../models/wan.ts";
 import type { SessionSettingChoices } from "../../../models/mod.ts";
 
-/** What the tests ask: a preset, and whether a Gemma 4 load builds its drafter. */
+/**
+ * What the tests ask: a preset, whether a Gemma 4 load builds its drafter, and the device to report
+ * on.
+ */
 export type SettingChoicesRequest = {
   readonly model: string;
   readonly quant: string;
   readonly speculative?: boolean;
+  readonly device?: DeviceFacts;
 };
 
 type Query = (
@@ -34,7 +39,11 @@ type Query = (
   request: SettingChoicesRequest,
 ) => Promise<SessionSettingChoices>;
 
-const preset = ({ model, quant }: SettingChoicesRequest) => ({ model, quant });
+const preset = ({ model, quant, device }: SettingChoicesRequest) => ({
+  model,
+  quant,
+  ...(device === undefined ? {} : { device }),
+});
 
 /** The mobile QAT line's model names (its query types them). */
 const isMobileModel = (model: string): model is "e2b" | "e4b" => model === "e2b" || model === "e4b";
@@ -52,9 +61,10 @@ export const FAMILY_SETTING_CHOICES: Readonly<Record<string, Query>> = {
       ...preset(request),
       ...(request.speculative === true ? { speculative: {} } : {}),
     }),
-  "gemma4-qat": (source, { model, quant }) => {
+  "gemma4-qat": (source, request) => {
+    const { model } = request;
     if (!isMobileModel(model)) throw new Error(`gemma4-qat: no mobile model '${model}'`);
-    return gemma4QatMobile.Pipeline.sessionSettingChoices(source, { model, quant });
+    return gemma4QatMobile.Pipeline.sessionSettingChoices(source, { ...preset(request), model });
   },
   irodori: (source, request) => irodori.Pipeline.sessionSettingChoices(source, preset(request)),
   "moss-image": (source, request) => moss.Pipeline.sessionSettingChoices(source, preset(request)),

@@ -103,6 +103,13 @@ measurements in `docs/research/`.
   `"packed_4x8_integer_dot_product"`) and whether the attention canary decides part of its a8 attention (types
   `DeviceReport`, `OnlineAttentionRun`, `DeviceFeatureUse`). Every part is the function Session construction calls on
   the same facts.
+- `@karume/models`: every class's `sessionSettingChoices` takes `device` (`DeviceFacts` — `deviceFacts(gpu)` of
+  `@karume/runtime`, or facts given by hand): each verdict then carries `device`, per receiving Session what a load
+  given that value would run on that device — the settings that switch and to what (`linearCompute: "f16"` →
+  `"f32"` without `shader-f16`), how its online attentions run, the device features its kernels use where the device
+  has them, and whether the attention canary decides part of it (types `SessionSettingDeviceReport`,
+  `SessionSettingSwitch`). The query still requests no adapter; without `device` the answer is unchanged.
+  `requiresFeatures` names the features a value needs to run as requested — without them it switches.
 - `@karume/runtime/tune`: the GEMV sweep times the device table's choices too (the profile its device resolves to, at
   `exact` and at `reorder`), in every candidate set and whatever a narrowing, the quick look or the case's M = 1 group
   says, and every reference once more after the rounds (a reference row's `retimedPerDispatch`, or `retimingUnread` —

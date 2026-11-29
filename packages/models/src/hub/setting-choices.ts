@@ -2,7 +2,8 @@
  * The fetching half of every family's `sessionSettingChoices`: the manifest, the family's load
  * shape (the selection and the components a load with these options opens) and the first half of
  * the load with the family's own admission ({@link admitContainerComponents}) — then the verdicts
- * of every setting on the Sessions that admission judged ({@link sessionSettingChoicesOf}).
+ * of every setting on the Sessions that admission judged ({@link sessionSettingChoicesOf}), with
+ * the device report when the caller gives a device's facts.
  *
  * MUST: the family passes the selection, the component keys and the admission its `fromPretrained`
  * uses (one function each, shared by both), less the checks that read a device — a shared GPU's
@@ -69,6 +70,8 @@ export const presetSettingChoices = async <Admitted extends { readonly judged: S
   ) => PresetLoad<Admitted> | Promise<PresetLoad<Admitted>>,
 ): Promise<SessionSettingChoices> => {
   assertNoSettingsInQuery(options, where);
+  // Read once, before the fetches: the report is computed on the facts given at the call.
+  const device = options.device;
   const source = toManifestSource(ref, where, sourcesExample);
   const hubOptions = hubLoadOptions(options);
   const loaded = await loadManifest(source, hubOptions);
@@ -84,5 +87,5 @@ export const presetSettingChoices = async <Admitted extends { readonly judged: S
       ...(options.components === undefined ? {} : { components: options.components }),
     },
   );
-  return sessionSettingChoicesOf(selection, admitted.judged);
+  return sessionSettingChoicesOf(selection, admitted.judged, device);
 };

@@ -513,16 +513,27 @@ maintainer's ruling of 2026-11-06).
        the uploads of "The model cards and notices across repositories"). Left: `@karume/hub` keeps its own value lists
        (`LINEAR_COMPUTE` and the others in `packages/hub/src/manifest.ts` — hub does not depend on the runtime); the
        device report of decision 7 ("which values would switch on this device") joins the query with item 6.
-    6. Device fallbacks become warned switches, and the query reports them: given a device, `sessionSettingChoices`
-       says which values would switch on it (decision 7's device report, left from item 5), and which device features a
-       value's kernels use when the device has them, running another form of the same numbers without them (the
-       subgroup form of the online attention, the `packed_4x8_integer_dot_product` language feature of the int8
-       activations — reported with the switches, not by the device-free query). f16 without `shader-f16` →
-       `"f32"` (the throw is removed); a warning on
-       online attention's three-dispatch fallback; a shared GPU warns at admission, a self-acquired device requests only the available features;
-       a manifest's `gpuFeatures` is a request; the attention dp4a canary with both arms outside the band warns and runs that
-       attention in f32, and its `emu-exact` verdict warns once (decision 8). The subgroup forms are no public option
-       since 2026-11-15, so their fallback is decided when a per-adapter table lists one.
+    6. **Done (2026-11-29).** Device fallbacks become warned switches, and the query reports them (decision 8, and
+       decision 7's device report left from item 5). Built on the current structure, not on the strategy registry
+       ([spec/numerics.md](spec/numerics.md#what-a-device-switches)): one runtime derivation of the switches from a
+       device's facts (`deviceSwitches`, `DeviceFacts` read with `deviceFacts(gpu)`), applied by Session construction
+       before anything derives from the options and by `applyDeviceSwitches`, which warns once per device and key; f16
+       without `shader-f16` runs `"f32"` (the throw is removed), with the refusals judged on the requested values; the
+       attention dp4a canary's untrusted verdict runs that attention in f32 and its `emu-exact` verdict warns once; the
+       online attention's three-dispatch fallback for the device warns once (`decideAttentionRoute`);
+       `acquireGpu({ shaderF16: "available" })`; in `@karume/models` a manifest's `gpuFeatures` is a request — a
+       self-acquired device asks for `"available"`, a shared GPU's switches are told at admission before any weight part
+       is fetched, and the limits stay a requirement; and the query's device report — `sessionSettingChoices` given
+       `device` says per verdict and receiving Session which settings switch and to what, how each online attention
+       runs, which device features its kernels use where the device has them (`subgroups`,
+       `packed_4x8_integer_dot_product`) and whether the attention canary decides part of it, all from the runtime's
+       `deviceReport` (the functions Session construction calls). Left: the subgroup forms (`REORDER_STRATEGIES`
+       `rmsNorm` / `linearGemv`) still throw — they are no public option since 2026-11-15, so their fallback is decided
+       when a per-adapter table lists one; the memory estimate does not apply the switches (S runs in f32 after an f16 or
+       untrusted switch, so the memory a Session takes can exceed its estimate); a switch shows in the warning and the
+       pipeline keys only (a diagnostics record of the switches is proposed to the maintainer separately); the online
+       fallback is told once per device whatever the head depth; the query reports on facts read from an acquired
+       device or given by hand (an adapter reader for a device not yet acquired is not built).
     7. Run-time canaries for linear and conv3d a8's dp4a choice and for online attention's `sg32` / `wg` choice on devices
        where the path is requested (decisions 6 and 9).
     8. `/kernel-check` (the workbench's `kernel-check` entry) covers the default kernels; where the per-GPU evidence
