@@ -25,10 +25,11 @@
  *
  * `loadManifest` → `resolveSelection` → each component's descriptor (part 0) → the admission
  * ({@link admitMoss} — every check that needs no weight byte: the pipeline name and major,
- * `pipelineConfig`, the preset, the shared GPU's features and limits, the three contracts and the
- * container assets they read) → the weight parts → the tokenizer asset → the tokenizer's bound →
- * the GPU (acquired unless one is passed). No Session is built: every stage builds and closes its
- * own per generation (the text encoder alone holds about 7.4 GiB of weights on the device).
+ * `pipelineConfig`, the preset, the shared GPU's device switches and limits, the three contracts
+ * and the container assets they read) → the weight parts → the tokenizer asset → the tokenizer's
+ * bound → the GPU (acquired unless one is passed). No Session is built: every stage builds and
+ * closes its own per generation (the text encoder alone holds about 7.4 GiB of weights on the
+ * device).
  *
  * MUST: `generate` runs on one serialisation chain (concurrent calls wait in turn — the stages'
  * headroom checks assume nothing else of this pipeline is open), and `dispose` waits for it before
@@ -41,7 +42,7 @@
  * MUST: every module is side-effect free (no import-time execution, no global mutable state).
  */
 
-import { acquireGpu, type GpuContext } from "@karume/runtime";
+import { acquireGpu, applyDeviceSwitches, type GpuContext } from "@karume/runtime";
 import {
   type DistributionSource,
   type GpuFeaturesSpec,
@@ -70,7 +71,6 @@ import type { PipelineFusionRules } from "../session/fusion-rules.ts";
 import { type ReceivingSession, receivingSessions } from "../session/options.ts";
 import { parseQwen3_5TokenizerAsset, Qwen3_5Tokenizer } from "../qwen3_5/tokenizer.ts";
 import {
-  assertGpuFeaturesGranted,
   assertRequiredLimitsBeforeDownload,
   assertRequiredLimitsSatisfied,
   sessionGpuFeatures,
@@ -411,12 +411,13 @@ export const admitMoss = async (
     selected,
     receivingSessions(MOSS_SESSION_ROUTING, open, [MOSS_DIT, MOSS_DIT_SKIP22]),
   );
-  const { config, quant, gpuFeatures, quantName } = selection;
+  const { config, quant, preset, quantName } = selection;
   if (options.gpu !== undefined) {
-    // A shared GPU's missing capability is known now (features are requested only at device
-    // creation — ADR 0028).
+    // A shared GPU is read now, before the weights (features are requested only at device creation
+    // — ADR 0028): a feature it lacks switches the DiT's settings that need it, told once per
+    // device by the runtime's device switches; a device limit it falls short of fails.
     const where = `${OWNER}: quant '${quantName}'`;
-    assertGpuFeaturesGranted(gpuFeatures, options.gpu, where);
+    applyDeviceSwitches(options.gpu, preset.dit);
     assertRequiredLimitsSatisfied(quant.requiredLimits, options.gpu.limits, where);
   }
   const { ropeBase, trainingGrid } = await readMossDitAssets(ditComponents.dit);
@@ -497,7 +498,9 @@ const loadMoss = async (
   try {
     // Inside the try: an internally acquired device must not be left without an owner.
     await settleAbort(options.signal);
-    assertGpuFeaturesGranted(gpuFeatures, gpu, `${OWNER}: quant '${quantName}'`);
+    // The switches of a feature the device lacks, told once per device (silent on a shared GPU,
+    // told at admission through the same function).
+    applyDeviceSwitches(gpu, preset.dit);
     if (ownsGpu) {
       assertRequiredLimitsSatisfied(
         admitted.quant.requiredLimits,

@@ -420,9 +420,10 @@ export type PipelineOptions = {
    * An invalid value is a `ModelInputError` (ADR 0107), and so is a value the graphs of `dit` /
    * `dit_context` cannot take (`IRODORI_SESSION_ROUTING` in `src/irodori/admission.ts`), refused
    * before the weights are fetched; which values a preset accepts is answered by
-   * {@link Pipeline.sessionSettingChoices} without a GPU. `linearCompute: "f16"` needs the device's
-   * shader-f16; a GPU acquired by the pipeline gets the requirement added, and a shared GPU (`gpu`)
-   * without it fails before the weights are fetched.
+   * {@link Pipeline.sessionSettingChoices} without a GPU. `linearCompute: "f16"` runs as requested
+   * on a device with shader-f16; a GPU acquired by the pipeline asks for it where the adapter has
+   * it, and on a device without it (a shared `gpu` among them) it runs as f32, told once per device
+   * — for a shared GPU before the weights are fetched.
    *
    * A setting given as an option of its own beside `session` (refused naming `session.<key>`), a
    * `session` that is not a plain object, and a key of it that is not a setting are refused as a
@@ -499,9 +500,9 @@ export type IrodoriState = {
  *
  * MUST: asset parsing fails **before the GPU is acquired**. If the order slips, on an environment
  * without a GPU the failure turns into a different exception and the reader never learns "what
- * was wrong". The only checks allowed after acquiring the GPU are of GPU capabilities — features
- * (shader-f16 — ADR 0028) and the limits of a device acquired here (ADR 0089 decision 5 — for a
- * shared GPU `admitIrodori` checks them).
+ * was wrong". The only steps allowed after acquiring the GPU read GPU capabilities — the switches
+ * of a missing feature (shader-f16 — ADR 0028) and the limits (ADR 0089 decision 5 — for a shared
+ * GPU `admitIrodori` reads both first).
  * MUST: no Session is opened (the VRAM MUST — module doc).
  */
 const buildIrodoriState = async (
@@ -528,10 +529,10 @@ const buildIrodoriState = async (
 
   await settleAbort(options.signal);
 
-  // MUST: declared features can be requested only when the device is created (ADR 0028). They
-  // cannot be requested for a shared GPU passed in, so a missing capability fails by name (a shared
-  // GPU has already been checked by the same function in `admitIrodori` of
-  // {@link "./admission.ts"}, but for a device acquired here this is the only check).
+  // Declared features can be requested only when the device is created (ADR 0028): a device
+  // acquired here asks for them where they work, and the switches of a feature it lacks are told
+  // right after acquisition (`admitIrodori` of {@link "./admission.ts"} tells a shared GPU's with
+  // the same function).
   const gpu = options.gpu ?? (await acquireGpu(toAcquireGpuOptions(gpuFeatures)));
   const ownsGpu = options.gpu === undefined;
   try {
@@ -541,10 +542,10 @@ const buildIrodoriState = async (
     // resolves as a microtask continuation, so an abort task queued by a click during the wait
     // has not run yet.
     await settleAbort(options.signal);
-    // The features and limits of the GPU in hand — one helper for every family (the reasons are in
+    // The switches and limits of the GPU in hand — one helper for every family (the reasons are in
     // its doc).
     assertAcquiredGpuCapabilities(
-      gpuFeatures,
+      ditSessionOptions,
       quant.requiredLimits,
       gpu,
       `irodori.Pipeline: quant '${quantName}'`,

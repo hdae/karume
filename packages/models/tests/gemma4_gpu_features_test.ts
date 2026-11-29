@@ -1,19 +1,18 @@
-// Checks of the wiring of the **GPU features a gemma quant declares** (`gpuFeatures` — ADR 0038 §3) (no GPU needed).
+// Checks of the wiring of the **GPU features a gemma quant declares** (`gpuFeatures` — ADR 0038 §3) and of the
+// device switches on a shared GPU (no GPU needed).
 //
-// gemma used not to read `quant.gpuFeatures` (the other families checked the shared GPU's capabilities in the
-// admission step). What is pinned here is that the admission closure of `fromPretrained` goes through **the same
-// single path** (`sessionGpuFeatures` → `assertGpuFeaturesGranted` in `session/gpu-features.ts`): given a
-// distribution that declares shader-f16 and a shared GPU without shader-f16, it fails with the preset's name before
-// any weight part is fetched.
-// A distribution without the declaration passes this gate on the same shared GPU and goes on to a
-// later stage (the control that the gate is not always-failing).
+// A declared feature is a request, not a requirement (the numerics decision's device switches): on a shared GPU
+// without shader-f16, the admission closure of `fromPretrained` tells the switch of the composed settings once per
+// device, through the runtime's own function (`applyDeviceSwitches`), **before any weight part is fetched**, and the
+// load goes on. A quant that declares the feature with nothing needing it loads on the same GPU, telling nothing.
+// (The specification changed: the admission used to refuse a shared GPU without a declared feature.)
 //
 // The distribution is a **declaration-only container** on a mock HF (`helpers/container-loading-fixture.ts`), the
 // minimal shape that passes `admitGemma4`'s structural checks (the widths of the 4 RoPE-derived inputs, 2 outputs,
 // 1 capacity symbol).
 // It has neither a per_layer_inputs input nor PLE assets, so admission takes it as a PLE-free model
-// (gemma-4-12B-it's form), and the manifest declares no tokenizer asset: the control that passes
-// the gate fails at the tokenizer stage, after admission and the weight fetch.
+// (gemma-4-12B-it's form), and the manifest declares no tokenizer asset: a load that passes admission fails at the
+// tokenizer stage, after the weight fetch.
 //
 // The same distribution (with a mobile QAT model beside it) carries the entry-level checks that
 // both lines' entry points read the caller's `session` once.
@@ -22,13 +21,15 @@
 // from the device's `features` — an empty set = no shader-f16). For the same reason as the NOTE in
 // container_loading_test.ts, only this file borrows a runtime test tool.
 
-import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
+import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { describe, it } from "vite-plus/test";
+import { deviceFacts, deviceSwitches } from "@karume/runtime";
 import { fakeDevice, fakeGpuContext } from "../../runtime/tests/helpers/fake-gpu.ts";
 import type { ModelInput } from "../../runtime/tests/helpers/container-write.ts";
 import { Pipeline, type PipelineOptions } from "../gemma.ts";
 import { Pipeline as MobilePipeline } from "../gemma4-qat-mobile.ts";
 import { ModelInputError } from "../src/errors.ts";
+import { capturedWarnings } from "./helpers/captured-warnings.ts";
 import { parseIrDeclarationValue } from "./helpers/container-fixture.ts";
 import {
   HUB_URL,
@@ -64,8 +65,11 @@ const PIPELINE_CONFIG = {
  * MUST: write it in a shape that **passes** the structural checks — failing here would not exercise the feature
  * check that sits after them. Three things are checked: `[1, M, headDim]` for the 4 RoPE-derived inputs, 2 outputs
  * (logits `[1,R,V]` / hidden `[1,R,H]`), and exactly 1 symbol not determined by the inputs (the capacity `C`).
+ *
+ * With `linear`, `logits` comes from one float linear (`w` `[8, 256]`, `b` `[8]` — in a weight part): f16
+ * compute has a place on it, and a load has a weight part to fetch.
  */
-const gemmaComponent = (): ModelInput => {
+const gemmaComponent = (linear = false): ModelInput => {
   const rope = (name: string, width: number) => ({
     name,
     dtype: "f32",
@@ -76,7 +80,7 @@ const gemmaComponent = (): ModelInput => {
       [MODEL]: parseIrDeclarationValue({
         format: "karume-ir",
         version: 2,
-        requires: { ops: ["mul", "state_append"] },
+        requires: { ops: [...(linear ? ["linear"] : []), "mul", "state_append"] },
         symbols: ["C", "M"],
         inputs: [
           rope("rope_sliding_attention_cos", 256),
@@ -85,8 +89,11 @@ const gemmaComponent = (): ModelInput => {
           rope("rope_full_attention_sin", 512),
         ],
         outputs: ["logits", "hidden"],
-        initializers: {},
+        initializers: linear ? { w: {}, b: {} } : {},
         values: {
+          ...(linear
+            ? { w: { dtype: "f32", shape: [8, 256] }, b: { dtype: "f32", shape: [8] } }
+            : {}),
           logits: { dtype: "f32", shape: [1, "M", 8] },
           hidden: { dtype: "f32", shape: [1, "M", 4] },
         },
@@ -94,12 +101,19 @@ const gemmaComponent = (): ModelInput => {
         // capacity — admission's check).
         states: { kv: { dtype: "f32", shape: [1, "C", 4] } },
         nodes: [
-          {
-            op: "mul",
-            ins: ["rope_sliding_attention_cos", "rope_sliding_attention_sin"],
-            outs: ["logits"],
-            attrs: {},
-          },
+          linear
+            ? {
+                op: "linear",
+                ins: ["rope_sliding_attention_cos", "w", "b"],
+                outs: ["logits"],
+                attrs: {},
+              }
+            : {
+                op: "mul",
+                ins: ["rope_sliding_attention_cos", "rope_sliding_attention_sin"],
+                outs: ["logits"],
+                attrs: {},
+              },
           {
             op: "mul",
             ins: ["rope_full_attention_cos", "rope_full_attention_sin"],
@@ -118,7 +132,22 @@ const gemmaComponent = (): ModelInput => {
       }),
     },
     consts: [],
-    weights: [],
+    weights: linear
+      ? [
+          {
+            graph: MODEL,
+            initializer: "w",
+            bytes: new Uint8Array(new Float32Array(8 * 256).fill(0.5).buffer),
+            encoding: { codec: "f32" },
+          },
+          {
+            graph: MODEL,
+            initializer: "b",
+            bytes: new Uint8Array(new Float32Array(8).buffer),
+            encoding: { codec: "f32" },
+          },
+        ]
+      : [],
     assets: [],
     provenance: { license: "test" },
   };
@@ -167,13 +196,78 @@ const loadWithQuant = async (quant: Record<string, unknown>): Promise<Pipeline> 
   });
 };
 
+/** `gemmaComponent(true)` on a mock HF with `quant` swapped in, and the weight parts a load fetched so far. */
+const serveLinear = async (quant: Record<string, unknown>) => {
+  // A row of `w` is 1 KiB, twice the fixture writer's default block.
+  const served = await serveContainer(`${MODEL}/model.f32`, gemmaComponent(true), {
+    blockBytes: 1024,
+  });
+  const rig = await serveRepo(
+    {
+      test: {
+        pipeline: "gemma4/1",
+        weights: { [MODEL]: { f32: served.entry } },
+        assets: {},
+        quants: { f32: { weights: { [MODEL]: "f32" }, session: {}, ...quant } },
+        defaultQuant: "f32",
+        pipelineConfig: PIPELINE_CONFIG,
+      },
+    },
+    new Map(served.files),
+    { [MODEL]: served.parts },
+  );
+  const weightParts = served.parts.slice(1).map((part) => part.path);
+  return {
+    hub: rig.hubOptions,
+    weightParts,
+    fetchedWeightParts: (): string[] => rig.mock.paths.filter((path) => weightParts.includes(path)),
+  };
+};
+
 describe("gemma.Pipeline.fromPretrained gpuFeatures (shared GPU)", () => {
-  it("a quant that declares shader-f16 fails in admission with the quant name when the shared GPU lacks it", async () => {
-    const error = await assertRejects(
-      () => loadWithQuant({ gpuFeatures: { shaderF16: true } }),
-      Error,
+  /**
+   * The composed settings compute in f16 and the shared GPU lacks shader-f16: the switch is told once — the
+   * runtime's text, which says how to re-acquire — before a single weight part is fetched, and the load goes on
+   * (it fetches the weight part and fails at the tokenizer stage). Faults: keep the refusal — the load rejects at
+   * admission with no weight part fetched; tell the switch after the fetch — the warning sees a weight part.
+   */
+  it("f16 compute on a shared GPU without shader-f16 is told once at admission, before any weight part, and the load goes on", async () => {
+    const served = await serveLinear({
+      session: { linearCompute: "f16" },
+      gpuFeatures: { shaderF16: true },
+    });
+    assert(served.weightParts.length > 0, "the fixture has no weight part (the case is vacuous)");
+    const gpu = fakeGpuContext(fakeDevice());
+    const warnings = await capturedWarnings(
+      () =>
+        assertRejects(
+          () => Pipeline.fromPretrained(SERVED, { ...served.hub, gpu }),
+          Error,
+          "asset 'tokenizer' is missing",
+        ),
+      served.fetchedWeightParts,
     );
-    assertStringIncludes(error.message, "gemma.Pipeline: quant 'f32' requires shader-f16, but");
+    assertEquals(
+      warnings.map(({ message }) => message),
+      deviceSwitches({ linearCompute: "f16" }, deviceFacts(gpu)).switches.map(
+        ({ message }) => message,
+      ),
+    );
+    assertEquals(warnings.length, 1);
+    assertStringIncludes(warnings[0].message, "acquireGpu({ shaderF16: true })");
+    assertEquals(warnings[0].observed, [], "a weight part was fetched before the switch was told");
+    assert(served.fetchedWeightParts().length > 0, "the load did not go on to the weight parts");
+  });
+
+  it("a quant that declares shader-f16 with nothing needing it loads on the shared GPU without it, telling nothing", async () => {
+    const warnings = await capturedWarnings(() =>
+      assertRejects(
+        () => loadWithQuant({ gpuFeatures: { shaderF16: true } }),
+        Error,
+        "asset 'tokenizer' is missing",
+      ),
+    );
+    assertEquals(warnings, []);
   });
 
   it("a quant without the declaration passes this gate on the same shared GPU and reaches the tokenizer stage (control)", async () => {

@@ -53,6 +53,7 @@ import { admitGemma4Qat, assertGemma4QatPle, ropeInputs as qatRopeInputs } from 
 import { closeableGenerator } from "../concurrency/closeable-generator.ts";
 import {
   acquireGpu,
+  applyDeviceSwitches,
   type AdmissionReport,
   estimateGraphMemory,
   ExecutionError,
@@ -109,7 +110,6 @@ import {
 } from "../session/options.ts";
 import { settleReleasedMemory } from "../session/settle-released-memory.ts";
 import {
-  assertGpuFeaturesGranted,
   assertRequiredLimitsBeforeDownload,
   sessionGpuFeatures,
   toAcquireGpuOptions,
@@ -501,9 +501,10 @@ export type PipelineOptions = {
    * - `linearCompute`: `"a8"` needs an int-stored linear in one of the Sessions (an int4 target's,
    *   or the int8 drafter's — on a float target, only under `speculative`), and `"f16"` is refused
    *   when one of them stores a linear as an integer (an int4 target's, or the int8 drafter's under
-   *   `speculative`); int2 storage (the mobile QAT line's) runs neither. `"f16"` needs the device's
-   *   shader-f16; a GPU acquired by the pipeline gets the requirement added, and a shared GPU
-   *   (`gpu`) without it fails before the weights are fetched.
+   *   `speculative`); int2 storage (the mobile QAT line's) runs neither. `"f16"` runs as requested
+   *   on a device with shader-f16; a GPU acquired by the pipeline asks for it where the adapter has
+   *   it, and on a device without it (a shared `gpu` among them) it runs as f32, told once per
+   *   device — for a shared GPU before the weights are fetched.
    * - `packedStaticQuantize`: passes the fixed-SRQ activations to the parallel GEMV as packed int8
    *   (ADR 0105). Refused unless linear runs at `reorder`.
    * - `integerGemv`: runs the eligible decode linears (i2 and i4 at the measured mobile QAT E2B
@@ -1643,11 +1644,11 @@ const gemmaSourcesExample = (family: GemmaFamily): string =>
     : 'SOURCES["gemma4-qat-mobile"] (@karume/models/gemma4-qat-mobile)';
 
 /**
- * The checks of a load that read a device: a shared GPU's features, and the adapter's limits or the
- * shared GPU's.
+ * The steps of a load that read a device: a shared GPU's device switches of the composed settings,
+ * and the adapter's limits or the shared GPU's.
  */
 type Gemma4DeviceCheck = (check: {
-  readonly gpuFeatures: GpuFeaturesSpec | undefined;
+  readonly sessionOptions: SessionOptions;
   readonly requiredLimits: RequiredLimitsSpec | undefined;
   readonly where: string;
 }) => Promise<void>;
@@ -1716,7 +1717,11 @@ const admitGemma4Pretrained = async (
   // The checks that read a device, at their place in the order (a load's — the query reads no
   // device).
   if (device !== undefined) {
-    await device({ gpuFeatures, requiredLimits: quant.requiredLimits, where: quantWhere });
+    await device({
+      sessionOptions: quantSession,
+      requiredLimits: quant.requiredLimits,
+      where: quantWhere,
+    });
   }
   // The PLE index is **an asset of the container** (ADR 0109 decision 4), so it can be read and
   // fully matched at this step — enumerating every entry: whether each block the index points
@@ -1735,7 +1740,7 @@ const admitGemma4Pretrained = async (
     ...(visionAdmission === undefined ? {} : { vision: visionAdmission }),
     quantSession,
     admission,
-    requested: { gpuFeatures, where: quantWhere },
+    requested: { gpuFeatures },
     judged: {
       receivers,
       declared: quant.session,
@@ -1880,13 +1885,12 @@ export class GemmaPipeline {
       options,
       where,
       vision,
-      async ({ gpuFeatures, requiredLimits, where: quantWhere }) => {
-        // MUST: a shared GPU's missing features fail at this step (unlike a device acquired here,
-        // they cannot be requested, and this is the only check that knows before downloading the
-        // weights — the later check is the same one in `session/gpu-features.ts`).
-        if (options.gpu !== undefined) {
-          assertGpuFeaturesGranted(gpuFeatures, options.gpu, quantWhere);
-        }
+      async ({ sessionOptions, requiredLimits, where: quantWhere }) => {
+        // MUST: a shared GPU's missing features are told at this step, before the weights are
+        // downloaded (unlike a device acquired here, they cannot be requested): the settings that
+        // need one switch, told once per device by the runtime's device switches, and the Sessions
+        // built on it later are silent.
+        if (options.gpu !== undefined) applyDeviceSwitches(options.gpu, sessionOptions);
         // The `requiredLimits` the distribution declared are checked here **before fetching the
         // weight parts** (ADR 0089 decision 5 — the limits of a shared GPU, or the adapter's
         // measured values on the path that acquires its own). Unlike the other families this sits
@@ -2029,7 +2033,7 @@ export class GemmaPipeline {
     const pleIndex = hasPle ? await readGemma4PleIndex(where, model) : undefined;
     // This surface has no manifest, so there is no declaration — only the features the effective
     // settings need are requested.
-    const requested = { gpuFeatures: sessionGpuFeatures(undefined, quantSession), where };
+    const requested = { gpuFeatures: sessionGpuFeatures(undefined, quantSession) };
     return await GemmaPipeline.#build(
       admission,
       admitted,
@@ -2060,13 +2064,13 @@ export class GemmaPipeline {
    * the drafter borrows its embedding table.
    *
    * @param requested The features to request (the quant declaration ∪ the features the effective
-   *   settings need — `sessionGpuFeatures`) and the subject of its diagnostics. The drafter Session
-   *   is set up on the same device, so nothing is requested separately for the drafter.
+   *   settings need — `sessionGpuFeatures`). The drafter Session is set up on the same device, so
+   *   nothing is requested separately for the drafter.
    */
   static async #build(
     admission: GemmaFamilyAdmission,
     admitted: Gemma4Admission,
-    requested: { readonly gpuFeatures: GpuFeaturesSpec | undefined; readonly where: string },
+    requested: { readonly gpuFeatures: GpuFeaturesSpec | undefined },
     open: ComponentOpener,
     assets: Gemma4SidecarAssets,
     options: GemmaBuildOptions,
@@ -2144,10 +2148,9 @@ export class GemmaPipeline {
     let aheadIds: ResidentTensor | undefined;
     let visionSession: Session | undefined;
     try {
-      // MUST: for a device acquired here, this is the only feature check (a shared GPU goes through
-      // the same one at the admission step too). It is inside the try so that, on failure, the
-      // device acquired internally is given back.
-      assertGpuFeaturesGranted(requested.gpuFeatures, gpu, requested.where);
+      // The switches of a feature the device lacks, told once per device (a shared GPU was told at
+      // the admission step through the same function, so this is silent there).
+      applyDeviceSwitches(gpu, options.session);
       // A shortfall of the binding limit fails **before uploading 1.5 GiB of weights** (the same
       // ordering as graph-first).
       pleGpu =

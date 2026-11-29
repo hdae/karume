@@ -52,6 +52,7 @@
 
 import {
   acquireGpu,
+  applyDeviceSwitches,
   type GpuContext,
   type SessionDiagnostics,
   type SessionOptions,
@@ -100,7 +101,6 @@ import { assertAcceptableSeed } from "../request-gates.ts";
 import { createOperationChain } from "../concurrency/serial.ts";
 import {
   assertAcquiredGpuCapabilities,
-  assertGpuFeaturesGranted,
   assertRequiredLimitsBeforeDownload,
   assertRequiredLimitsSatisfied,
   sessionGpuFeatures,
@@ -748,13 +748,13 @@ const admitSbv2 = (
   );
   const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, sessionOptions);
 
-  // MUST: fail here on missing capabilities of a shared GPU (feature / device limit) — unlike the
-  // case where the pipeline acquires its own, there is no reason to wait for `acquireGpu`, and
-  // this is the only family check that knows before downloading the weights (the mapping between
-  // request and check is the one in `session/gpu-features.ts`, and the later check calls the same
-  // function).
+  // MUST: a shared GPU is read here, before downloading the weights — unlike the case where the
+  // pipeline acquires its own, there is no reason to wait for `acquireGpu`. A feature it lacks
+  // switches the settings that need it, told here once per device (the runtime's device switches —
+  // the Sessions built on it later are silent); a device limit it falls short of fails (the later
+  // check calls the same functions).
   if (options.gpu !== undefined) {
-    assertGpuFeaturesGranted(gpuFeatures, options.gpu, `sbv2.Pipeline: quant '${quantName}'`);
+    applyDeviceSwitches(options.gpu, sessionOptions);
     assertRequiredLimitsSatisfied(
       quant.requiredLimits,
       options.gpu.limits,
@@ -820,17 +820,16 @@ const buildSbv2State = async (
         " (front / voice require different speaker embeddings)",
     );
   }
-  // MUST: declared features can be requested only at device creation (ADR 0028). With a shared GPU
-  // they cannot be requested, so fail naming the missing capability (a shared GPU was already
-  // checked by {@link admitSbv2} with the same function, but for a device acquired here this is
-  // the only check).
+  // Declared features can be requested only at device creation (ADR 0028): a device acquired here
+  // asks for them where they work, and the switches of a feature it lacks are told right after
+  // acquisition ({@link admitSbv2} tells a shared GPU's with the same function).
   const gpu = options.gpu ?? (await acquireGpu(toAcquireGpuOptions(gpuFeatures)));
   const ownsGpu = options.gpu === undefined;
   try {
-    // The features and limits of the GPU in hand — one helper for every family (the reasons are in
+    // The switches and limits of the GPU in hand — one helper for every family (the reasons are in
     // its doc).
     assertAcquiredGpuCapabilities(
-      gpuFeatures,
+      sessionOptions,
       quant.requiredLimits,
       gpu,
       `sbv2.Pipeline: quant '${quantName}'`,

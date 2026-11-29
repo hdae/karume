@@ -423,7 +423,12 @@ export type SessionSpec = {
   readonly integerGemv?: boolean;
 };
 
-/** GPU features needed before device creation (`shaderF16` only — ADR 0038 §3). */
+/**
+ * GPU features the preset asks for at device creation (`shaderF16` only — ADR 0038 §3): a
+ * request, not a requirement. A device the consumer acquires asks for them where the adapter can
+ * grant them; on a device without one, the settings that need it run on the runtime's defined path
+ * instead (f16 compute as f32), told once per device.
+ */
 export type GpuFeaturesSpec = {
   readonly shaderF16?: boolean;
 };

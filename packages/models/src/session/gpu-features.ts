@@ -7,6 +7,13 @@
  * every family (both `fromAssets` and `fromPretrained`), the limits side by every family's
  * `fromPretrained`).
  *
+ * The two halves differ in force. A feature is a **request** (DECIDED: ADR 0147 decision 8): a
+ * device the family acquires asks for it only where it works (`"available"`), and a device without
+ * it runs the settings that need it on the runtime's defined path, told once per device by the
+ * runtime's device switches (`applyDeviceSwitches` of `@karume/runtime` — the one table of which
+ * value switches; this module keeps none). A declared limit is a **requirement**: a GPU that falls
+ * short is refused, since no setting relaxes it.
+ *
  * MUST: not exported from the barrel (for the same reason as the co-located `options.ts` — it is an
  * internal mechanism that translates the distribution's declarations into runtime knobs, not a
  * surface the user touches). It sits next to the `session` mapping because both translate **fields
@@ -16,12 +23,7 @@
  * `GpuFeaturesSpec`, this declaration fails type checking. Every family goes through this one table
  * — if each family read `quant.gpuFeatures?.<field> === true` line by line on its own, then when a
  * field is added **every family would still pass type checking** and silently drop that request
- * (= a silent degradation where execution proceeds on a device lacking a capability the
- * distribution required).
- *
- * MUST: keep "the request (what to pass to `acquireGpu`)" and "the check (is it enabled on the
- * shared GPU)" in the same single entry. Splitting them into separate tables lets a shape where only
- * one side follows (requests but does not check) pass type checking.
+ * (= a device acquired without a feature the distribution asked for where the adapter has it).
  *
  * NOTE: this exhaustive-table shape cannot be reused for `requiredLimits` — features are a total
  * mapping that "knows every field to build the request", whereas limits are a **partial mapping**
@@ -34,6 +36,7 @@
 import type { GpuFeaturesSpec, RequiredLimitsSpec } from "@karume/hub";
 import {
   type AcquireGpuOptions,
+  applyDeviceSwitches,
   type GpuContext,
   readAdapterLimits,
   type RequiredLimits,
@@ -43,18 +46,17 @@ import {
 type GpuFeatureEntry = {
   /** Whether the distribution requests this feature. */
   readonly wanted: (spec: GpuFeaturesSpec) => boolean;
-  /** The field added to `acquireGpu` when requesting it. */
+  /**
+   * The field added to `acquireGpu` when requesting it: only where it works on the adapter (a
+   * request, not a requirement — the module doc).
+   */
   readonly acquire: AcquireGpuOptions;
-  /** Whether it is actually enabled on the acquired GpuContext. */
-  readonly enabled: (gpu: GpuContext) => boolean;
   /** The feature's spelling in diagnostics (the WebGPU-side name). */
   readonly label: string;
-  /** How to re-acquire, shown in diagnostics. */
-  readonly reacquire: string;
   /**
-   * Whether the effective `SessionOptions` require this feature on the device (the runtime's
-   * Session construction fails under the same condition — the f16 check in `buildSessionState` of
-   * `@karume/runtime`).
+   * Whether the effective `SessionOptions` need this feature to run as requested (without it the
+   * runtime's Session runs them on another path — the f16 row of the device switches,
+   * `deviceSwitches` of `@karume/runtime`).
    */
   readonly requiredBy: (options: SessionOptions) => boolean;
   /** The field added to the declaration when it is required ({@link sessionGpuFeatures}). */
@@ -64,10 +66,8 @@ type GpuFeatureEntry = {
 const FEATURES = {
   shaderF16: {
     wanted: (spec) => spec.shaderF16 === true,
-    acquire: { shaderF16: true },
-    enabled: (gpu) => gpu.shaderF16Enabled,
+    acquire: { shaderF16: "available" },
     label: "shader-f16",
-    reacquire: "acquireGpu({ shaderF16: true })",
     requiredBy: (options) => options.linearCompute === "f16" || options.attentionCompute === "f16",
     declare: { shaderF16: true },
   },
@@ -79,8 +79,9 @@ const FEATURES = {
 export type GpuFeatureName = (typeof FEATURES)[keyof typeof FEATURES]["label"];
 
 /**
- * The device features the settings `options` require (a Session refuses them on a device without
- * one — {@link FEATURES}), by their WebGPU names (`"shader-f16"` for an f16 compute).
+ * The device features the settings `options` need to run as requested (on a device without one
+ * the runtime's Session switches them — {@link FEATURES}), by their WebGPU names (`"shader-f16"`
+ * for an f16 compute).
  */
 export const requiredGpuFeatures = (options: SessionOptions): readonly GpuFeatureName[] =>
   Object.values(FEATURES)
@@ -91,14 +92,13 @@ export const requiredGpuFeatures = (options: SessionOptions): readonly GpuFeatur
  * Adds to the features the quant declared the features that the **effective** `SessionOptions`
  * (after explicit settings are composed in — `resolveSessionOptions` in `./options.ts`) require.
  *
- * MUST: every family does both the request (`acquireGpu`) and the check (shared GPU, after
- * acquisition) with this return value — including families without an explicit override. Looking
- * only at the quant's declaration (`gpuFeatures`), f16 compute that the declaration does not request
- * (an explicit `linearCompute: "f16"`, or a distribution that wrote it in `session` but left out
- * `gpuFeatures`) makes a self-acquired device lack shader-f16 and fail at Session construction after
- * all the weights were uploaded (with a shared GPU, a capability shortfall that the admission step
- * could have rejected is delayed until after the fetch). "Requested features = declared ∪ the
- * features the effective settings require" is not written separately per family.
+ * MUST: every family requests (`acquireGpu`) this return value — including families without an
+ * explicit override. Looking only at the quant's declaration (`gpuFeatures`), f16 compute that the
+ * declaration does not request (an explicit `linearCompute: "f16"`, or a distribution that wrote it
+ * in `session` but left out `gpuFeatures`) would leave shader-f16 unrequested on a device the
+ * family acquires, so the f16 compute would run as f32 on an adapter that has the feature.
+ * "Requested features = declared ∪ the features the effective settings require" is not written
+ * separately per family.
  * NOTE: when nothing is added it returns `spec` as is (the same value as looking at the declaration
  * only — that every quant of the distribution mirror has this shape is checked by
  * `packages/e2e/tests/e2e_session_options_mirror_test.ts`).
@@ -116,12 +116,15 @@ export const sessionGpuFeatures = (
 };
 
 /**
- * Builds `acquireGpu` options that request only the declared features — plus, when the effective
- * `SessionOptions` declare the online attention (`attentionScoreStorage: "none"`, ADR 0132
- * decision 5), `subgroups: "available"`: the kernel's subgroup form is faster and bit-identical
- * to its portable form, so the features are requested when the device can run the 32-lane form
- * (`acquireGpu` decides — ADR 0132 addendum of 2026-11-14) and never required (a default preset
- * still declares no `gpuFeatures` — ADR 0128 C1).
+ * Builds `acquireGpu` options that request only the declared features, each as `"available"` —
+ * requested where the adapter has it and its known-answer run passes, otherwise the device is
+ * acquired without it (`acquireGpu` decides, and tells a canary miss once) and the settings that
+ * need it switch at Session construction — plus, when the effective `SessionOptions` declare the
+ * online attention (`attentionScoreStorage: "none"`, ADR 0132 decision 5), `subgroups:
+ * "available"`: the kernel's subgroup form is faster and bit-identical to its portable form, so the
+ * features are requested when the device can run the 32-lane form (`acquireGpu` decides — ADR 0132
+ * addendum of 2026-11-14) and never required (a default preset still declares no `gpuFeatures` —
+ * ADR 0128 C1).
  */
 export const toAcquireGpuOptions = (
   spec: GpuFeaturesSpec | undefined,
@@ -134,32 +137,6 @@ export const toAcquireGpuOptions = (
     if (feature.wanted(spec)) acquire = { ...acquire, ...feature.acquire };
   }
   return acquire;
-};
-
-/**
- * Confirms that the declared features are enabled on the acquired GpuContext.
- *
- * MUST: on the path that receives a shared GPU (`options.gpu`), features cannot be requested (they
- * can only be requested at device creation — ADR 0028), so the missing capability is named and
- * rejected **here**. Letting it through either fails only after proceeding to Session construction
- * or silently falls back to another path.
- *
- * @param where Subject of the diagnostic (`"anima.Pipeline: quant 'bf16+dit8-a8-attn8-s16'"`).
- */
-export const assertGpuFeaturesGranted = (
-  spec: GpuFeaturesSpec | undefined,
-  gpu: GpuContext,
-  where: string,
-): void => {
-  if (spec === undefined) return;
-  for (const feature of Object.values(FEATURES)) {
-    if (feature.wanted(spec) && !feature.enabled(gpu)) {
-      throw new Error(
-        `${where} requires ${feature.label}, but it is not enabled on the passed GpuContext` +
-          ` (re-acquire with ${feature.reacquire})`,
-      );
-    }
-  }
 };
 
 /**
@@ -211,34 +188,41 @@ export const assertRequiredLimitsSatisfied = (
 };
 
 /**
- * The checks of construction once the GPU is in hand (acquired by the family, or the shared
- * `options.gpu`): the effective features are enabled ({@link assertGpuFeaturesGranted}) and the
- * declared `requiredLimits` are met ({@link assertRequiredLimitsSatisfied}). The one implementation
- * every family's construction calls right after `options.gpu ?? acquireGpu(...)`.
+ * The steps of construction once the GPU is in hand (acquired by the family, or the shared
+ * `options.gpu`): the device switches of the effective settings are told, once per device
+ * (`applyDeviceSwitches` of `@karume/runtime` — a device without a feature a setting needs runs it
+ * on the runtime's defined path, and the Sessions built on the device later stay silent), and the
+ * declared `requiredLimits` are met ({@link assertRequiredLimitsSatisfied} — a GPU short of one
+ * is refused). The one implementation every family's construction calls right after
+ * `options.gpu ?? acquireGpu(...)`.
  *
- * MUST: every family goes through this one function rather than writing the two checks itself.
+ * MUST: every family goes through this one function rather than writing the two steps itself.
  * Written by hand in each family, one family can drop the limits half for a device it acquired
  * itself, and neither type checking nor the other families notice.
  * MUST: the limits are matched for a device acquired here too, not only for a shared one —
  * `fromAssets` has no check before the GPU (`fromPretrained` checks the adapter values), so without
  * it a shortfall surfaces only at Session construction, and a declaration stricter than the real
  * demand is never compared at all.
+ * MUST: the switches are told here for a device acquired here — that is the load's acquisition, so
+ * a switch is told when the device is in hand rather than at a Session built later (Anima and
+ * Irodori build theirs at the first generation).
  *
- * NOTE: for a shared GPU this repeats the comparison the family's admission already made (that one
- * also runs before the weights are read). Both checks are pure comparisons, so repeating them has
- * no side effect — the same trade as {@link assertRequiredLimitsBeforeDownload}.
+ * NOTE: for a shared GPU this repeats what the family's admission already did (that one also runs
+ * before the weights are read). The limits are a pure comparison and the switches' warnings are
+ * once per device, so repeating them has no effect — the same trade as
+ * {@link assertRequiredLimitsBeforeDownload}.
  *
- * @param gpuFeatures The effective features ({@link sessionGpuFeatures} — the quant declaration
- *   plus what the effective `SessionOptions` need), the same value the request was built from.
+ * @param sessionOptions The effective settings (the quant declaration composed with the explicit
+ *   ones), the ones the family's Sessions are given.
  * @param where Subject of the diagnostic (`"anima.Pipeline: quant 'bf16'"`).
  */
 export const assertAcquiredGpuCapabilities = (
-  gpuFeatures: GpuFeaturesSpec | undefined,
+  sessionOptions: SessionOptions,
   requiredLimits: RequiredLimitsSpec | undefined,
   gpu: GpuContext,
   where: string,
 ): void => {
-  assertGpuFeaturesGranted(gpuFeatures, gpu, where);
+  applyDeviceSwitches(gpu, sessionOptions);
   assertRequiredLimitsSatisfied(requiredLimits, gpu.limits, where);
 };
 

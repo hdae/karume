@@ -133,6 +133,14 @@ reference or with identical numbers:
   derives anything from them (the kernels the levels select, the fusion knobs): a switched Session is the Session of the
   values it runs — the same kernels, pipeline keys and output words as a Session given those values. The diagnostic
   pipeline keys show what ran. Nothing fails for a missing `shader-f16` or an untrusted integer attention.
+- **A load of `@karume/models`.** A preset's `gpuFeatures` is a request, not a requirement. A pipeline that acquires
+  its device asks for each feature the preset declares, and each its composed settings need (`shader-f16` for an
+  f16 compute), as `"available"` (above), and applies the switches of its composed settings right after the
+  acquisition; a load given a shared `GpuContext` applies them at admission, before any weight part is fetched.
+  Both go through `applyDeviceSwitches`, so a switch is told when the device is in hand and the Sessions' own
+  calls are silent; the warning says how to re-acquire (`acquireGpu({ shaderF16: true })`). `@karume/models` keeps
+  no table of which value switches. A preset's `requiredLimits` stay a requirement: a GPU short of one is refused
+  before the weights are fetched.
 - **Refusals do not depend on the device.** A combination no kernel implements is refused on the requested values, not
   on the switched ones: `linearCompute: "f16"` on int8 or int4 weights, and any value but `"f32"` of either attention
   option on the states form or the readonly form, fail on a device without `shader-f16` with the error a device with it
@@ -302,8 +310,8 @@ each setting the graphs of one preset take: `sessionSettingChoices(ref, options)
   before the weights (Gemma 4's PLE index, the RoPE base tables of Anima and Wan, MOSS-Image's training grid and
   batch-norm table): it runs the first half of the load (`admitContainerComponents` in
   `packages/models/src/hub/components.ts`) with the family's own load shape and admission, the functions its
-  `fromPretrained` uses. No weight part and no manifest asset is fetched. It requests no adapter: the checks that read a
-  device (a shared GPU's features and limits, the adapter's limits) run on the load only.
+  `fromPretrained` uses. No weight part and no manifest asset is fetched. It requests no adapter: the steps that read a
+  device (a shared GPU's device switches and limits, the adapter's limits) run on the load only.
 - **What a value's verdict is.** The verdict of the preset's declaration with that one setting set to that value — what a
   load given that one explicit setting would do on the same Sessions (`judgeSessionSettings` in
   `packages/models/src/session/options.ts`, the judgement `resolveSessionOptions` throws from): accepted, or refused with

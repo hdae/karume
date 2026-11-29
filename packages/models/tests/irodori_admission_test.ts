@@ -20,6 +20,7 @@
 import { test } from "vite-plus/test";
 import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { parseManifest } from "@karume/hub";
+import { deviceFacts, deviceSwitches } from "@karume/runtime";
 import { admitIrodori, assetOpener } from "../src/irodori/admission.ts";
 import { Pipeline, type PipelineOptions } from "../src/irodori/pipeline.ts";
 import { ModelInputError } from "../src/errors.ts";
@@ -44,6 +45,7 @@ import {
   serveRepos,
   SHA,
 } from "./helpers/container-loading-fixture.ts";
+import { capturedWarnings } from "./helpers/captured-warnings.ts";
 import { MemoryCacheStorage } from "./helpers/memory-cache.ts";
 import { onceReadSession } from "./helpers/once-read-session.ts";
 
@@ -855,23 +857,38 @@ test("fromPretrained: an explicit numeric requirement reaches admission (an inva
   );
 });
 
-test("admitIrodori: an explicit f16 the shared GPU does not support fails by name before acquiring the GPU", async () => {
-  // The quant declaration does not require shader-f16. The requirement is derived from the
-  // effective settings (it neither falls back to f32 silently nor waits until the Session build
-  // after the weights are uploaded).
-  await assertRejects(
-    async () =>
-      await Pipeline.fromAssets(
-        {
-          manifest: parseManifest(manifestText()),
-          // `dit` on an f32 weight: a place for `"f16"` (the judgement on the graphs).
-          assets: await assetsWith({}, { dit: "f32" }),
-        },
-        { gpu: fakeGpuContext(fakeDevice()), session: { linearCompute: "f16" } },
-      ),
-    Error,
-    "shader-f16",
+/**
+ * The quant declaration does not ask for shader-f16; the explicit f16 compute does. On a shared GPU
+ * without the feature, admission tells the switch once — the runtime's own text, with the way to
+ * re-acquire — and the load goes on past every check to the tokenizer (the specification changed
+ * from a refusal naming shader-f16 before the GPU). Fault: keep the refusal — the load rejects at
+ * admission; tell nothing at admission — no warning.
+ */
+test("admitIrodori: an explicit f16 on a shared GPU without shader-f16 is told once, and the load goes on", async () => {
+  const gpu = fakeGpuContext(fakeDevice());
+  const warnings = await capturedWarnings(() =>
+    assertRejects(
+      async () =>
+        await Pipeline.fromAssets(
+          {
+            manifest: parseManifest(manifestText()),
+            // `dit` on an f32 weight: a place for `"f16"` (the judgement on the graphs).
+            assets: await assetsWith({}, { dit: "f32" }),
+          },
+          { gpu, session: { linearCompute: "f16" } },
+        ),
+      Error,
+      "asset 'tokenizer' is missing",
+    ),
   );
+  assertEquals(
+    warnings.map(({ message }) => message),
+    deviceSwitches({ linearCompute: "f16" }, deviceFacts(gpu)).switches.map(
+      ({ message }) => message,
+    ),
+  );
+  assertEquals(warnings.length, 1);
+  assertStringIncludes(warnings[0].message, "acquireGpu({ shaderF16: true })");
 });
 
 /**
@@ -880,28 +897,32 @@ test("admitIrodori: an explicit f16 the shared GPU does not support fails by nam
  * step receives the first answer and each getter runs once. Faults: hand the caller's `session` on
  * in place of the copy (either entry), or in `fromAssets` spread the options before copying it — a
  * getter runs twice and the step after the entry reads the later answer (an unset setting, which
- * passes it).
+ * tells no switch).
  */
-test("fromAssets reads the caller's session once: the shared GPU's feature check receives the first linearCompute", async () => {
+test("fromAssets reads the caller's session once: the shared GPU's device switches receive the first linearCompute", async () => {
   const { options, reads } = onceReadSession(
     { gpu: fakeGpuContext(fakeDevice()) },
     "linearCompute",
     "f16",
     undefined,
   );
-  await assertRejects(
-    async () =>
-      await Pipeline.fromAssets(
-        {
-          manifest: parseManifest(manifestText()),
-          // `dit` on an f32 weight: a place for `"f16"` (the judgement on the graphs).
-          assets: await assetsWith({}, { dit: "f32" }),
-        },
-        options,
-      ),
-    Error,
-    "shader-f16",
+  const warnings = await capturedWarnings(() =>
+    assertRejects(
+      async () =>
+        await Pipeline.fromAssets(
+          {
+            manifest: parseManifest(manifestText()),
+            // `dit` on an f32 weight: a place for `"f16"` (the judgement on the graphs).
+            assets: await assetsWith({}, { dit: "f32" }),
+          },
+          options,
+        ),
+      Error,
+      "asset 'tokenizer' is missing",
+    ),
   );
+  assertEquals(warnings.length, 1);
+  assertStringIncludes(warnings[0].message, 'the f16 compute (linearCompute: "f16") runs as "f32"');
   assertEquals(reads, { session: 1, setting: 1 });
 });
 

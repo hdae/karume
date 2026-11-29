@@ -51,6 +51,7 @@
 
 import {
   acquireGpu,
+  applyDeviceSwitches,
   type GpuContext,
   type Session,
   type SessionDiagnostics,
@@ -85,7 +86,6 @@ import {
 import { toManifestSource } from "../hub/repo-ref.ts";
 import { disposeSteps } from "../session/dispose-steps.ts";
 import {
-  assertGpuFeaturesGranted,
   assertRequiredLimitsBeforeDownload,
   assertRequiredLimitsSatisfied,
   sessionGpuFeatures,
@@ -331,11 +331,12 @@ const admitUmt5 = (
 
   const contract = umt5GraphContract(open(TEXT_ENCODER), OWNER);
 
-  // MUST: a shared GPU lacking a capability (feature / device limit) fails here — the only family
-  // check that can tell before the weights are downloaded (the mapping between request and check is
-  // the one in `session/gpu-features.ts`, and the later check calls the same function).
+  // MUST: a shared GPU is read here, before the weights are downloaded. A feature it lacks switches
+  // the settings that need it, told here once per device (the runtime's device switches — the
+  // Session built on it later is silent); a device limit it falls short of fails (the later check
+  // calls the same functions).
   if (options.gpu !== undefined) {
-    assertGpuFeaturesGranted(gpuFeatures, options.gpu, `${OWNER}: quant '${quantName}'`);
+    applyDeviceSwitches(options.gpu, sessionOptions);
     assertRequiredLimitsSatisfied(
       quant.requiredLimits,
       options.gpu.limits,
@@ -393,12 +394,13 @@ const buildUmt5 = async (
   }
   // The supplier is **the same one** admission looked at (`open` only looks up the opened component).
   const textEncoder = open(TEXT_ENCODER);
-  // MUST: declared features can be requested only at device creation (ADR 0028). {@link admitUmt5}
-  // checks a shared GPU with the same function, but for a device acquired here this is the only check.
+  // Declared features can be requested only at device creation (ADR 0028): a device acquired here
+  // asks for them where they work, and the switches of a feature it lacks are told right after
+  // acquisition ({@link admitUmt5} tells a shared GPU's with the same function).
   const gpu = options.gpu ?? (await acquireGpu(toAcquireGpuOptions(gpuFeatures)));
   const ownsGpu = options.gpu === undefined;
   try {
-    assertGpuFeaturesGranted(gpuFeatures, gpu, `${OWNER}: quant '${quantName}'`);
+    applyDeviceSwitches(gpu, sessionOptions);
     // The limits of a device acquired here are also checked here — `fromAssets` has no place for a
     // check before fetching (`fromPretrained` checks the adapter values). {@link admitUmt5} checks a
     // shared GPU.

@@ -15,9 +15,17 @@
 //     them it cannot be read. The host-side `(T, T)` table is on the order of 8·T² bytes, so a
 //     distribution without limits grows without bound.
 
-import { assert, assertEquals, assertFalse, assertRejects, assertThrows } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertFalse,
+  assertRejects,
+  assertStringIncludes,
+  assertThrows,
+} from "@std/assert";
 import { describe, it, test } from "vite-plus/test";
 import { parseManifest } from "@karume/hub";
+import { deviceFacts, deviceSwitches } from "@karume/runtime";
 import {
   assertBertWidth,
   assertFiniteNoise,
@@ -48,6 +56,7 @@ import {
   tensorlessContainer,
 } from "./helpers/container-fixture.ts";
 import { fakeDevice, fakeGpuContext } from "../../runtime/tests/helpers/fake-gpu.ts";
+import { capturedWarnings } from "./helpers/captured-warnings.ts";
 
 /**
  * The weight components of this series (the same three as `COMPONENT_KEYS` in
@@ -188,10 +197,15 @@ test("fromAssets: an unknown model fails with the list of available ones", async
   );
 });
 
-test("fromAssets: a quant that declares f16 compute but omits gpuFeatures is still rejected by admission, naming the shared GPU's missing shader-f16", async () => {
-  // The required features are "declared ∪ the features the effective settings need"
-  // (`sessionGpuFeatures`). Looking at `gpuFeatures` alone, this distribution would pass admission
-  // and fail only at Session construction, after the weights were uploaded.
+/**
+ * A quant that computes in f16 (in `session`, without declaring `gpuFeatures`) on a shared GPU
+ * without shader-f16: admission tells the switch once — the runtime's own text, with the way to
+ * re-acquire — and the load goes on as far as a quant without f16 compute gets on the same GPU (the
+ * specification changed from a refusal naming the missing shader-f16). The switch is the effective
+ * settings' (`linearCompute: "f16"`), not the declared features'. Fault: keep the refusal — the
+ * load rejects at admission; tell nothing at admission — no warning.
+ */
+test("fromAssets: f16 compute on a shared GPU without shader-f16 is told once at admission, and the load goes on", async () => {
   const f16Compute = parseManifest(
     manifestText({
       quants: {
@@ -202,23 +216,39 @@ test("fromAssets: a quant that declares f16 compute but omits gpuFeatures is sti
       },
     }),
   );
-  const shared = { gpu: fakeGpuContext(fakeDevice()) };
-  await assertRejects(
-    () => Pipeline.fromAssets({ manifest: f16Compute, assets: F32_FRONT_COMPONENTS }, shared),
-    Error,
-    "sbv2.Pipeline: quant 'i8' requires shader-f16, but",
+  const gpu = fakeGpuContext(fakeDevice());
+  let switched: Error | undefined;
+  const warnings = await capturedWarnings(async () => {
+    switched = await assertRejects(
+      () => Pipeline.fromAssets({ manifest: f16Compute, assets: F32_FRONT_COMPONENTS }, { gpu }),
+      Error,
+    );
+  });
+  assertEquals(
+    warnings.map(({ message }) => message),
+    deviceSwitches({ linearCompute: "f16" }, deviceFacts(gpu)).switches.map(
+      ({ message }) => message,
+    ),
   );
-  // Control: a quant that does not ask for f16 compute passes admission on the same shared GPU and
-  // gets as far as the assets (the counterpart showing the check is not always true).
-  const error = await assertRejects(
-    () =>
-      Pipeline.fromAssets(
-        { manifest: parseManifest(manifestText()), assets: F32_FRONT_COMPONENTS },
-        shared,
-      ),
-    Error,
-  );
-  assertFalse(error.message.includes("shader-f16"), error.message);
+  assertEquals(warnings.length, 1);
+  assertStringIncludes(warnings[0].message, "acquireGpu({ shaderF16: true })");
+  // Control: a quant that does not ask for f16 compute gets as far as the same point on a shared
+  // GPU without it, and tells nothing.
+  let control: Error | undefined;
+  const quiet = await capturedWarnings(async () => {
+    control = await assertRejects(
+      () =>
+        Pipeline.fromAssets(
+          { manifest: parseManifest(manifestText()), assets: F32_FRONT_COMPONENTS },
+          { gpu: fakeGpuContext(fakeDevice()) },
+        ),
+      Error,
+    );
+  });
+  assertEquals(quiet, []);
+  assert(switched !== undefined && control !== undefined);
+  assertFalse(switched.message.includes("shader-f16"), switched.message);
+  assertEquals(switched.message, control.message);
 });
 
 test("fromAssets: an unknown pipelineConfig key fails at construction", async () => {

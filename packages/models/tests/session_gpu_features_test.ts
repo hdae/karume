@@ -7,42 +7,47 @@ import { test } from "vite-plus/test";
 import { assert, assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
 import { readTextFile } from "@karume/test-support/fs";
 import type { GpuFeaturesSpec, RequiredLimitsSpec } from "@karume/hub";
-import type { RequiredLimits } from "@karume/runtime";
+import {
+  deviceFacts,
+  deviceSwitches,
+  type RequiredLimits,
+  type SessionOptions,
+} from "@karume/runtime";
 import { fakeDevice, fakeGpuContext } from "../../runtime/tests/helpers/fake-gpu.ts";
 import {
   assertAcquiredGpuCapabilities,
-  assertGpuFeaturesGranted,
   assertRequiredLimitsSatisfied,
   sessionGpuFeatures,
   toAcquireGpuOptions,
 } from "../src/session/gpu-features.ts";
+import { capturedWarnings } from "./helpers/captured-warnings.ts";
 
 // ==== gpuFeatures ====================================================================
 //
 // The mapping from the manifest's `gpuFeatures` (features that can only be requested when the
 // device is created) to the `acquireGpu` request. It is the spelling contract of ADR 0038 §3, and a
-// gap is a **silent degradation** (running on a device without a capability the distribution asked
-// for). All eight families use the same function, so its checks are gathered here in one place too
+// gap leaves a feature the distribution asked for unrequested on a device the family acquires. All
+// eight families use the same function, so its checks are gathered here in one place too
 // (originally seven families each read `quant.gpuFeatures?.shaderF16 === true` on their own line —
 // review M1-V9).
 //
-// The check after acquisition (`assertGpuFeaturesGranted`) is exercised without a GPU too. runtime
-// does not expose `GpuContext` as a value (`acquireGpu` is the only entry point — ADR 0008), so
-// this uses `fakeGpuContext` from the helper `fake-gpu.ts` over there (= a fake device wrapped in
-// **the real `GpuContext`**) (precedent: ⑧ in `container_loading_test.ts`). A home-made fake would
-// make the subject under test itself fake; wrapping the real one keeps the subject real.
-//
-// Only the positive control (passes on a device that has the feature) cannot be written yet,
-// because the helper needs a way to pass features (requested from whoever owns the runtime tests —
-// a third argument to `fakeGpuContext`).
+// A feature is a request (the numerics decision's device switches): what a GPU in hand without one
+// gets is the runtime's switch, told once per device, exercised here without a GPU. runtime does
+// not expose `GpuContext` as a value (`acquireGpu` is the only entry point — ADR 0008), so this
+// uses `fakeGpuContext` from the helper `fake-gpu.ts` over there (= a fake device wrapped in **the
+// real `GpuContext`**) (precedent: ⑧ in `container_loading_test.ts`). A home-made fake would make
+// the subject under test itself fake; wrapping the real one keeps the subject real.
 
-test("toAcquireGpuOptions: requests only the declared features", () => {
-  // Requesting a feature for a distribution with no declaration / an explicit false would make
-  // `acquireGpu` itself fail on adapters without it (= it would stop working where it should work).
+test("toAcquireGpuOptions: requests only the declared features, each where the adapter can grant it", () => {
+  // Requesting a feature for a distribution with no declaration / an explicit false would ask the
+  // adapter for what nothing needs. A declared feature is a request, not a requirement:
+  // `"available"` acquires the device without it on an adapter that lacks it, or whose known-answer
+  // run misses, and the settings that need it switch at Session construction (the specification
+  // changed from `true`, under which `acquireGpu` refused such an adapter).
   assertEquals(toAcquireGpuOptions(undefined), {});
   assertEquals(toAcquireGpuOptions({}), {});
   assertEquals(toAcquireGpuOptions({ shaderF16: false }), {});
-  assertEquals(toAcquireGpuOptions({ shaderF16: true }), { shaderF16: true });
+  assertEquals(toAcquireGpuOptions({ shaderF16: true }), { shaderF16: "available" });
 });
 
 test("toAcquireGpuOptions: the online attention preset asks for subgroups only as 'available' (ADR 0132 decision 5)", () => {
@@ -57,10 +62,10 @@ test("toAcquireGpuOptions: the online attention preset asks for subgroups only a
       { shaderF16: true },
       { attentionCompute: "a8", attentionScoreStorage: "none" },
     ),
-    { subgroups: "available", shaderF16: true },
+    { subgroups: "available", shaderF16: "available" },
   );
   assertEquals(toAcquireGpuOptions(undefined, { attentionScoreStorage: "f16" }), {});
-  assertEquals(toAcquireGpuOptions({ shaderF16: true }, {}), { shaderF16: true });
+  assertEquals(toAcquireGpuOptions({ shaderF16: true }, {}), { shaderF16: "available" });
 });
 
 test("toAcquireGpuOptions: maps every key of GpuFeaturesSpec (detects a key left behind when one is added)", () => {
@@ -74,56 +79,20 @@ test("toAcquireGpuOptions: maps every key of GpuFeaturesSpec (detects a key left
   assertEquals(Object.keys(requested).sort(), Object.keys(full).sort());
 });
 
-// ---- Checks on an acquired GpuContext (the only check on the shared-GPU path) ----
-
-const FEATURES_WHERE = "TestPipeline: quant 'f16'";
-
-/** A device without shader-f16 (`fakeGpuContext` creates features as an empty `Set`). */
-const noFeatureGpu = () => fakeGpuContext(fakeDevice());
-
-test("assertGpuFeaturesGranted: a shared GPU without a requested feature fails, naming it", () => {
-  // On the path given a shared GPU (`options.gpu`), the device already exists, so the feature
-  // cannot be requested again (ADR 0028). Letting it through here would fail later at Session
-  // construction or silently fall back to another path.
-  const error = assertThrows(
-    () => assertGpuFeaturesGranted({ shaderF16: true }, noFeatureGpu(), FEATURES_WHERE),
-    Error,
-  );
-  // The three parts of the diagnostic: which preset / which feature / how to request it again.
-  assertStringIncludes(error.message, FEATURES_WHERE);
-  assertStringIncludes(error.message, "shader-f16");
-  assertStringIncludes(error.message, "acquireGpu({ shaderF16: true })");
-});
-
-test("assertGpuFeaturesGranted: a no-op for a distribution that requests nothing (the counterpart showing the check is not always true)", () => {
-  const gpu = noFeatureGpu();
-  assertGpuFeaturesGranted(undefined, gpu, FEATURES_WHERE);
-  assertGpuFeaturesGranted({}, gpu, FEATURES_WHERE);
-  assertGpuFeaturesGranted({ shaderF16: false }, gpu, FEATURES_WHERE);
-});
-
 // ---- Requests derived from the effective SessionOptions (presets of families with overrides) ----
 
 test("sessionGpuFeatures: adds shader-f16 to the request when the effective settings choose f16 compute", () => {
   // An explicit `linearCompute: "f16"` layered over a quant declaration (that does not request
-  // shader-f16). Without adding it, a self-acquired device lacks the feature and Session
-  // construction fails after all the weights have been uploaded.
+  // shader-f16). Without adding it, a device the family acquires is never asked for the feature,
+  // and the f16 compute runs as f32 on an adapter that has it.
   assertEquals(sessionGpuFeatures(undefined, { linearCompute: "f16" }), { shaderF16: true });
   assertEquals(sessionGpuFeatures({ shaderF16: false }, { attentionCompute: "f16" }), {
     shaderF16: true,
   });
-  // On the shared-GPU path, the added request goes straight into the admission check (it fails
-  // before the weights are fetched).
-  assertThrows(
-    () =>
-      assertGpuFeaturesGranted(
-        sessionGpuFeatures(undefined, { linearCompute: "f16" }),
-        noFeatureGpu(),
-        FEATURES_WHERE,
-      ),
-    Error,
-    "shader-f16",
-  );
+  // The added request reaches `acquireGpu` as the declared one does: where the adapter can grant it.
+  assertEquals(toAcquireGpuOptions(sessionGpuFeatures(undefined, { linearCompute: "f16" })), {
+    shaderF16: "available",
+  });
 });
 
 test("sessionGpuFeatures: returns the declaration as is when nothing is needed or it is already declared (no extra requests)", () => {
@@ -245,30 +214,42 @@ test("assertRequiredLimitsSatisfied: a limit name runtime does not have fails as
   }
 });
 
-// ==== The checks after GPU acquisition (one helper for every family) ===================
+// ==== The steps after GPU acquisition (one helper for every family) ====================
 
 const ACQUIRED_WHERE = "TestPipeline: quant 'f16'";
 
-test("assertAcquiredGpuCapabilities: names a missing feature with the family's subject", () => {
-  const error = assertThrows(
-    () =>
-      assertAcquiredGpuCapabilities({ shaderF16: true }, undefined, noFeatureGpu(), ACQUIRED_WHERE),
-    Error,
+/** A device without shader-f16 (`fakeGpuContext` creates features as an empty `Set`). */
+const noFeatureGpu = () => fakeGpuContext(fakeDevice());
+
+/**
+ * A GPU without shader-f16 (a shared one, or one acquired where the adapter lacks it) and settings
+ * that compute in f16: the settings switch, told once per device by the runtime's own derivation —
+ * its text, which says how to re-acquire — and nothing fails (the specification changed from a
+ * throw naming the missing feature). Fault: keep a family-side text or check — the warning differs
+ * from the runtime's, or the call throws; tell it with plain `console.warn` — the second call warns
+ * again.
+ */
+test("assertAcquiredGpuCapabilities: f16 compute on a GPU without shader-f16 is the runtime's switch, told once", async () => {
+  const gpu = noFeatureGpu();
+  const settings: SessionOptions = { linearCompute: "f16", attentionCompute: "f16" };
+  const warnings = await capturedWarnings(async () => {
+    assertAcquiredGpuCapabilities(settings, undefined, gpu, ACQUIRED_WHERE);
+    assertAcquiredGpuCapabilities(settings, undefined, gpu, ACQUIRED_WHERE);
+  });
+  const { switches } = deviceSwitches(settings, deviceFacts(gpu));
+  assertEquals(
+    warnings.map(({ message }) => message),
+    switches.map(({ message }) => message),
   );
-  assertStringIncludes(error.message, ACQUIRED_WHERE);
-  assertStringIncludes(error.message, "shader-f16");
+  assertEquals(warnings.length, 1);
+  assertStringIncludes(warnings[0].message, "shader-f16");
+  assertStringIncludes(warnings[0].message, "acquireGpu({ shaderF16: true })");
 });
 
 test("assertAcquiredGpuCapabilities: matches the declared limits against the GPU in hand (not only a shared one)", () => {
   // The fake context's limits are all 0, so any declared minimum is a shortfall.
   const error = assertThrows(
-    () =>
-      assertAcquiredGpuCapabilities(
-        undefined,
-        { maxBufferSize: 1 },
-        noFeatureGpu(),
-        ACQUIRED_WHERE,
-      ),
+    () => assertAcquiredGpuCapabilities({}, { maxBufferSize: 1 }, noFeatureGpu(), ACQUIRED_WHERE),
     Error,
   );
   for (const fragment of [ACQUIRED_WHERE, "maxBufferSize: required 1 / this GPU has 0"]) {
@@ -276,9 +257,19 @@ test("assertAcquiredGpuCapabilities: matches the declared limits against the GPU
   }
 });
 
-test("assertAcquiredGpuCapabilities: a preset that declares neither passes on any GPU", () => {
-  assertAcquiredGpuCapabilities(undefined, undefined, noFeatureGpu(), ACQUIRED_WHERE);
-  assertAcquiredGpuCapabilities({}, {}, noFeatureGpu(), ACQUIRED_WHERE);
+test("assertAcquiredGpuCapabilities: a preset that declares neither passes on any GPU, telling nothing", async () => {
+  const warnings = await capturedWarnings(async () => {
+    assertAcquiredGpuCapabilities({}, undefined, noFeatureGpu(), ACQUIRED_WHERE);
+    assertAcquiredGpuCapabilities({}, {}, noFeatureGpu(), ACQUIRED_WHERE);
+    // S stored in f16 is a storage form that does not depend on shader-f16 (ADR 0030 decision 1).
+    assertAcquiredGpuCapabilities(
+      { attentionScoreStorage: "f16" },
+      undefined,
+      noFeatureGpu(),
+      ACQUIRED_WHERE,
+    );
+  });
+  assertEquals(warnings, []);
 });
 
 /**

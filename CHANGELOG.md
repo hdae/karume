@@ -21,7 +21,18 @@ measurements in `docs/research/`.
   runs that option as `"f32"` and warns once per device, instead of failing at construction with an `ExecutionError`;
   its kernels, pipeline keys and output are those of a Session given `"f32"`. The refusals do not move:
   `linearCompute: "f16"` on int8 or int4 weights and f16 attention on the states form fail on every device, with the
-  same error. `@karume/models` still refuses a shared `GpuContext` without `shader-f16` for a preset that asks for f16.
+  same error.
+- `@karume/models`: a preset's `gpuFeatures` is a request, not a requirement. A load given a shared `GpuContext`
+  without `shader-f16`, for a preset or explicit settings that compute in f16, no longer fails at admission ("requires
+  shader-f16, but it is not enabled on the passed GpuContext"): admission tells the switch once per device, before
+  any weight part is fetched — the runtime's warning, which says how to re-acquire (`acquireGpu({ shaderF16: true })`)
+  — and the load runs that compute as `"f32"`. A device the pipeline acquires itself asks for
+  `acquireGpu({ shaderF16: "available" })`, so an adapter without the feature, or whose feature misses its
+  known-answer run, gives a device without it instead of a `GpuFeatureError`; the switch is told right after the
+  acquisition. A preset that declares `shaderF16` with nothing that needs it loads on such a device silently. The
+  other switches of the same derivation are told at the same point (the int8 activations' emulated dot product on a
+  device without dp4a, which a load used to tell at its first a8 Session). The declared `requiredLimits` stay a
+  requirement: a GPU short of one is still refused before the weights are fetched.
 
 - `@karume/models`: the explicit numerics settings of Gemma 4 (`gemma.Pipeline`, `gemma4QatMobile.Pipeline`), Anima and
   Irodori move under one option, `session`, of the type `SessionSettings` (exported from the barrel): the eight numerics

@@ -13,7 +13,7 @@
  * — CLAUDE.md).
  */
 
-import type { SessionOptions } from "@karume/runtime";
+import { applyDeviceSwitches, type SessionOptions } from "@karume/runtime";
 import {
   type GpuFeaturesSpec,
   type LoadedManifest,
@@ -31,11 +31,7 @@ import {
 } from "./config.ts";
 import type { Assets, PipelineOptions } from "./pipeline.ts";
 import { settleAbort } from "../concurrency/abort.ts";
-import {
-  assertGpuFeaturesGranted,
-  assertRequiredLimitsSatisfied,
-  sessionGpuFeatures,
-} from "../session/gpu-features.ts";
+import { assertRequiredLimitsSatisfied, sessionGpuFeatures } from "../session/gpu-features.ts";
 import {
   receivingSessions,
   resolveSessionOptions,
@@ -482,13 +478,13 @@ export const admitIrodori = async (
     DIT_STEP_INPUTS[config.flowParameterization],
   );
 
-  // MUST: a missing capability of a shared GPU (feature / device limit) fails here — unlike the
-  // case where the pipeline acquires its own, there is no reason to wait for `acquireGpu`, and this
-  // is the only family check that knows before the weights are downloaded (the mapping between
-  // request and check is the one in `session/gpu-features.ts`, and the later checks call the same
-  // functions).
+  // MUST: a shared GPU is read here, before the weights are downloaded — unlike the case where the
+  // pipeline acquires its own, there is no reason to wait for `acquireGpu`. A feature it lacks
+  // switches the settings that need it, told here once per device (the runtime's device switches —
+  // the Sessions built on it later are silent); a device limit it falls short of fails (the later
+  // checks call the same functions).
   if (options.gpu !== undefined) {
-    assertGpuFeaturesGranted(gpuFeatures, options.gpu, `irodori.Pipeline: quant '${quantName}'`);
+    applyDeviceSwitches(options.gpu, ditSessionOptions);
     assertRequiredLimitsSatisfied(
       quant.requiredLimits,
       options.gpu.limits,

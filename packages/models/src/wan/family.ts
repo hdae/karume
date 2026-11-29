@@ -18,6 +18,7 @@
 
 import {
   acquireGpu,
+  applyDeviceSwitches,
   type GpuContext,
   type SessionDiagnostics,
   type SessionOptions,
@@ -43,7 +44,6 @@ import {
 } from "../session/options.ts";
 import {
   assertAcquiredGpuCapabilities,
-  assertGpuFeaturesGranted,
   assertRequiredLimitsBeforeDownload,
   assertRequiredLimitsSatisfied,
   sessionGpuFeatures,
@@ -572,10 +572,12 @@ const admitWan = async (
   );
   const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, sessionOptions);
 
-  // MUST: a shared GPU's missing capabilities (feature / device limit) fail here — the only family
-  // check that knows before the weights are downloaded (the later checks call the same functions).
+  // MUST: a shared GPU is read here, before the weights are downloaded. A feature it lacks switches
+  // the settings that need it, told here once per device (the runtime's device switches — the
+  // Sessions built on it later are silent); a device limit it falls short of fails (the later
+  // checks call the same functions).
   if (options.gpu !== undefined) {
-    assertGpuFeaturesGranted(gpuFeatures, options.gpu, `${spec.owner}: quant '${quantName}'`);
+    applyDeviceSwitches(options.gpu, sessionOptions);
     assertRequiredLimitsSatisfied(
       quant.requiredLimits,
       options.gpu.limits,
@@ -659,13 +661,12 @@ const buildWan = async (
     // `acquireGpu` await is a microtask, so yield to a macrotask here too (a cancellation task queued
     // during the wait has not run yet — the same as anima).
     await settleAbort(options.signal);
-    // Declared features can be requested only when the device is created (ADR 0028) — for a device
-    // acquired here this is the only check (a shared GPU is checked by {@link admitWan} with the same
-    // function).
-    // The features and limits of the GPU in hand — one helper for every family (the reasons are in
-    // its doc).
+    // Declared features can be requested only when the device is created (ADR 0028): the switches
+    // of a feature a device acquired here lacks are told now (a shared GPU's by {@link admitWan}
+    // with the same function). The switches and limits of the GPU in hand — one helper for every
+    // family (the reasons are in its doc).
     assertAcquiredGpuCapabilities(
-      gpuFeatures,
+      sessionOptions,
       admitted.quant.requiredLimits,
       gpu,
       `${spec.owner}: quant '${quantName}'`,

@@ -95,6 +95,7 @@
 
 import {
   acquireGpu,
+  applyDeviceSwitches,
   type GpuContext,
   type Session,
   type SessionDiagnostics,
@@ -128,7 +129,6 @@ import {
 import { createOperationChain } from "../concurrency/serial.ts";
 import {
   assertAcquiredGpuCapabilities,
-  assertGpuFeaturesGranted,
   assertRequiredLimitsBeforeDownload,
   assertRequiredLimitsSatisfied,
   sessionGpuFeatures,
@@ -522,16 +522,12 @@ const admitDepthAnything = (
   assertStaticDim(depth, PIXEL_VALUES, 3, config.imageWidth, "imageWidth");
   assertDepthShape(depth, config, "depth map shape");
 
-  // MUST: a shared GPU's missing capability (feature / device limit) fails here — unlike acquiring
-  // our own, there is no reason to wait for `acquireGpu`, and this is the only family check that
-  // knows before the weights are downloaded (the mapping between request and check is the one
-  // function in `session/gpu-features.ts`, and the later check calls the same function).
+  // MUST: a shared GPU is read here, before the weights are downloaded — unlike acquiring our own,
+  // there is no reason to wait for `acquireGpu`. A feature it lacks switches the settings that need
+  // it, told here once per device (the runtime's device switches — the Session built on it later is
+  // silent); a device limit it falls short of fails (the later check calls the same functions).
   if (options.gpu !== undefined) {
-    assertGpuFeaturesGranted(
-      gpuFeatures,
-      options.gpu,
-      `depthAnything.Pipeline: quant '${quantName}'`,
-    );
+    applyDeviceSwitches(options.gpu, sessionOptions);
     assertRequiredLimitsSatisfied(
       quant.requiredLimits,
       options.gpu.limits,
@@ -566,10 +562,10 @@ const depthAnythingLoad = (
  * Builds the execution state from the materials that passed admission (GPU acquisition and Session
  * construction only).
  *
- * MUST: the only checks allowed after GPU acquisition are GPU capabilities (the shader-f16 feature
- * — ADR 0028 / device limits — ADR 0089 decision 5). After acquisition this function checks only
- * features; limits are checked by {@link admitDepthAnything} for a shared GPU, and for a device
- * acquired here by `assertRequiredLimits` right after acquisition.
+ * MUST: the only steps allowed after GPU acquisition read GPU capabilities (the switches of a
+ * missing feature — ADR 0028 / device limits — ADR 0089 decision 5), through
+ * `assertAcquiredGpuCapabilities` right after acquisition ({@link admitDepthAnything} does the same
+ * for a shared GPU).
  */
 const openDepthAnythingState = async (
   admitted: DepthAnythingAdmission,
@@ -580,17 +576,16 @@ const openDepthAnythingState = async (
   // The supplier is **the same one** admission saw (`open` only looks up components already
   // opened).
   const depth = open(DEPTH);
-  // MUST: declared features can only be requested at device creation (ADR 0028). A shared GPU
-  // cannot be asked for them, so the missing capability is named and fails (a shared GPU was
-  // already checked by {@link admitDepthAnything} through the same function, but for a device
-  // acquired here this is the only check).
+  // Declared features can only be requested at device creation (ADR 0028): a device acquired here
+  // asks for them where they work, and the switches of a feature it lacks are told right after
+  // acquisition ({@link admitDepthAnything} tells a shared GPU's with the same function).
   const gpu = options.gpu ?? (await acquireGpu(toAcquireGpuOptions(gpuFeatures)));
   const ownsGpu = options.gpu === undefined;
   try {
-    // The features and limits of the GPU in hand — one helper for every family (the reasons are in
+    // The switches and limits of the GPU in hand — one helper for every family (the reasons are in
     // its doc).
     assertAcquiredGpuCapabilities(
-      gpuFeatures,
+      sessionOptions,
       quant.requiredLimits,
       gpu,
       `depthAnything.Pipeline: quant '${quantName}'`,

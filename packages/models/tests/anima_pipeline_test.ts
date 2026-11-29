@@ -43,7 +43,7 @@ import {
   assertThrows,
 } from "@std/assert";
 import { parseManifest } from "@karume/hub";
-import type { Session, SessionOptions } from "@karume/runtime";
+import { deviceFacts, deviceSwitches, type Session, type SessionOptions } from "@karume/runtime";
 import { GELU_MUL_RULE } from "@karume/candidate-rules";
 import { SAMPLER_TYPES, VAE_RMS_SILU_RULE } from "../anima.ts";
 import { assertAnimaSamplerType } from "../src/anima/config.ts";
@@ -70,6 +70,7 @@ import { parseIrDeclarationValue } from "@karume/runtime";
 import { type DumpTensor, writeSafetensors } from "./helpers/safetensors-write.ts";
 import { PreparedModel } from "../../runtime/src/runtime/executor.ts";
 import { fakeDevice, fakeGpuContext } from "../../runtime/tests/helpers/fake-gpu.ts";
+import { capturedWarnings } from "./helpers/captured-warnings.ts";
 
 /**
  * This series' weight components (the same four as `COMPONENT_KEYS` in `src/anima/pipeline.ts`).
@@ -442,20 +443,35 @@ test("fromAssets: an accepted explicit choice passes admission and gets to the a
   );
 });
 
-test("fromAssets: when the shared GPU lacks the explicit f16 compute, it fails by name before touching the assets", async () => {
-  // The quant declaration does not require shader-f16. The requirement is derived from the
-  // effective settings (no silent fallback to f32, and no deferring it to Session construction
-  // after the weights are uploaded).
+/**
+ * The quant declaration does not ask for shader-f16; the explicit f16 compute does. On a shared GPU
+ * without the feature, admission tells the switch once — the runtime's own text, with the way to
+ * re-acquire — and the load goes on to the asset stage, as the accepted choice above does (the
+ * specification changed from a refusal naming shader-f16 before the assets). Fault: keep the
+ * refusal — the load rejects at admission; tell nothing at admission — no warning.
+ */
+test("fromAssets: when the shared GPU lacks shader-f16, the explicit f16 compute is told once and the load gets to the asset stage", async () => {
   const manifest = parseManifest(manifestText());
-  await assertRejects(
-    () =>
-      Pipeline.fromAssets(
-        { manifest, assets: emptyAssets },
-        { gpu: fakeGpuContext(fakeDevice()), session: { linearCompute: "f16" } },
-      ),
-    Error,
-    "shader-f16",
+  const gpu = fakeGpuContext(fakeDevice());
+  const warnings = await capturedWarnings(() =>
+    assertRejects(
+      () =>
+        Pipeline.fromAssets(
+          { manifest, assets: PLACED_COMPONENTS },
+          { gpu, session: { linearCompute: "f16" } },
+        ),
+      Error,
+      "asset 'tokenizer' is missing",
+    ),
   );
+  assertEquals(
+    warnings.map(({ message }) => message),
+    deviceSwitches({ linearCompute: "f16" }, deviceFacts(gpu)).switches.map(
+      ({ message }) => message,
+    ),
+  );
+  assertEquals(warnings.length, 1);
+  assertStringIncludes(warnings[0].message, "acquireGpu({ shaderF16: true })");
 });
 
 // ---- The DiT residency construction option (ADR 0112) ------------------------------------------

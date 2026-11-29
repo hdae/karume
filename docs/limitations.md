@@ -2356,12 +2356,13 @@ not a single hang was observed ([research 2026-08-16](research/2026-08-16-device
 would leave finish, use reservations, staging and the section lock stranded, so if a permanent pending is observed there, a wrapper that
 races it against the loss is to be added.
 
-## The GPU fit check before download covers the features and limits the quant declares (it does not look at totals or free memory)
+## The GPU fit check before download covers the limits the quant declares (it does not look at totals or free memory)
 
 Of the GPU prerequisites a quant declares, what is compared before fetching the weight parts (family admission) is
-`gpuFeatures` plus the features that need an effective setting (f16 compute → shader-f16 — `sessionGpuFeatures`, all families —
-ADR 0111 addendum 2026-09-26) (only on the path given a shared GPU — the path that acquires its own device passes them to `acquireGpu`
-as a requirement) and `requiredLimits` (ADR 0089 decision 5, wired on 2026-09-01). The limits are compared against
+`requiredLimits` (ADR 0089 decision 5, wired on 2026-09-01). `gpuFeatures`, with the features an effective setting needs
+(f16 compute → shader-f16 — `sessionGpuFeatures`, all families), is a request, not part of the fit: a device without one
+runs those settings on the runtime's defined path, told once per device — at admission for a shared GPU
+([spec](spec/numerics.md#what-a-device-switches)). The limits are compared against
 `GpuContext.limits` for a shared GPU, and for the path that acquires its own, against the adapter values read just before
 (`readAdapterLimits` — the adapter is read and discarded). The remaining limits:
 

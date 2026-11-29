@@ -60,6 +60,7 @@
 
 import {
   acquireGpu,
+  applyDeviceSwitches,
   fitsHeadroom,
   type GpuContext,
   type ResidentTensor,
@@ -118,7 +119,6 @@ import { settleAbort } from "../concurrency/abort.ts";
 import { createOperationChain } from "../concurrency/serial.ts";
 import {
   assertAcquiredGpuCapabilities,
-  assertGpuFeaturesGranted,
   assertRequiredLimitsBeforeDownload,
   assertRequiredLimitsSatisfied,
   sessionGpuFeatures,
@@ -479,9 +479,10 @@ export type PipelineOptions = {
    * refused; invalid values and combinations (`attentionCompute: "f16"` with
    * `attentionScoreStorage: "f16"`) too, each as a `ModelInputError` (ADR 0107). Which values a
    * preset accepts is answered by {@link Pipeline.sessionSettingChoices} without a GPU. An f16
-   * compute (`linearCompute` / `attentionCompute: "f16"`) needs the device's shader-f16; a GPU
-   * acquired internally gets the request added, and a shared GPU (`gpu`) without it fails before
-   * the weights are fetched.
+   * compute (`linearCompute` / `attentionCompute: "f16"`) runs as requested on a device with
+   * shader-f16; a GPU acquired internally asks for it where the adapter has it, and on a device
+   * without it (a shared `gpu` among them) the f16 compute runs as f32, told once per device —
+   * for a shared GPU before the weights are fetched.
    *
    * A setting given as an option of its own beside `session` (refused naming `session.<key>`), a
    * `session` that is not a plain object, and a key of it that is not a setting are refused as a
@@ -1413,13 +1414,13 @@ export class Pipeline {
         ? DEFAULT_ANIMA_RESIDENCY
         : assertAnimaResidency(options.residency, "anima.Pipeline: residency");
 
-    // MUST: a shared GPU's missing capabilities (feature / device limit) fail in this hook — unlike
-    // acquiring a GPU internally there is no reason to wait for `acquireGpu`, and this is the only
-    // family check that knows before the weights are downloaded (the mapping between request and
-    // check is the single one in `session/gpu-features.ts`, and the later checks call the same
-    // function).
+    // MUST: a shared GPU is read in this hook, before the weights are downloaded — unlike acquiring
+    // a GPU internally there is no reason to wait for `acquireGpu`. A feature it lacks switches the
+    // settings that need it, told here once per device (the runtime's device switches — the
+    // Sessions built on it later are silent); a device limit it falls short of fails (the later
+    // checks call the same functions).
     if (options.gpu !== undefined) {
-      assertGpuFeaturesGranted(gpuFeatures, options.gpu, `anima.Pipeline: quant '${quantName}'`);
+      applyDeviceSwitches(options.gpu, sessionOptions);
       assertRequiredLimitsSatisfied(
         quant.requiredLimits,
         options.gpu.limits,
@@ -1491,11 +1492,9 @@ export class Pipeline {
 
     await settleAbort(options.signal);
 
-    // MUST: declared features can only be requested at device creation (ADR 0028). A shared GPU
-    // cannot be asked, so the missing capability fails here by name — passing would fail later at
-    // Session construction (or silently fall back to another path). {@link Pipeline.#admit}
-    // already checks a shared GPU with the same function, but for an internally acquired device
-    // this is the only check.
+    // Declared features can only be requested at device creation (ADR 0028): a device acquired here
+    // asks for them where they work, and the switches of a feature it lacks are told right after
+    // acquisition ({@link Pipeline.#admit} tells a shared GPU's with the same function).
     const gpu = options.gpu ?? (await acquireGpu(toAcquireGpuOptions(gpuFeatures)));
     const ownsGpu = options.gpu === undefined;
     try {
@@ -1505,10 +1504,10 @@ export class Pipeline {
       // resolves as a microtask continuation, so an abort task queued by a click during the wait
       // has not run yet.
       await settleAbort(options.signal);
-      // The features and limits of the GPU in hand — one helper for every family (the reasons are in
-      // its doc).
+      // The switches and limits of the GPU in hand — one helper for every family (the reasons are
+      // in its doc).
       assertAcquiredGpuCapabilities(
-        gpuFeatures,
+        sessionOptions,
         quant.requiredLimits,
         gpu,
         `anima.Pipeline: quant '${quantName}'`,
@@ -1549,7 +1548,7 @@ export class Pipeline {
    *   is the models side's responsibility; ADR 0038 §1)
    * - hand-written schema validation of `pipelineConfig` (unknown keys fail loudly too)
    * - the **explicit mapping** of the quant's `session` → runtime `SessionOptions` and interpreting
-   *   `gpuFeatures`
+   *   `gpuFeatures` (a request)
    * - `openContainer` for every weight / the rope base table / interpreting the two tokenizers
    *
    * Weight component keys are **accepted in both forms** — the single-form `krm` bytes
@@ -1562,8 +1561,9 @@ export class Pipeline {
    * MUST: manifest contract violations and **asset parsing** fail **before acquiring the GPU** (the
    * same order as the other families). Out of order, in an environment without a GPU they turn into
    * another exception and the reader never learns "what was wrong". The only checks allowed after
-   * acquiring the GPU are its capabilities — features (shader-f16 — ADR 0028) and the limits of an
-   * internally acquired device (ADR 0089 decision 5 — `#admit` checks a shared GPU).
+   * acquiring the GPU read its capabilities — the switches of a missing feature (shader-f16 — ADR
+   * 0028) and the limits of an internally acquired device (ADR 0089 decision 5 — `#admit` reads a
+   * shared GPU's).
    * MUST: open no Session at all (the VRAM MUST — module doc).
    *
    * NOTE: each step is indivisible (there is no way to fold a 3.7GiB component midway), so the
