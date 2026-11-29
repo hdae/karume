@@ -307,3 +307,40 @@ describe("the query and a load agree on Gemma's gate rule", () => {
     },
   );
 });
+
+/** Writes into every object and array reachable from `value`: each field replaced, one key added. */
+const mutateEverything = (value: unknown): void => {
+  if (typeof value !== "object" || value === null) return;
+  for (const key of Object.keys(value)) {
+    const field: unknown = Reflect.get(value, key);
+    mutateEverything(field);
+    if (typeof field !== "object" || field === null) Reflect.set(value, key, "mutated");
+  }
+  if (Array.isArray(value)) value.push("mutated");
+  else Reflect.set(value, "mutated", true);
+};
+
+/**
+ * An answer shares nothing with the family's module state: Wan's VAE decoders receive the settings
+ * through a route of their own (`["convCompute"]`), and editing an answer leaves the next query's as
+ * it was. Fault: hand out the route itself — the second answer lists the edited route.
+ */
+describe("an answer edited by the caller changes no later answer", () => {
+  const mirror = "karume-wan2.2";
+  it.skipIf(MANIFESTS.get(mirror) === undefined)(mirror, async () => {
+    const { source } = recordingMirror(new URL(`${mirror}/`, MODELS_ROOT));
+    const ask = () =>
+      wan.Ti2vPipeline.sessionSettingChoices(source, {
+        quant: "i8-a8-attn8-online-conv8",
+        textEncoder: "precomputed",
+      });
+    const first = await ask();
+    assert(
+      first.sessions.some(({ receives }) => receives !== "all"),
+      "no route of its own",
+    );
+    const pristine: unknown = JSON.parse(JSON.stringify(first));
+    mutateEverything(first);
+    assertEquals(await ask(), pristine);
+  });
+});

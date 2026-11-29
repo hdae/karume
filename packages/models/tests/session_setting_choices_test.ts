@@ -367,3 +367,37 @@ describe("every class's query refuses a caller's settings, before any request", 
   }
   it("covers the twelve classes", () => assertEquals(QUERIES.length, 12));
 });
+
+/** Writes into every object and array reachable from `value`: each field replaced, one key added. */
+const mutateEverything = (value: unknown): void => {
+  if (typeof value !== "object" || value === null) return;
+  for (const key of Object.keys(value)) {
+    const field: unknown = Reflect.get(value, key);
+    mutateEverything(field);
+    if (typeof field !== "object" || field === null) Reflect.set(value, key, "mutated");
+  }
+  if (Array.isArray(value)) value.push("mutated");
+  else Reflect.set(value, "mutated", true);
+};
+
+describe("an answer shares nothing mutable", () => {
+  /**
+   * An answer is read from the receivers' routes, the candidates' companions and the declaration;
+   * editing one answer reaches none of them. Fault: return the answer without the deep copy — the
+   * VAE's route, the declared level and the packed activations' companions change under the next
+   * query.
+   */
+  it("leaves a later answer, the routes and the declaration as they were when one answer is edited", () => {
+    const routes = JSON.stringify(RECEIVERS.map(({ receives }) => receives));
+    const declared: SessionSpec = { numerics: { level: "reorder" }, linearCompute: "a8" };
+    const ask = () =>
+      sessionSettingChoicesOf({ model: "m", quant: "q" }, { receivers: RECEIVERS, declared });
+    const first = ask();
+    const pristine: unknown = JSON.parse(JSON.stringify(first));
+    mutateEverything(first);
+    assert(JSON.stringify(first) !== JSON.stringify(pristine), "the edit changed nothing");
+    assertEquals(ask(), pristine);
+    assertEquals(JSON.stringify(RECEIVERS.map(({ receives }) => receives)), routes);
+    assertEquals(declared, { numerics: { level: "reorder" }, linearCompute: "a8" });
+  });
+});

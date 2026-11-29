@@ -274,13 +274,18 @@ const verdictOf = (
  * Which values of each setting the preset `model` / `quant` accepts on the Sessions its admission
  * judged (`judgement`). Plain data: every field is a string, a number, a boolean or an array or
  * object of them.
+ *
+ * MUST: the answer shares no object with anything else. Its parts are read from the family's routing
+ * table (`receives`), the candidates' companions and the manifest's declaration, so a caller that
+ * edited an answer would otherwise edit what later queries and loads read; the answer is a deep copy
+ * (`structuredClone`, which also fails loudly on anything that is not plain data).
  */
 export const sessionSettingChoicesOf = (
   preset: { readonly model: string; readonly quant: string },
   judgement: SettingsJudgement,
 ): SessionSettingChoices => {
   const judge = rememberedJudgements();
-  return {
+  return structuredClone({
     model: preset.model,
     quant: preset.quant,
     declared: toSessionOptions(judgement.declared),
@@ -297,5 +302,5 @@ export const sessionSettingChoicesOf = (
           verdictOf(judgement, judge, key, candidate, index === 0),
         ),
       })),
-  };
+  });
 };

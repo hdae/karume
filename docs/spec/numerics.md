@@ -239,7 +239,8 @@ each setting the graphs of one preset take: `sessionSettingChoices(ref, options)
   class without a `session` option the verdict is what the preset's graphs take: the class has no option to pass a
   setting through, so no load of it is given one, and the answer describes what its presets run and what their graphs
   could take.
-- **The answer** (`SessionSettingChoices`, plain data): the preset (`model`, `quant`); its declaration as settings
+- **The answer** (`SessionSettingChoices`, plain data, a fresh copy that shares no object with the family's tables or
+  another answer — editing it changes no later query or load): the preset (`model`, `quant`); its declaration as settings
   (`declared`, the declared `numerics` among them); the receiving Sessions of the load (`sessions`: role, the settings each
   receives, the role it borrows weights from — `SessionSettingReceiver`); and, for each setting but `numerics` that one of
   them receives (`SessionSettingChoice`: the key and its values), every value of the runtime's vocabulary
