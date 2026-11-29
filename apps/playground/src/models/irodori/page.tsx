@@ -1136,7 +1136,7 @@ const RecordTable = ({ record }: { record: IrodoriRecord }) => {
         ? "—"
         : `${record.ditLinearDispatches.i8a8} i8a8 · ${record.ditLinearDispatches.other} other (last dit run)${
             record.linearComputeResolved === "a8" && record.ditLinearDispatches.i8a8 === 0
-              ? " — a8 was asked for, but no linear ran int8 (float weights take the f32 path)"
+              ? " — a8 was asked for, but no linear ran int8"
               : ""
           }`,
     ],

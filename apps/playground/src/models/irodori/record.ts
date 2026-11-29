@@ -151,8 +151,8 @@ export type IrodoriRecord = RecordEnvironment & {
   readonly linearComputeResolved: LinearCompute;
   /**
    * Linear dispatches of the `dit` component's last run (one forward on the host loop, the batch on
-   * the resident loop); null when no `dit` diagnostics came. `a8` asked for with `i8a8: 0` = float
-   * weights, which the runtime sends to the f32 path.
+   * the resident loop); null when no `dit` diagnostics came. `a8` asked for with `i8a8: 0` = no
+   * linear of the run took the int8 path (a load refuses `a8` on a preset where no op takes it).
    */
   readonly ditLinearDispatches: LinearDispatches | null;
   readonly request: RecordRequest;
