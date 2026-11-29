@@ -1255,6 +1255,7 @@ export class Pipeline {
         : { onRunDiagnostics: options.onRunDiagnostics }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(options.linearCompute === undefined ? {} : { linearCompute: options.linearCompute }),
+      ...(options.numerics === undefined ? {} : { numerics: options.numerics }),
       ...(options.attentionCompute === undefined
         ? {}
         : { attentionCompute: options.attentionCompute }),

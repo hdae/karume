@@ -772,6 +772,62 @@ test("admitIrodori: an explicit numeric requirement is accepted (a level demands
   );
 });
 
+test("fromPretrained: an explicit numeric requirement reaches admission (an invalid level is a ModelInputError before any weight part is fetched)", async () => {
+  // The 9 graphs pass every check, so the only way to this refusal is the explicit value reaching
+  // admission; were it dropped on the way, the load would go on to the tokenizer and fail otherwise.
+  const specs = graphSpecs();
+  let weights: Record<string, unknown> = {};
+  let files: (readonly [string, Uint8Array<ArrayBuffer>])[] = [];
+  const descriptors = new Set([MANIFEST_PATH]);
+  for (const name of COMPONENTS) {
+    const input =
+      name === "dit_context" ? contextInput(contextSpec()) : tensorlessInput(name, specs[name]);
+    const served = await serveContainer(`${name}/model.f32`, input);
+    weights = { ...weights, [name]: { f32: served.entry } };
+    files = [...files, ...served.files];
+    descriptors.add(served.parts[0].path);
+  }
+  const mock = serveRepos([
+    {
+      repo: REPO,
+      models: {
+        test: {
+          pipeline: "irodori/1",
+          weights,
+          assets: { tokenizer: { ...FILE, path: "tokenizer.json" } },
+          quants: {
+            f32: {
+              weights: Object.fromEntries(COMPONENTS.map((name) => [name, "f32"])),
+              session: {},
+            },
+          },
+          defaultQuant: "f32",
+          pipelineConfig: CONFIG,
+        },
+      },
+      files,
+    },
+  ]);
+  await assertRejects(
+    () =>
+      Pipeline.fromPretrained(
+        { repo: REPO, revision: SHA, hubUrl: HUB_URL },
+        {
+          fetch: mock.fetch,
+          caches: new MemoryCacheStorage(),
+          ...optionsWith("numerics", { level: "fastest" }),
+        },
+      ),
+    ModelInputError,
+    "options.numerics.level",
+  );
+  // The manifest and part 0 of the components only (the tokenizer was not reached either).
+  assertEquals(
+    mock.paths.filter((path) => !descriptors.has(path)),
+    [],
+  );
+});
+
 test("admitIrodori: an explicit f16 the shared GPU does not support fails by name before acquiring the GPU", async () => {
   // The quant declaration does not require shader-f16. The requirement is derived from the
   // effective settings (it neither falls back to f32 silently nor waits until the Session build

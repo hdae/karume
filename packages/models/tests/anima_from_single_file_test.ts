@@ -20,6 +20,8 @@
 //    map and descriptors only). Each case says which fault it injects.
 //  ③ The abort signal at a boundary of the single-file steps.
 //  ④ `retainConverted` reaches the converting source of every component from the file.
+//  ⑤ An explicit `numerics` reaches the transformer's Session through fromPretrained and
+//    fromSingleFile alike.
 // The real files are converted on a GPU in `packages/e2e/tests/e2e_anima_from_single_file_test.ts`.
 
 import { describe, it, vi } from "vite-plus/test";
@@ -39,7 +41,12 @@ import {
 } from "@karume/runtime";
 import { ConvertError, NAME_MAP_FORMAT, openConvertingSource } from "@karume/convert";
 import { SafetensorsError } from "@karume/safetensors";
-import { ModelInputError, Pipeline, type SingleFileSource } from "../anima.ts";
+import {
+  type FromPretrainedOptions,
+  ModelInputError,
+  Pipeline,
+  type SingleFileSource,
+} from "../anima.ts";
 import type {
   AssetInput,
   EncodingInput,
@@ -1365,4 +1372,28 @@ describe("fromSingleFile with retainConverted", () => {
     );
     assertEquals([mock.paths, reads], [[], []]);
   });
+});
+
+// ---- ⑤ An explicit execution setting on the distribution's load paths -----------------------
+
+describe("an explicit numerics reaches the transformer's Session", () => {
+  const loads: readonly (readonly [
+    string,
+    (ref: HubRepoRef, options: FromPretrainedOptions) => Promise<Pipeline>,
+  ])[] = [
+    ["fromPretrained", (ref, options) => Pipeline.fromPretrained(ref, options)],
+    [
+      "fromSingleFile",
+      (ref, options) => Pipeline.fromSingleFile(fileOf(singleFileTensors()).file, ref, options),
+    ],
+  ];
+  for (const [path, load] of loads) {
+    it(`through ${path}, composed with the quant's (empty) declaration`, async () => {
+      const { ref, options } = await serve();
+      await using pipeline = await load(ref, { ...options, numerics: { level: "reorder" } });
+      assertEquals((await stageSessionOptions(pipeline)).transformer, {
+        numerics: { level: "reorder" },
+      });
+    });
+  }
 });

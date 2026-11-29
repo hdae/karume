@@ -1062,6 +1062,7 @@ export class Pipeline {
         : { onRunDiagnostics: options.onRunDiagnostics }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(options.linearCompute === undefined ? {} : { linearCompute: options.linearCompute }),
+      ...(options.numerics === undefined ? {} : { numerics: options.numerics }),
     };
     // The family checks run in the admission hook (before the weight parts are fetched —
     // `hub/components.ts`).
