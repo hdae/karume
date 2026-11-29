@@ -31,6 +31,7 @@ import type {
   FromPretrainedComponentOptions,
   FromPretrainedHubOptions,
   gemma,
+  GpuFeatureName,
   Rgb8Image,
   SessionSettingChoice,
   SessionSettingChoices,
@@ -132,13 +133,15 @@ test("barrel: the shared types are exported flat", () => {
   const gemmaSession: gemma.PipelineOptions["session"] = settings;
   assertEquals(gemmaSession, { linearCompute: "a8" });
   // The answer of `sessionSettingChoices` is typed from the barrel (that it is plain data is held on
-  // real answers by `packages/e2e/tests/e2e_session_setting_choices_test.ts`).
+  // real answers by `packages/e2e/tests/e2e_session_setting_choices_test.ts`), the names of the
+  // device features a value requires included.
+  const feature: GpuFeatureName = "shader-f16";
   const verdict: SessionSettingVerdict = {
     value: "a8",
     accepted: true,
     places: [{ role: "model", count: 1 }],
     judgedWith: {},
-    requiresFeatures: [],
+    requiresFeatures: [feature],
   };
   const setting: SessionSettingChoice = { key: "linearCompute", values: [verdict] };
   const receiver: SessionSettingReceiver = { role: "model", receives: "all" };

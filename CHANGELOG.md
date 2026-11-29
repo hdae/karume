@@ -180,9 +180,9 @@ measurements in `docs/research/`.
   `speculative` and `vision`, EmbeddingGemma's `vision` and `audio`, Wan's `textEncoder`), `components` and the fetch
   knobs (each family's `SessionSettingChoicesOptions`, over the shared `SessionSettingChoicesFetchOptions`); `session`
   and the settings themselves are refused with a `ModelInputError` (the query judges the declaration with one setting at
-  a time). The answer,
-  plain data (`SessionSettingChoices`, `SessionSettingReceiver`, `SessionSettingChoice`, `SessionSettingVerdict`),
-  names the preset, its declaration and the receiving Sessions, and for each setting but `numerics` and each value of
+  a time). The answer, plain data (`SessionSettingChoices`, `SessionSettingReceiver`, `SessionSettingChoice`,
+  `SessionSettingVerdict`, and `GpuFeatureName` for the features a value requires), names the preset, its declaration
+  and the receiving Sessions, and for each setting but `numerics` and each value of
   the runtime's vocabulary the verdict of the declaration with that one setting set — accepted, or refused with the text
   admission gives —, the places per Session, the settings a value is judged with (`attentionScoreStorage: "none"` with
   `attentionCompute: "a8"`; the packed activations with linear at `reorder`), and the device features its composed

@@ -77,6 +77,11 @@ export type {
   SessionSettingVerdict,
 } from "./src/session/setting-choices.ts";
 /**
+ * The WebGPU names of the device features a value's settings can require
+ * (`SessionSettingVerdict.requiresFeatures`: `"shader-f16"`).
+ */
+export type { GpuFeatureName } from "./src/session/gpu-features.ts";
+/**
  * The fetch options every family's `SessionSettingChoicesOptions` shares (the fetch-layer knobs of
  * `fromPretrained` without `onProgress`, the component replacement and `signal`).
  */
