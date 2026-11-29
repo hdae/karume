@@ -53,6 +53,36 @@ const ATTENTION_COMPUTES: Readonly<Record<ComputePrecision, true>> = {
 const SCORE_STORAGES: Readonly<Record<ScoreStorage, true>> = { f32: true, f16: true, none: true };
 const FULL_STATE_STORAGES: Readonly<Record<StateStorage, true>> = { f32: true, f16: true };
 
+/** The values of an accepted set, in its order (a frozen array). */
+const valuesOf = <V extends string>(accepted: Readonly<Record<V, true>>): readonly V[] =>
+  Object.freeze(
+    Object.keys(accepted).filter((value): value is V => Object.hasOwn(accepted, value)),
+  );
+
+/**
+ * The values each string-valued named approximation of {@link SessionOptions} accepts, the
+ * reference value (the runtime default an omitted field reads as) first: a read-only view of the
+ * accepted sets {@link sessionOptionsViolation} checks, for upper layers that check or list them.
+ * The two boolean options (`packedStaticQuantize`, `integerGemv`) take `false` (the reference value)
+ * and `true`.
+ *
+ * MUST: derived from the accepted sets, never written as a second list — a value the runtime gains
+ * reaches every layer that reads this view.
+ */
+export const SESSION_OPTION_VALUES: {
+  readonly linearCompute: readonly NonNullable<SessionOptions["linearCompute"]>[];
+  readonly convCompute: readonly NonNullable<SessionOptions["convCompute"]>[];
+  readonly attentionCompute: readonly ComputePrecision[];
+  readonly attentionScoreStorage: readonly ScoreStorage[];
+  readonly fullStateStorage: readonly StateStorage[];
+} = /* @__PURE__ */ Object.freeze({
+  linearCompute: /* @__PURE__ */ valuesOf(LINEAR_COMPUTES),
+  convCompute: /* @__PURE__ */ valuesOf(CONV_COMPUTES),
+  attentionCompute: /* @__PURE__ */ valuesOf(ATTENTION_COMPUTES),
+  attentionScoreStorage: /* @__PURE__ */ valuesOf(SCORE_STORAGES),
+  fullStateStorage: /* @__PURE__ */ valuesOf(FULL_STATE_STORAGES),
+});
+
 /**
  * Checks the spelling of the execution knobs at the entry of `Session.build` in
  * {@link "./executor.ts"}.

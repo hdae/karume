@@ -11,7 +11,8 @@
 
 import { assert, assertEquals } from "@std/assert";
 import { describe, it } from "vite-plus/test";
-import { type SessionOptions, sessionOptionsViolation } from "../mod.ts";
+import { SESSION_OPTION_VALUES, type SessionOptions, sessionOptionsViolation } from "../mod.ts";
+import { executionKnobDefaults } from "../src/runtime/session-options-check.ts";
 import { REORDER_STRATEGIES } from "../src/runtime/session-types.ts";
 
 /**
@@ -183,5 +184,38 @@ describe("sessionOptionsViolation", () => {
     // @karume/models). Turning null into a rejection here would move construction's accepted set —
     // that change shows up in this test.
     assertEquals(sessionOptionsViolation(withValue("linearCompute", null)), undefined);
+  });
+});
+
+describe("SESSION_OPTION_VALUES", () => {
+  /**
+   * The view is the accepted sets themselves: every value it lists passes, a value it leaves out is
+   * refused, and the first one is what an omitted field reads as. Fault: list a value the check does
+   * not accept, or put a non-reference value first — the case goes red.
+   */
+  it("lists exactly the values sessionOptionsViolation accepts, the reference value first", () => {
+    const defaults = executionKnobDefaults({});
+    // A listed value may still need another option beside it (`attentionScoreStorage: "none"`
+    // needs the a8 attention); what the view pins is the accepted set of the spelling check.
+    const outsideTheSet = (key: string, value: unknown): boolean =>
+      sessionOptionsViolation(withValue(key, value))?.includes("outside the accepted set") === true;
+    for (const [key, values] of Object.entries(SESSION_OPTION_VALUES)) {
+      assert(values.length > 1, key);
+      for (const value of values) assert(!outsideTheSet(key, value), `${key} ${value}`);
+      assert(outsideTheSet(key, "bogus"), key);
+      assertEquals(values[0], Object.entries(defaults).find(([name]) => name === key)?.[1], key);
+    }
+    assertEquals(Object.keys(SESSION_OPTION_VALUES), [
+      "linearCompute",
+      "convCompute",
+      "attentionCompute",
+      "attentionScoreStorage",
+      "fullStateStorage",
+    ]);
+  });
+
+  it("is frozen (a caller cannot widen what the runtime accepts)", () => {
+    assert(Object.isFrozen(SESSION_OPTION_VALUES));
+    for (const values of Object.values(SESSION_OPTION_VALUES)) assert(Object.isFrozen(values));
   });
 });

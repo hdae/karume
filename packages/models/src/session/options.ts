@@ -26,6 +26,7 @@ import type { SessionSpec } from "@karume/hub";
 import {
   type OptionApplicability,
   planWeightResidency,
+  SESSION_OPTION_VALUES,
   type SessionOptions,
   sessionOptionApplicability,
   sessionOptionsViolation,
@@ -167,23 +168,13 @@ export const toSessionOptions = (spec: SessionSpec): SessionOptions => writeOpti
 export const sessionSpecOptions = (source: SessionOverrides): SessionOptions =>
   writeOptions(source);
 
-/** Accepted set of strings (`Record<union, true>` — when the union gains a value, the omission turns red in type checking). */
-const isOneOf = (accepted: Readonly<Record<string, true>>, value: unknown): boolean =>
-  typeof value === "string" && Object.hasOwn(accepted, value);
-
-const LINEAR_COMPUTES: Readonly<Record<NonNullable<SessionOptions["linearCompute"]>, true>> = {
-  f32: true,
-  a8: true,
-  f16: true,
-};
-const CONV_COMPUTES: Readonly<Record<NonNullable<SessionOptions["convCompute"]>, true>> = {
-  f32: true,
-  a8: true,
-};
-const ATTENTION_COMPUTES: Readonly<Record<NonNullable<SessionOptions["attentionCompute"]>, true>> =
-  { f32: true, f16: true, a8: true };
-const SCORE_STORAGES: Readonly<Record<NonNullable<SessionOptions["attentionScoreStorage"]>, true>> =
-  { f32: true, f16: true, none: true };
+/**
+ * Whether `value` is one of `accepted` — the runtime's accepted values of the option
+ * (`SESSION_OPTION_VALUES`, read rather than copied, so a value the runtime gains is accepted here
+ * too).
+ */
+const isOneOf = (accepted: readonly string[], value: unknown): boolean =>
+  typeof value === "string" && accepted.includes(value);
 
 /**
  * The value-range check of one field (passes when the field is absent).
@@ -202,19 +193,21 @@ const VALUE_GATES: {
   // included (only `undefined` is "not given" there), so no range is repeated here.
   numerics: () => undefined,
   linearCompute: ({ linearCompute }) =>
-    linearCompute === undefined || isOneOf(LINEAR_COMPUTES, linearCompute)
+    linearCompute === undefined || isOneOf(SESSION_OPTION_VALUES.linearCompute, linearCompute)
       ? undefined
       : "linearCompute is invalid",
   convCompute: ({ convCompute }) =>
-    convCompute === undefined || isOneOf(CONV_COMPUTES, convCompute)
+    convCompute === undefined || isOneOf(SESSION_OPTION_VALUES.convCompute, convCompute)
       ? undefined
       : "convCompute is invalid",
   attentionCompute: ({ attentionCompute }) =>
-    attentionCompute === undefined || isOneOf(ATTENTION_COMPUTES, attentionCompute)
+    attentionCompute === undefined ||
+    isOneOf(SESSION_OPTION_VALUES.attentionCompute, attentionCompute)
       ? undefined
       : "attentionCompute is invalid",
   attentionScoreStorage: ({ attentionScoreStorage }) =>
-    attentionScoreStorage === undefined || isOneOf(SCORE_STORAGES, attentionScoreStorage)
+    attentionScoreStorage === undefined ||
+    isOneOf(SESSION_OPTION_VALUES.attentionScoreStorage, attentionScoreStorage)
       ? undefined
       : "attentionScoreStorage is invalid",
   packedStaticQuantize: ({ packedStaticQuantize }) =>

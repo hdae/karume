@@ -335,6 +335,10 @@
         "kind": "class"
       },
       {
+        "name": "SESSION_OPTION_VALUES",
+        "kind": "variable"
+      },
+      {
         "name": "SafetensorsDtype",
         "kind": "typeAlias"
       },

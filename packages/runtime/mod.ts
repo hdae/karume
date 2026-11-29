@@ -212,6 +212,12 @@ export { DEFAULT_PLAN_BACKING_BUDGET_BYTES } from "./src/runtime/session-types.t
  */
 export { sessionOptionsViolation } from "./src/runtime/session-options-check.ts";
 /**
+ * The values each string-valued named approximation of `SessionOptions` accepts (`linearCompute`,
+ * `convCompute`, `attentionCompute`, `attentionScoreStorage`, `fullStateStorage`), the reference
+ * value first: a read-only view of the accepted sets {@link sessionOptionsViolation} checks.
+ */
+export { SESSION_OPTION_VALUES } from "./src/runtime/session-options-check.ts";
+/**
  * The numeric requirement of `SessionOptions.numerics`: the level each kind of op may run at
  * (`exact`: the reference kernel's bits on this device; `reorder`: another summation order inside
  * the op's band), for the whole model and per op kind.

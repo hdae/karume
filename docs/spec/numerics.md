@@ -93,7 +93,9 @@ Each is its own Session option. A level never turns one on.
 | `packedStaticQuantize` | boolean | `linear` at `reorder` and `linearCompute: "f32"` (it is a form of the parallel GEMV) |
 | `integerGemv` | boolean | `packedStaticQuantize: true` |
 
-A combination that breaks a requirement fails at Session construction.
+A combination that breaks a requirement fails at Session construction. The string values are exported as
+`SESSION_OPTION_VALUES` (`@karume/runtime`), the reference value first: the accepted sets the check reads, which
+`@karume/models` reads too (the manifest reader keeps its own lists — `@karume/hub` does not depend on the runtime).
 
 ## Fusions
 
