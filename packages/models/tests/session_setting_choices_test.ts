@@ -1,14 +1,13 @@
 // The per-preset query's core (`sessionSettingChoicesOf`): for every value of every setting, the
 // verdict of the preset's declaration with that one setting set — the same judgement admission
 // throws from, its refusal's text without the subject — with the places per receiving Session, the
-// settings a value needs beside it, and the device features it requires or uses when available.
+// settings a value needs beside it, and the device features it requires.
 // No GPU, no asset: fixture graphs merged in memory.
 
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { describe, it } from "vite-plus/test";
 import type { SessionSpec } from "@karume/hub";
 import { SESSION_OPTION_VALUES, sessionOptionsViolation } from "@karume/runtime";
-import { a8EmulationWarning } from "../../runtime/src/runtime/a8-emulation-warning.ts";
 import { mergeGraph } from "../../runtime/tests/helpers/merged-graph.ts";
 import type { DeclarationJson } from "../../runtime/tests/helpers/model-fixture.ts";
 import * as anima from "../anima.ts";
@@ -24,7 +23,6 @@ import * as siglip2 from "../siglip2.ts";
 import * as umt5 from "../umt5.ts";
 import * as wan from "../wan.ts";
 import { ModelInputError } from "../src/errors.ts";
-import { toAcquireGpuOptions } from "../src/session/gpu-features.ts";
 import {
   type ReceivingSession,
   resolveSessionOptions,
@@ -218,18 +216,10 @@ describe("sessionSettingChoicesOf", () => {
     assertEquals(verdictOf(choices, "attentionScoreStorage", "f16").judgedWith, {});
   });
 
-  it("names the device features a value requires and the ones it uses when available", () => {
+  it("names the device features a value requires", () => {
     assertEquals(verdictOf(choices, "linearCompute", "f16").requiresFeatures, ["shader-f16"]);
     assertEquals(verdictOf(choices, "attentionCompute", "f16").requiresFeatures, ["shader-f16"]);
     assertEquals(verdictOf(choices, "attentionScoreStorage", "f16").requiresFeatures, []);
-    assertEquals(verdictOf(choices, "attentionScoreStorage", "none").usesFeatures, [
-      "subgroups",
-      "packed_4x8_integer_dot_product",
-    ]);
-    assertEquals(verdictOf(choices, "linearCompute", "a8").usesFeatures, [
-      "packed_4x8_integer_dot_product",
-    ]);
-    assertEquals(verdictOf(choices, "linearCompute", "f32").usesFeatures, []);
   });
 
   it("leaves out a setting no Session of the load receives", () => {
@@ -290,38 +280,6 @@ describe("the candidates and the runtime's rules", () => {
         if (Object.keys(candidate.with).length > 0) {
           assert(sessionOptionsViolation(candidate.setting) !== undefined, cell);
         }
-      }
-    }
-  });
-
-  /**
-   * The features a value uses when available are the runtime's: the int8 dot product where the
-   * runtime warns of its emulation, subgroups where a device is acquired with them available.
-   */
-  it("names the integer dot product where the runtime warns of its emulation, and subgroups where acquisition asks for them", () => {
-    const choices = sessionSettingChoicesOf(
-      { model: "m", quant: "q" },
-      { receivers: RECEIVERS, declared: {} },
-    );
-    for (const { key, values } of choices.settings) {
-      for (const verdict of values) {
-        const settings = { ...verdict.judgedWith, ...settingOf(key, verdict.value) };
-        const emulated =
-          a8EmulationWarning(
-            settings.linearCompute ?? "f32",
-            settings.convCompute ?? "f32",
-            settings.attentionCompute ?? "f32",
-            new Set(),
-          ) !== undefined;
-        assertEquals(
-          verdict.usesFeatures.includes("packed_4x8_integer_dot_product"),
-          emulated,
-          `${key} ${String(verdict.value)}`,
-        );
-        assertEquals(
-          verdict.usesFeatures.includes("subgroups"),
-          toAcquireGpuOptions(undefined, settings).subgroups === "available",
-        );
       }
     }
   });

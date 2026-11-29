@@ -68,7 +68,7 @@ export type { SessionSettings } from "./src/session/options.ts";
  * accepts on the Sessions a load builds, from the manifest and part 0 alone (no GPU, no weight
  * part): the preset and its declaration, the receiving Sessions, and per setting and per value the
  * verdict (accepted, or admission's refusal), the places, the settings it is judged with and the
- * device features it requires or uses when available. Plain data.
+ * device features it requires. Plain data.
  */
 export type {
   SessionSettingChoices,

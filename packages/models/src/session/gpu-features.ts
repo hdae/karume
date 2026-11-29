@@ -61,7 +61,7 @@ type GpuFeatureEntry = {
   readonly declare: GpuFeaturesSpec;
 };
 
-const FEATURES: { readonly [K in keyof Required<GpuFeaturesSpec>]: GpuFeatureEntry } = {
+const FEATURES = {
   shaderF16: {
     wanted: (spec) => spec.shaderF16 === true,
     acquire: { shaderF16: true },
@@ -71,54 +71,19 @@ const FEATURES: { readonly [K in keyof Required<GpuFeaturesSpec>]: GpuFeatureEnt
     requiredBy: (options) => options.linearCompute === "f16" || options.attentionCompute === "f16",
     declare: { shaderF16: true },
   },
-};
+} as const satisfies { readonly [K in keyof Required<GpuFeaturesSpec>]: GpuFeatureEntry };
+
+/** The WebGPU names of the device features settings can require (the labels of {@link FEATURES}). */
+export type GpuFeatureName = (typeof FEATURES)[keyof typeof FEATURES]["label"];
 
 /**
  * The device features the settings `options` require (a Session refuses them on a device without
  * one — {@link FEATURES}), by their WebGPU names (`"shader-f16"` for an f16 compute).
  */
-export const requiredGpuFeatures = (options: SessionOptions): readonly string[] =>
+export const requiredGpuFeatures = (options: SessionOptions): readonly GpuFeatureName[] =>
   Object.values(FEATURES)
     .filter((feature) => feature.requiredBy(options))
     .map((feature) => feature.label);
-
-/**
- * The device features the kernels of a setting use when the device has them and do without
- * otherwise, with the same numbers: the subgroup form of the online attention
- * (`attentionScoreStorage: "none"`, its portable form without — ADR 0132 decision 5), requested
- * as available at acquisition ({@link toAcquireGpuOptions}); and the integer dot product of the
- * int8 activations (`"a8"` of `linearCompute` / `convCompute` / `attentionCompute`), the WGSL
- * language feature `packed_4x8_integer_dot_product`, emulated without it (the runtime warns once
- * per device) — a language feature, so nothing is requested.
- */
-const FEATURES_USED_WHEN_AVAILABLE: readonly {
-  readonly label: string;
-  readonly usedBy: (options: SessionOptions) => boolean;
-  readonly acquire: AcquireGpuOptions;
-}[] = [
-  {
-    label: "subgroups",
-    usedBy: (options) => options.attentionScoreStorage === "none",
-    acquire: { subgroups: "available" },
-  },
-  {
-    label: "packed_4x8_integer_dot_product",
-    usedBy: (options) =>
-      options.linearCompute === "a8" ||
-      options.convCompute === "a8" ||
-      options.attentionCompute === "a8",
-    acquire: {},
-  },
-];
-
-/**
- * The device features the kernels of the settings `options` use when the device has them
- * ({@link FEATURES_USED_WHEN_AVAILABLE}), by their WebGPU names.
- */
-export const gpuFeaturesUsedWhenAvailable = (options: SessionOptions): readonly string[] =>
-  FEATURES_USED_WHEN_AVAILABLE.filter((feature) => feature.usedBy(options)).map(
-    (feature) => feature.label,
-  );
 
 /**
  * Adds to the features the quant declared the features that the **effective** `SessionOptions`
@@ -149,23 +114,19 @@ export const sessionGpuFeatures = (
 };
 
 /**
- * Builds `acquireGpu` options that request only the declared features — plus what the effective
- * `SessionOptions` use when the device has it ({@link FEATURES_USED_WHEN_AVAILABLE}): for the
- * online attention (`attentionScoreStorage: "none"`, ADR 0132 decision 5), `subgroups:
- * "available"` — the kernel's subgroup form is faster and bit-identical to its portable form, so
- * the features are requested when the device can run the 32-lane form (`acquireGpu` decides — ADR
- * 0132 addendum of 2026-11-14) and never required (a default preset still declares no
- * `gpuFeatures` — ADR 0128 C1).
+ * Builds `acquireGpu` options that request only the declared features — plus, when the effective
+ * `SessionOptions` declare the online attention (`attentionScoreStorage: "none"`, ADR 0132
+ * decision 5), `subgroups: "available"`: the kernel's subgroup form is faster and bit-identical
+ * to its portable form, so the features are requested when the device can run the 32-lane form
+ * (`acquireGpu` decides — ADR 0132 addendum of 2026-11-14) and never required (a default preset
+ * still declares no `gpuFeatures` — ADR 0128 C1).
  */
 export const toAcquireGpuOptions = (
   spec: GpuFeaturesSpec | undefined,
   options?: SessionOptions,
 ): AcquireGpuOptions => {
-  let acquire: AcquireGpuOptions = {};
-  for (const feature of FEATURES_USED_WHEN_AVAILABLE) {
-    if (options !== undefined && feature.usedBy(options))
-      acquire = { ...acquire, ...feature.acquire };
-  }
+  let acquire: AcquireGpuOptions =
+    options?.attentionScoreStorage === "none" ? { subgroups: "available" } : {};
   if (spec === undefined) return acquire;
   for (const feature of Object.values(FEATURES)) {
     if (feature.wanted(spec)) acquire = { ...acquire, ...feature.acquire };

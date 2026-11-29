@@ -498,7 +498,10 @@ maintainer's ruling of 2026-11-06).
        (`LINEAR_COMPUTE` and the others in `packages/hub/src/manifest.ts` — hub does not depend on the runtime); the
        device report of decision 7 ("which values would switch on this device") joins the query with item 6.
     6. Device fallbacks become warned switches, and the query reports them: given a device, `sessionSettingChoices`
-       says which values would switch on it (decision 7's device report, left from item 5). f16 without `shader-f16` →
+       says which values would switch on it (decision 7's device report, left from item 5), and which device features a
+       value's kernels use when the device has them, running another form of the same numbers without them (the
+       subgroup form of the online attention, the `packed_4x8_integer_dot_product` language feature of the int8
+       activations — reported with the switches, not by the device-free query). f16 without `shader-f16` →
        `"f32"` (the throw is removed); a warning on
        online attention's three-dispatch fallback; a shared GPU warns at admission, a self-acquired device requests only the available features;
        a manifest's `gpuFeatures` is a request; the attention dp4a canary with both arms outside the band warns and runs that

@@ -244,10 +244,11 @@ each setting the graphs of one preset take: `sessionSettingChoices(ref, options)
   receives, the role it borrows weights from); and, for each setting but `numerics` that one of them receives, every value
   of the runtime's vocabulary (`SESSION_OPTION_VALUES`; `false` and `true` for the two booleans), the reference value first
   (`reference`), each with `accepted`, `refusal`, the places on each Session whose route takes the setting (none for the
-  reference value), `judgedWith`, the device features the value requires (`requiresFeatures`: `"shader-f16"` for the f16
-  computes) and those its kernels use when the device has them, running another form of the same numbers without them
-  (`usesFeatures`: `"subgroups"` for the online attention, `"packed_4x8_integer_dot_product"` for the int8 activations).
+  reference value), `judgedWith`, and the device features the value requires (`requiresFeatures`: `"shader-f16"` for the
+  f16 computes).
 - **Not reported.** `numerics` has no verdict: a level admits strategies and demands none, so every level is accepted on
-  every graph. Whether a device would run a value on another path is not reported: the query reads no device.
+  every graph. Whether a device would run a value on another path, and which device features a value's kernels use
+  when the device has them (running another form of the same numbers without them), are not reported: the query reads
+  no device (backlog).
 - **Cost.** A verdict plans what the runtime's judgement plans; a preset that declares packed activations plans the
   packed pairing for every value it judges (a judgement repeated within one query is computed once).

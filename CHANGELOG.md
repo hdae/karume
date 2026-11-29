@@ -181,7 +181,7 @@ measurements in `docs/research/`.
   the runtime's vocabulary the verdict of the declaration with that one setting set — accepted, or refused with the text
   admission gives —, the places per Session, the settings a value is judged with (`attentionScoreStorage: "none"` with
   `attentionCompute: "a8"`; the packed activations with linear at `reorder`), and the device features it requires
-  (`shader-f16`) or uses when available (`subgroups`, `packed_4x8_integer_dot_product`). `numerics` has no verdict (a
+  (`shader-f16`). `numerics` has no verdict (a
   level admits strategies and demands none); a device's switches are not reported.
 
   ```ts

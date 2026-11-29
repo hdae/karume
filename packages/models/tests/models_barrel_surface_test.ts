@@ -139,7 +139,6 @@ test("barrel: the shared types are exported flat", () => {
     places: [{ role: "model", places: 1 }],
     judgedWith: {},
     requiresFeatures: [],
-    usesFeatures: [],
   };
   const verdicts: SessionSettingVerdicts = { key: "linearCompute", values: [verdict] };
   const receiver: SessionSettingReceiver = { role: "model", receives: "all" };

@@ -19,7 +19,7 @@
 import type { SessionSpec } from "@karume/hub";
 import { type ApplicabilityKey, SESSION_OPTION_VALUES, type SessionOptions } from "@karume/runtime";
 
-import { gpuFeaturesUsedWhenAvailable, requiredGpuFeatures } from "./gpu-features.ts";
+import { type GpuFeatureName, requiredGpuFeatures } from "./gpu-features.ts";
 import {
   judgeSessionSettings,
   type ReceivingSession,
@@ -86,13 +86,7 @@ export type SessionSettingVerdict = {
    */
   readonly judgedWith: SessionSettings;
   /** Device features a Session needs for the value (`"shader-f16"` for an f16 compute). */
-  readonly requiresFeatures: readonly string[];
-  /**
-   * Device features the value's kernels use when the device has them, running another form of the
-   * same numbers without them (`"subgroups"` for the online attention,
-   * `"packed_4x8_integer_dot_product"` for the int8 activations).
-   */
-  readonly usesFeatures: readonly string[];
+  readonly requiresFeatures: readonly GpuFeatureName[];
 };
 
 /** Every value of one setting. */
@@ -270,7 +264,6 @@ const verdictOf = (
     places: reference || judged === undefined ? [] : placesOf(judged, key),
     judgedWith: candidate.with,
     requiresFeatures: requiredGpuFeatures(settings),
-    usesFeatures: gpuFeaturesUsedWhenAvailable(settings),
   };
 };
 
