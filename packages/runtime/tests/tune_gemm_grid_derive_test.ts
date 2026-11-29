@@ -11,8 +11,11 @@
 //    takes it, it wrote the default's words, is slower than the plain tile in no reading and has
 //    the largest geometric-mean gain of at least the total's threshold (×1.05 — a form at ×1.01 is
 //    not taken, one at the bar is); records of the five tiles alone leave every step
-//    plain. A table's tile is read as the case's kernel runs it (with its form, or plain on the
-//    scalar bmm), and a tile off the ladder from its own row.
+//    plain. The plain ladder is always a candidate: a form within its bar against the plain tile,
+//    on a case where the plain tile is within its bar against today's, can refuse every pair over
+//    the ladder with the form, and the plain ladder is written. A table's tile is read as the
+//    case's kernel runs it (with its form, or plain on the scalar bmm), and a tile off the ladder
+//    from its own row.
 // 4. Records that do not stand for the current runtime or for the table's device are refused.
 //
 // Fault injection (recorded 2026-11-28): with the identity check of a case's tile removed from
@@ -44,6 +47,9 @@ const TABLE: GeometryProfile = {
   ...BUCKETS_ONLY,
   provenance: { adapter: GRID_ADAPTER, families: FAMILIES },
 };
+
+const pairNameOf = (pair: { largestMinWorkgroups: number; minWorkgroups: number }): string =>
+  `(${pair.largestMinWorkgroups}, ${pair.minWorkgroups})`;
 
 const input = (options: GridRecordOptions = {}, name = "a"): GemmGridInput => ({
   report: gridRecord(options),
@@ -200,7 +206,12 @@ describe("a ladder with the skeleton forms, and tables with forms or a tile off 
       [undefined, "tb-un", undefined, "tas-tb-un", undefined],
     );
     assertEquals(derivation.gemmGrid?.ladder, ladderWith({ 1: "tb-un", 3: "tas-tb-un" }));
+    assertEquals(derivation.writtenWithForms, true);
     const verdicts = derivation.verdicts.join("\n");
+    assertStringIncludes(
+      verdicts,
+      "  - written: the ladder with the steps' forms (its weighted time ×",
+    );
     assertStringIncludes(
       verdicts,
       "  - step 1 reg64x64r4x4w16 takes tb-un — tb-un ×1.064; tas-tb-un ×1.058 (qualifies, a smaller gain)",
@@ -246,6 +257,45 @@ describe("a ladder with the skeleton forms, and tables with forms or a tile off 
     assertEquals(atBar.ladder[2].forms[0].gain, 1.05);
     assertEquals(atBar.ladder[2].form, "tb-un");
     assertEquals(atBar.ladder[2].forms[0].refused, undefined);
+  });
+
+  it("writes the plain ladder when a form within its bar against the plain tile, on a case where the plain tile is within its bar against today's, refuses every pair over the ladder with the form", () => {
+    // depth-anything fc2 (every pair sends it to 64 × 64): the plain 64 × 64 runs ×0.95 of today's
+    // 128 × 128 speed, and 64 × 64 with tb-un ×0.95 of the plain tile's — each within the bar
+    // (×1 ÷ 1.065 and the gaps), together ×0.9025, beyond it. tb-un is ×1.1 faster on every other
+    // case, so step 1 takes it.
+    const caseId = "grid-linear-m1370-n384-k1536-wf32";
+    const times = RECON_GRID_TIMES[caseId];
+    const derivation = deriveGemmGrid(
+      [
+        grid({
+          timeOf: (id, step) =>
+            id === caseId && step === 1 ? times[0] / 0.95 : (RECON_GRID_TIMES[id] ?? [])[step],
+          formFactor: (id, step, form) =>
+            step === 1 && form === "tb-un" ? (id === caseId ? 1 / 0.95 : 1 / 1.1) : 1,
+        }),
+      ],
+      { table: TABLE },
+    );
+    assertEquals(derivation.ladder[1].form, "tb-un");
+    const withForms = derivation.pairs.filter((pair) => pair.withForms);
+    assertEquals(withForms.length, 35);
+    for (const pair of withForms) {
+      assertEquals(pair.qualifies, false, pairNameOf(pair));
+      assertStringIncludes(
+        pair.reason ?? "",
+        `${caseId}: reg64x64r4x4w16:tb-un is slower than today's reg128x128r8x8w16`,
+      );
+    }
+    assertEquals(derivation.gemmGrid?.ladder, GEMM_GRID_LADDER);
+    assertEquals(derivation.gemmGrid?.keepLargest.minWorkgroups, 256);
+    assertEquals(derivation.gemmGrid?.minWorkgroups, 48);
+    assertEquals(derivation.writtenWithForms, false);
+    assertStringIncludes(derivation.verdicts[0], "adopted (256, 48) over the plain ladder");
+    assertStringIncludes(
+      derivation.verdicts.join("\n"),
+      "  - written: the plain ladder (no pair qualifies over the ladder with the steps' forms)",
+    );
   });
 
   it("refuses a form slower than the plain tile in one reading of one case, though faster on the geometric mean", () => {

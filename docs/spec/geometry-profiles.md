@@ -185,13 +185,20 @@ generator's `--grid-records`, [below](#the-command)).
   time, its time divided by the geometric mean of its readings' gains — is at most `1 ÷ minSpeedup` of today's
   (`minSpeedup` ×1.05 by default, the generator's `--min-speedup`). The ×1.05 of the tile derivation stays as this
   threshold on the total; no case needs a gain of its own.
-- **The outcome**: the qualifying pair with the lowest weighted time (ties to the smaller pair), written with the
-  derived ladder (the code's tiles with the steps' forms), the K floor and the padding bound; none qualifying, the
-  table carries no field. The verdict lines give the outcome with each record's class, the ladder, one line per step
-  (the form it takes or that it stays plain, and each form's gain or the first reason it is refused), one line per pair
-  (qualifies or the first reason it does not, with its weighted time), and the cases of the chosen pair — or, none
-  qualifying, of the measured pair with the lowest weighted time — each with its tile, today's tile, its gain and
-  every reading's gain and gaps.
+- **Two ladders**: the pairs are weighed over the ladder with the steps' forms (when a step takes one) and over the
+  plain ladder (the code's tiles alone), which is always a candidate. Each comparison has its own loss bound, so a
+  form within its bar against the plain tile, on a case where the plain tile is within its bar against today's, can
+  be slower than today's beyond the bar and refuse every pair over the ladder with the form where the plain ladder
+  qualifies.
+- **The outcome**: on each ladder, the qualifying pair with the lowest weighted time (ties to the smaller pair); the
+  field is written over the ladder whose pair has the lower weighted time — the plain ladder on a tie, and when only
+  it has a qualifying pair — with that ladder's tiles and forms, the K floor and the padding bound; none qualifying
+  on either, the table carries no field. The verdict lines give the outcome (the pair and the ladder) with each
+  record's class, one line per step (the form it takes or that it stays plain, and each form's gain or the first
+  reason it is refused), one line per ladder (its tiles and its best pair), which ladder is written and why, one line
+  per pair (qualifies or the first reason it does not, with its weighted time and, with two ladders, its ladder), and
+  the cases of the chosen pair — or, none qualifying, of the measured pair with the lowest weighted time over either
+  ladder — each with its tile, today's tile, its gain and every reading's gain and gaps.
 - **Refused** (thrown): no record, one record given twice, records of two adapters, a record that is not of the grid
   set, not timed by GPU timestamps, quantised, of another case set, default kernels or measured candidates' kernels
   than the current runtime's, a row of another case or shape, a case without exactly one default row; a shared table

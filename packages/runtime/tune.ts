@@ -522,7 +522,9 @@ export type { NanPolicy, WordIdentity, WordMismatch } from "./src/tune/word-iden
  * alone, any other beside a second one) and not slower than it in any reading beyond the bar
  * `1 ÷ (margin × the two rows' gaps)` (margin ×1.065 by default), and when the census-weighted GEMM
  * time under it is at most `1 ÷ minSpeedup` of the table's (×1.05 by default);
- * the qualifying pair of the lowest weighted time is taken, none qualifying leaves the field absent.
+ * the pairs are weighed over that ladder and over the plain ladder, and the field is written over
+ * the one whose qualifying pair has the lower weighted time (the plain one on a tie); none
+ * qualifying on either leaves the field absent.
  * Records of another set, format, adapter or runtime, quantised or wall-clock ones, and a shared
  * table are refused.
  */

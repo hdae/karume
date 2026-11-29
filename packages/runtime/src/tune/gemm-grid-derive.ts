@@ -41,10 +41,17 @@
  * where the pair picks today's tile). Among the pairs that qualify, the lowest weighted time, ties to
  * the smaller pair; none qualifying, the table carries no field.
  *
+ * **The plain ladder is always a candidate.** The pairs are weighed over the ladder with the steps'
+ * forms (when a step takes one) and over the plain ladder, each giving its best qualifying pair; the
+ * field is written over the one of the lower weighted time, the plain one on a tie or when only it
+ * has a qualifying pair. Each comparison has its own loss bound: a form within its bar against the
+ * plain tile and the plain tile within its bar against today's can together break the bar against
+ * today's, refusing every pair over the ladder with the form where the plain ladder qualifies.
+ *
  * The pairs tried are the grid of the recon of 2026-11-28 ({@link GEMM_GRID_LARGEST_MIN_WORKGROUPS}
- * × {@link GEMM_GRID_MIN_WORKGROUPS}), over the ladder with the steps' forms; the ladder's tiles,
- * the K floor and the padding bound are the code's (gemm-grid.ts) and are written into the field
- * with the steps' forms and the two integers.
+ * × {@link GEMM_GRID_MIN_WORKGROUPS}); the ladder's tiles, the K floor and the padding bound are the
+ * code's (gemm-grid.ts) and are written into the field with the written ladder's forms and the two
+ * integers.
  *
  * SPEC: docs/spec/geometry-profiles.md#deriving-the-grid-fill-rule
  */
@@ -205,8 +212,13 @@ export type GemmGridCaseOutcome = {
   readonly readings: readonly GemmGridReading[];
 };
 
-/** The verdict on one pair of integers. */
+/** The verdict on one pair of integers over one ladder. */
 export type GemmGridPairVerdict = {
+  /**
+   * Whether the pair is weighed over the ladder with the steps' forms (false: over the plain
+   * ladder, the code's tiles alone).
+   */
+  readonly withForms: boolean;
   /** `keepLargest.minWorkgroups`. */
   readonly largestMinWorkgroups: number;
   readonly minWorkgroups: number;
@@ -221,8 +233,20 @@ export type GemmGridPairVerdict = {
 export type GemmGridDerivation = {
   /** The derived field (absent: no pair qualifies — the table carries no field). */
   readonly gemmGrid?: GemmGridRule;
-  /** The chosen pair, or, when none qualifies, the measured pair with the lowest weighted time. */
+  /**
+   * Whether the field is written over the ladder with the steps' forms (false: over the plain
+   * ladder; absent with the field).
+   */
+  readonly writtenWithForms?: boolean;
+  /**
+   * The chosen pair, or, when none qualifies, the measured pair with the lowest weighted time over
+   * either ladder.
+   */
   readonly shown?: GemmGridPairVerdict;
+  /**
+   * The pairs over the ladder with the steps' forms (only when a step takes a form), then over the
+   * plain ladder.
+   */
   readonly pairs: readonly GemmGridPairVerdict[];
   /** The ladder's steps, each with the form it takes (the field's ladder when one is written). */
   readonly ladder: readonly GemmGridStepVerdict[];
@@ -630,10 +654,14 @@ const stepVerdict = (
   return { step, tile, ...(best === undefined ? {} : { form: best.form }), forms };
 };
 
-/** The verdict on one pair over every case of the grid set, over the derived ladder. */
+/**
+ * The verdict on one pair over every case of the grid set, over `ladder` (the steps' forms when
+ * `withForms`, else the code's plain tiles).
+ */
 const pairVerdict = (
   largestMinWorkgroups: number,
   minWorkgroups: number,
+  withForms: boolean,
   ladder: readonly GemmGeometry[],
   table: GeometryProfile,
   sources: readonly GridSource[],
@@ -653,7 +681,7 @@ const pairVerdict = (
       margin,
     );
   });
-  const head = { largestMinWorkgroups, minWorkgroups, cases };
+  const head = { withForms, largestMinWorkgroups, minWorkgroups, cases };
   const weighed = cases.every((entry) => entry.gain !== undefined && entry.todayTime !== undefined);
   const weightedTime = weighed
     ? cases.reduce(
@@ -752,6 +780,9 @@ const stepLine = (verdict: GemmGridStepVerdict): string =>
 const pairName = (verdict: GemmGridPairVerdict): string =>
   `(${verdict.largestMinWorkgroups}, ${verdict.minWorkgroups})`;
 
+const ladderName = (withForms: boolean): string =>
+  withForms ? "the ladder with the steps' forms" : "the plain ladder";
+
 /**
  * The verdict on the grid-fill rule from grid records, for `table` (a pure function — the rule of
  * the module doc). Refuses, throwing: no record, a record given twice, records of two adapters, a
@@ -786,22 +817,49 @@ export const deriveGemmGrid = (
     const { form } = steps[step];
     return form === undefined ? tile : { ...tile, form };
   });
-  const pairs = GEMM_GRID_LARGEST_MIN_WORKGROUPS.flatMap((largest) =>
-    GEMM_GRID_MIN_WORKGROUPS.map((smaller) =>
-      pairVerdict(largest, smaller, ladder, options.table, sources, margin, minSpeedup),
-    ),
-  );
+  const hasForms = steps.some(({ form }) => form !== undefined);
+  const pairsOver = (withForms: boolean): GemmGridPairVerdict[] =>
+    GEMM_GRID_LARGEST_MIN_WORKGROUPS.flatMap((largest) =>
+      GEMM_GRID_MIN_WORKGROUPS.map((smaller) =>
+        pairVerdict(
+          largest,
+          smaller,
+          withForms,
+          withForms ? ladder : GEMM_GRID_LADDER,
+          options.table,
+          sources,
+          margin,
+          minSpeedup,
+        ),
+      ),
+    );
+  const formPairs = hasForms ? pairsOver(true) : [];
+  const plainPairs = pairsOver(false);
+  const pairs = [...formPairs, ...plainPairs];
   const byTime = (a: GemmGridPairVerdict, b: GemmGridPairVerdict): number =>
     (a.weightedTime ?? Infinity) - (b.weightedTime ?? Infinity) ||
     a.largestMinWorkgroups - b.largestMinWorkgroups ||
     a.minWorkgroups - b.minWorkgroups;
-  const chosen = pairs.filter((pair) => pair.qualifies).toSorted(byTime)[0];
+  const bestOf = (candidates: readonly GemmGridPairVerdict[]): GemmGridPairVerdict | undefined =>
+    candidates.filter((pair) => pair.qualifies).toSorted(byTime)[0];
+  const bestWithForms = bestOf(formPairs);
+  const bestPlain = bestOf(plainPairs);
+  // The plain ladder wins a tie: a form that gains nothing on the total is not worth its keys.
+  const chosen =
+    bestWithForms !== undefined &&
+    (bestPlain === undefined || (bestWithForms.weightedTime ?? 1) < (bestPlain.weightedTime ?? 1))
+      ? bestWithForms
+      : bestPlain;
   const shown =
     chosen ?? pairs.filter((pair) => pair.weightedTime !== undefined).toSorted(byTime)[0];
   const gemmGrid =
     chosen === undefined
       ? undefined
-      : pairRule(ladder, chosen.largestMinWorkgroups, chosen.minWorkgroups);
+      : pairRule(
+          chosen.withForms ? ladder : GEMM_GRID_LADDER,
+          chosen.largestMinWorkgroups,
+          chosen.minWorkgroups,
+        );
   const records = sources.map(({ path, sha256, date, steadiness, reading }) => ({
     path,
     sha256,
@@ -815,27 +873,59 @@ export const deriveGemmGrid = (
         `${path} ${steadiness.class}${steadiness.share === undefined ? "" : ` (the default spread beyond ×1.05 in ${steadiness.unsteadyGroups} of ${steadiness.groups} cases)`}, ${reading === "one-record" ? "evidence alone" : "evidence beside a second record"}`,
     )
     .join("; ");
-  const qualifying = pairs.filter((pair) => pair.qualifies).length;
-  const head = `gemmGrid (the grid-fill rule of the GEMM; ${gridCases.length} cases; ${qualifying} of ${pairs.length} pairs qualify; ${recordText})`;
+  const qualifyingOf = (candidates: readonly GemmGridPairVerdict[]): number =>
+    candidates.filter((pair) => pair.qualifies).length;
+  const qualifyingText = hasForms
+    ? `${qualifyingOf(formPairs)} of ${formPairs.length} pairs qualify over ${ladderName(true)}, ${qualifyingOf(plainPairs)} of ${plainPairs.length} over ${ladderName(false)}`
+    : `${qualifyingOf(plainPairs)} of ${plainPairs.length} pairs qualify`;
+  const named = (pair: GemmGridPairVerdict): string =>
+    hasForms ? `${pairName(pair)} over ${ladderName(pair.withForms)}` : pairName(pair);
+  const head = `gemmGrid (the grid-fill rule of the GEMM; ${gridCases.length} cases; ${qualifyingText}; ${recordText})`;
+  const bestText = (best: GemmGridPairVerdict | undefined): string =>
+    best === undefined
+      ? "no pair qualifies"
+      : `the best pair ${pairName(best)}, weighted time ${ratio(best.weightedTime ?? 1)}`;
+  const whyWritten = ((): string => {
+    if (chosen === undefined) return "";
+    if (!hasForms) return "no step takes a form";
+    if (chosen === bestWithForms) {
+      return bestPlain === undefined
+        ? "no pair qualifies over the plain ladder"
+        : `its weighted time ${ratio(bestWithForms.weightedTime ?? 1)} is below the plain ladder's ${ratio(bestPlain.weightedTime ?? 1)}`;
+    }
+    return bestWithForms === undefined
+      ? "no pair qualifies over the ladder with the steps' forms"
+      : `its weighted time ${ratio(chosen.weightedTime ?? 1)} is not above that of the ladder with the steps' forms, ${ratio(bestWithForms.weightedTime ?? 1)} (the plain ladder wins a tie)`;
+  })();
   const verdicts = [
     chosen === undefined
-      ? `- ${head}: carries no field (no pair qualifies${shown === undefined ? "" : `; the lowest weighted time ${ratio(shown.weightedTime ?? 1)} is ${pairName(shown)}: ${shown.reason ?? ""}`})`
-      : `- ${head}: adopted ${pairName(chosen)} — weighted GEMM time ${ratio(chosen.weightedTime ?? 1)} of today's (gain ${ratio(1 / (chosen.weightedTime ?? 1))} ≥ ${ratio(minSpeedup)})`,
-    `  - the ladder: ${ladder.map((tile) => gemmCandidate(tile).name).join(", ")} (a step takes the skeleton form that, on every case whose kernel takes it, wrote the default's words and is not slower than the plain tile in any reading, with the largest geometric-mean gain over it of at least ${ratio(minSpeedup)}; else it stays plain)`,
+      ? `- ${head}: carries no field (no pair qualifies${shown === undefined ? "" : `; the lowest weighted time ${ratio(shown.weightedTime ?? 1)} is ${named(shown)}: ${shown.reason ?? ""}`})`
+      : `- ${head}: adopted ${pairName(chosen)} over ${ladderName(chosen.withForms)} — weighted GEMM time ${ratio(chosen.weightedTime ?? 1)} of today's (gain ${ratio(1 / (chosen.weightedTime ?? 1))} ≥ ${ratio(minSpeedup)})`,
+    `  - the steps' forms (a step takes the skeleton form that, on every case whose kernel takes it, wrote the default's words and is not slower than the plain tile in any reading, with the largest geometric-mean gain over it of at least ${ratio(minSpeedup)}; else it stays plain):`,
     ...steps.map(stepLine),
+    ...(hasForms
+      ? [
+          `  - ${ladderName(true)}: ${ladder.map((tile) => gemmCandidate(tile).name).join(", ")} — ${bestText(bestWithForms)}`,
+        ]
+      : []),
+    `  - ${ladderName(false)}: ${GEMM_GRID_LADDER.map((tile) => gemmCandidate(tile).name).join(", ")} — ${bestText(bestPlain)}`,
+    chosen === undefined
+      ? "  - written: no ladder (no pair qualifies over either)"
+      : `  - written: ${ladderName(chosen.withForms)} (${whyWritten})`,
     ...pairs.map(
       (pair) =>
-        `  - ${pairName(pair)}: ${pair.qualifies ? "qualifies" : "refused"}${pair.weightedTime === undefined ? "" : `, weighted time ${ratio(pair.weightedTime)}`}${pair.reason === undefined ? "" : ` — ${pair.reason}`}`,
+        `  - ${named(pair)}: ${pair.qualifies ? "qualifies" : "refused"}${pair.weightedTime === undefined ? "" : `, weighted time ${ratio(pair.weightedTime)}`}${pair.reason === undefined ? "" : ` — ${pair.reason}`}`,
     ),
     ...(shown === undefined
       ? []
       : [
-          `  - the cases of ${pairName(shown)} (a gain is today's time ÷ the tile's, the geometric mean over the readings):`,
+          `  - the cases of ${named(shown)} (a gain is today's time ÷ the tile's, the geometric mean over the readings):`,
           ...shown.cases.map(caseLine).map((line) => `  ${line}`),
         ]),
   ];
   return {
     ...(gemmGrid === undefined ? {} : { gemmGrid }),
+    ...(chosen === undefined ? {} : { writtenWithForms: chosen.withForms }),
     ...(shown === undefined ? {} : { shown }),
     pairs,
     ladder: steps,
