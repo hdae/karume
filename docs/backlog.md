@@ -377,12 +377,15 @@ maintainer's ruling of 2026-11-06).
          others gain much (`grid-linear-m768-n128-k2816-wi4g32` ×3.549, `grid-linear-m768-n256-k1536-wbf16` ×2.992):
          the rule's two thresholds do not separate the two groups on this device. A rule of another shape for it is
          not designed.
-         Waiting, each on that device's own grid records
-         of the new set (a record with rounded GPU timestamps is no evidence: Chrome needs its WebGPU developer-features
-         flag; the benchmark page's default run takes the set), then a dry run and the maintainer's go to regenerate:
-         `apple-metal-3` (the M2) and `apple-m5` (the M5); `apple-metal-3-shared` takes no field (a shared table).
-         Neither holds the next release (the maintainer, 2026-11-30): a table whose records arrive before it is
-         regenerated with it, the other after;
+         The two Apple tables take no field either (dry runs of 2026-11-30, two grid records of that day each, the
+         tables unchanged): on `apple-metal-3` (the M2, both records steady) every step stays plain — a skeleton form
+         is slower than the plain tile on `grid-linear-m1370-n384-k1536-wf32` at every step (×0.390 to ×0.863) — and
+         the lowest weighted time of the 35 pairs is ×1.165 at (480, 32), slower than the table's M buckets; on
+         `apple-m5` (both records unsteady, so each is evidence only beside the other) steps 1 and 2 take
+         `tas-tb-un` (×1.064, ×1.108) and the lowest weighted time is ×1.003 at (128, 48), refused on
+         `grid-linear-m512-n1024-k1024-wbf16` (×0.863 against the table's tile). `apple-metal-3-shared` takes no
+         field (a shared table). With that every other registered table has been derived from its device's grid records:
+         `nvidia-ampere` alone carries the field;
        - outside the rule's scope, each its own item if taken up: the i8a8 linear (keyed by M only too, not measured
          at small N), the states-shaped and row-block attention (they read the default bucket table directly), conv1d /
          conv2d / conv3d and the fused attention's fixed fields.
