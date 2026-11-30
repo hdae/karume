@@ -50,7 +50,8 @@ maintainer's ruling of 2026-11-06).
    - 26B's QAT MTP drafter (`google/gemma-4-26B-A4B-it-qat-q4_0-unquantized-assistant`), which the recipe ships, with
      every expert resident only: the expert cache keeps refusing `speculative`, and the two together are not planned
      (the maintainer's ruling of 2026-11-27 — taken up later if needed). Left: the export's goldens, the run in Chrome
-     on the RTX 5070 Ti (the VRAM headroom and the acceptance), and the upload at the next release. The local mirror
+     on the RTX 5070 Ti (the VRAM headroom and the acceptance). Uploaded to `karume-gemma4-qat` on 2026-11-30 on the
+     maintainer's approval (the three drafter parts, with the manifest and the card files). The local mirror
      `models/karume-gemma4-qat` holds `26b/drafter` since 2026-11-28, where the mirror e2e takes its manifest and
      drafter container (no GPU); this machine checks the drafter on the 12-layer cut
      (`e2e_gemma4_26b_cut_drafter_test.ts`), where no draft is accepted.
@@ -433,9 +434,9 @@ maintainer's ruling of 2026-11-06).
     every other byte kept (their `generator` and reference revisions are the earlier build's), and no weight part was
     sent — each repository's file tree before and after differs in the uploaded paths alone (review material
     `outputs/misc/cards-upload-2026-11-29/`, untracked). The cards carry the usage section's line on the per-preset
-    query, which names a method the released 0.24.0 packages do not have yet. Left: `karume-gemma4-qat`, whose
-    manifest cannot go up without 26B's drafter parts (item 1 of `next`); its local mirror is the staged build of
-    2026-11-28 with the current card. The package pins move at the next release, and the release's rebuild rewrites
+    query, which names a method the released 0.24.0 packages do not have yet. `karume-gemma4-qat` followed on 2026-11-30 with 26B's drafter
+    parts, which its manifest names (approved then; its tree differs in the three added parts, the four files and
+    the LFS rules of the new parts in `.gitattributes`). The package pins move at the next release, and the release's rebuild rewrites
     the seven patched manifests.
   - **Needs a ruling** (left as it was; each has legal weight or rests on a fact not read):
     - Upstream statements left in the recipe's words, because their source at the pinned commit is not the Hub card:
