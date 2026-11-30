@@ -39,9 +39,9 @@ import type { ScoreStorage } from "../kernels/score-storage.ts";
 import type { SessionOptions } from "./session-types.ts";
 
 /**
- * What a device offers that the switches read, as plain data (no GPU object): read from a
- * `GpuContext` with {@link deviceFacts}, or built by hand (a test, a report on facts given
- * elsewhere).
+ * What a device offers that the switches read, as plain data (no GPU object, no `Set` — it goes
+ * through JSON as it is): read from a `GpuContext` with {@link deviceFacts}, or built by hand (a
+ * test, a report on facts given elsewhere).
  *
  * NOTE: the facts measured at acquisition (the subgroup lane mapping, the known-answer run behind an
  * enabled `shader-f16`) exist only on an acquired device; facts built by hand can claim what no
@@ -49,9 +49,9 @@ import type { SessionOptions } from "./session-types.ts";
  */
 export type DeviceFacts = {
   /** The features the device enabled (`GpuContext.features` — not those the adapter merely lists). */
-  readonly features: ReadonlySet<string>;
+  readonly features: readonly string[];
   /** The WGSL language features of the device's `navigator.gpu` (`GpuContext.wgslLanguageFeatures`). */
-  readonly wgslLanguageFeatures: ReadonlySet<string>;
+  readonly wgslLanguageFeatures: readonly string[];
   /**
    * Whether the device maps `local_invocation_index` linearly onto subgroups, as measured at
    * acquisition (`GpuContext.subgroupLanesLinear`).
@@ -96,13 +96,31 @@ const ATTENTION_A8_UNTRUSTED_KEY = "attention-a8-untrusted" satisfies DeviceSwit
 
 /**
  * The facts {@link deviceSwitches} reads, from `gpu` (copies — the facts share no object with the
- * context).
+ * context; the feature lists sorted, so the same device gives the same data).
  */
 export const deviceFacts = (gpu: GpuContext): DeviceFacts => ({
-  features: new Set(gpu.features),
-  wgslLanguageFeatures: new Set(gpu.wgslLanguageFeatures),
+  features: [...gpu.features].toSorted(),
+  wgslLanguageFeatures: [...gpu.wgslLanguageFeatures].toSorted(),
   subgroupLanesLinear: gpu.subgroupLanesLinear,
   limits: { maxComputeWorkgroupStorageSize: gpu.limits.maxComputeWorkgroupStorageSize },
+});
+
+/**
+ * The facts in the shape the readers shared with a `GpuContext` take (`readAttentionDeviceFacts`,
+ * `dp4aAvailable`, the a8 emulation warning): the feature lists as sets.
+ */
+export const deviceFactSets = (
+  device: DeviceFacts,
+): {
+  readonly features: ReadonlySet<string>;
+  readonly wgslLanguageFeatures: ReadonlySet<string>;
+  readonly subgroupLanesLinear: boolean;
+  readonly limits: { readonly maxComputeWorkgroupStorageSize: number };
+} => ({
+  features: new Set(device.features),
+  wgslLanguageFeatures: new Set(device.wgslLanguageFeatures),
+  subgroupLanesLinear: device.subgroupLanesLinear,
+  limits: device.limits,
 });
 
 /**
@@ -190,7 +208,7 @@ const deriveDeviceSwitches = (
     ...(requested.linearCompute === "f16" ? ["linearCompute"] : []),
     ...(requested.attentionCompute === "f16" ? ["attentionCompute"] : []),
   ];
-  const switchesF16 = f16.length > 0 && !device.features.has(SHADER_F16_FEATURE);
+  const switchesF16 = f16.length > 0 && !device.features.includes(SHADER_F16_FEATURE);
   if (switchesF16) {
     switches.push({ key: F16_WITHOUT_SHADER_F16_KEY, message: f16SwitchWarning(f16) });
   }
@@ -222,7 +240,7 @@ const deriveDeviceSwitches = (
     options.linearCompute ?? "f32",
     options.convCompute ?? "f32",
     options.attentionCompute ?? "f32",
-    device.wgslLanguageFeatures,
+    new Set(device.wgslLanguageFeatures),
   );
   if (emulation !== undefined) {
     switches.push({ key: A8_EMULATION_WARNING_KEY, message: emulation });

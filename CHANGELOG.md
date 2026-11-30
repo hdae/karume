@@ -89,7 +89,8 @@ measurements in `docs/research/`.
 - `@karume/runtime`: `deviceSwitches(options, device)` says which options a Session would run on a device that lacks a
   feature a requested value needs — `linearCompute` / `attentionCompute` `"f16"` without `shader-f16` run as `"f32"`,
   and `"a8"` without the WGSL dp4a language feature runs its integer dot product emulated — with each switch's warning.
-  `device` is `DeviceFacts`, plain data read from a `GpuContext` with `deviceFacts(gpu)`. `applyDeviceSwitches(gpu,
+  `device` is `DeviceFacts`, plain data read from a `GpuContext` with `deviceFacts(gpu)` (its feature lists are arrays
+  of strings, so it goes through JSON as it is). `applyDeviceSwitches(gpu,
   options)` derives them on a `GpuContext` and warns once per device and switch.
 - `@karume/runtime`: `acquireGpu({ shaderF16: "available" })` requests `shader-f16` only when the adapter lists it, and
   acquires the device without it otherwise, without an error. When the feature's known-answer run misses on a device
@@ -109,7 +110,8 @@ measurements in `docs/research/`.
   given that value would run on that device — the settings that switch and to what (`linearCompute: "f16"` →
   `"f32"` without `shader-f16`), how its online attentions run, the device features its kernels use where the device
   has them, and whether the attention canary decides part of it (types `SessionSettingDeviceReport`,
-  `SessionSettingSwitch`). The query still requests no adapter; without `device` the answer is unchanged.
+  `SessionSettingSwitch`). The query still requests no adapter; without `device` the answer is unchanged. A `device`
+  not of the `DeviceFacts` shape is refused with a `ModelInputError` before anything is fetched.
   `requiresFeatures` names the features a value needs to run as requested — without them it switches.
 - `@karume/runtime/tune`: the GEMV sweep times the device table's choices too (the profile its device resolves to, at
   `exact` and at `reorder`), in every candidate set and whatever a narrowing, the quick look or the case's M = 1 group

@@ -316,8 +316,8 @@ describe("the query and a load agree on Gemma's gate rule", () => {
 
 /** A device without a feature, granting `storage` bytes of workgroup storage. */
 const bareDevice = (storage: number): DeviceFacts => ({
-  features: new Set(),
-  wgslLanguageFeatures: new Set(),
+  features: [],
+  wgslLanguageFeatures: [],
   subgroupLanesLinear: false,
   limits: { maxComputeWorkgroupStorageSize: storage },
 });
@@ -370,7 +370,7 @@ describe("the device report on the mirrors", () => {
           },
         ],
       );
-      const withF16 = await ask({ ...bareDevice(32768), features: new Set(["shader-f16"]) });
+      const withF16 = await ask({ ...bareDevice(32768), features: ["shader-f16"] });
       assertEquals(verdictIn(withF16, "linearCompute", "f16").device?.[0]?.switches, []);
       assertEquals(adapterRequests, 0);
     },
@@ -413,8 +413,8 @@ describe("the device report on the mirrors", () => {
       const subgroups = transformerOf(
         await ask({
           ...bareDevice(32768),
-          features: new Set(["subgroups", "subgroup-size-control"]),
-          wgslLanguageFeatures: new Set(["subgroup_id"]),
+          features: ["subgroups", "subgroup-size-control"],
+          wgslLanguageFeatures: ["subgroup_id"],
           subgroupLanesLinear: true,
         }),
       );

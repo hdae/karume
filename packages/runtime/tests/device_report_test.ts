@@ -34,16 +34,16 @@ const attentionDeclaration = (depth: number) =>
 
 /** A device without any feature, granting `storage` bytes of workgroup storage. */
 const bare = (storage: number): DeviceFacts => ({
-  features: new Set(),
-  wgslLanguageFeatures: new Set(),
+  features: [],
+  wgslLanguageFeatures: [],
   subgroupLanesLinear: false,
   limits: { maxComputeWorkgroupStorageSize: storage },
 });
 
 /** {@link bare} with usable 32-lane subgroups and the WGSL dp4a built-in. */
 const full = (storage: number): DeviceFacts => ({
-  features: new Set(["subgroups", "subgroup-size-control", "shader-f16"]),
-  wgslLanguageFeatures: new Set(["subgroup_id", DP4A_WGSL_FEATURE]),
+  features: ["subgroups", "subgroup-size-control", "shader-f16"],
+  wgslLanguageFeatures: ["subgroup_id", DP4A_WGSL_FEATURE],
   subgroupLanesLinear: true,
   limits: { maxComputeWorkgroupStorageSize: storage },
 });

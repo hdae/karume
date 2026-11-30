@@ -21,6 +21,9 @@ import {
   type ResolvedSelection,
 } from "@karume/hub";
 
+import type { DeviceFacts } from "@karume/runtime";
+
+import { ModelInputError } from "../errors.ts";
 import { assertNoSettingsInQuery } from "../session/options.ts";
 import {
   type SessionSettingChoices,
@@ -30,6 +33,51 @@ import {
 import { admitContainerComponents, type FamilyAdmission } from "./components.ts";
 import { hubLoadOptions, type SessionSettingChoicesFetchOptions } from "./load-options.ts";
 import { toManifestSource } from "./repo-ref.ts";
+
+/** Whether `value` is an object with named fields (not `null`, not an array). */
+const isFields = (value: unknown): value is { readonly [field: string]: unknown } =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * The caller's `device` as the query reads it, checked at the query's boundary: facts built by
+ * hand, or carried as JSON from another machine, reach the runtime's report only in its shape — a
+ * malformed value fails here with {@link ModelInputError}, before any request, instead of as a
+ * `TypeError` inside the report or a report on a limit that is not a number.
+ *
+ * MUST: the result is built field by field as a new `DeviceFacts`, so a field the runtime adds to
+ * the type fails to compile here instead of passing unchecked.
+ */
+export const queriedDevice = (value: unknown, where: string): DeviceFacts => {
+  const fail = (what: string): never => {
+    throw new ModelInputError(
+      `${where}: device${what} (the facts deviceFacts(gpu) of @karume/runtime reads: features and` +
+        " wgslLanguageFeatures arrays of strings, subgroupLanesLinear a boolean, limits.maxComputeWorkgroupStorageSize a positive integer)",
+    );
+  };
+  const strings = (field: unknown, name: string): readonly string[] => {
+    if (Array.isArray(field)) {
+      const entries: readonly unknown[] = field;
+      const listed = entries.filter((entry): entry is string => typeof entry === "string");
+      if (listed.length === entries.length) return listed;
+    }
+    return fail(`.${name} must be an array of strings`);
+  };
+  if (!isFields(value)) return fail(" must be an object");
+  const { limits, subgroupLanesLinear } = value;
+  if (typeof subgroupLanesLinear !== "boolean")
+    return fail(".subgroupLanesLinear must be a boolean");
+  if (!isFields(limits)) return fail(".limits must be an object");
+  const storage = limits.maxComputeWorkgroupStorageSize;
+  if (typeof storage !== "number" || !Number.isSafeInteger(storage) || storage <= 0) {
+    return fail(".limits.maxComputeWorkgroupStorageSize must be a positive integer");
+  }
+  return {
+    features: strings(value.features, "features"),
+    wgslLanguageFeatures: strings(value.wgslLanguageFeatures, "wgslLanguageFeatures"),
+    subgroupLanesLinear,
+    limits: { maxComputeWorkgroupStorageSize: storage },
+  };
+};
 
 /** The preset a query or a load asks for (each field absent = the manifest's default). */
 export type PresetChoice = { readonly model?: string; readonly quant?: string };
@@ -71,7 +119,7 @@ export const presetSettingChoices = async <Admitted extends { readonly judged: S
 ): Promise<SessionSettingChoices> => {
   assertNoSettingsInQuery(options, where);
   // Read once, before the fetches: the report is computed on the facts given at the call.
-  const device = options.device;
+  const device = options.device === undefined ? undefined : queriedDevice(options.device, where);
   const source = toManifestSource(ref, where, sourcesExample);
   const hubOptions = hubLoadOptions(options);
   const loaded = await loadManifest(source, hubOptions);

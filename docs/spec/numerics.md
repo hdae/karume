@@ -113,9 +113,10 @@ reference or with identical numbers:
   what makes it go away): `"f16-without-shader-f16"` and `"a8-without-dp4a"`. Nothing switches → the options given, and
   no switch. The third row is not a device fact but a measurement on the device, made at the first Session with
   `attentionCompute: "a8"`: `deviceSwitches` does not report it, and Session construction applies it (key
-  `"attention-a8-untrusted"`). It reads only its arguments: `device` is `DeviceFacts`, plain data — the features the device enabled, its
-  WGSL language features, the measured subgroup lane mapping and the granted `maxComputeWorkgroupStorageSize` — that
-  `deviceFacts(gpu)` reads from a `GpuContext` (copies). Its rows are the table above; no other module keeps one
+  `"attention-a8-untrusted"`). It reads only its arguments: `device` is `DeviceFacts`, plain data that goes through
+  JSON as it is — the features the device enabled and its WGSL language features (arrays of strings), the measured
+  subgroup lane mapping and the granted `maxComputeWorkgroupStorageSize` — that `deviceFacts(gpu)` reads from a
+  `GpuContext` (copies, the feature lists sorted). Its rows are the table above; no other module keeps one
   (`packages/runtime/src/runtime/device-switches.ts`).
 - **Once per device.** `applyDeviceSwitches(gpu, options)` derives the switches on `gpu`'s facts and gives each warning
   through `console.warn` the first time its key is given on that device; later calls on the device with the same key are
@@ -333,7 +334,9 @@ each setting the graphs of one preset take: `sessionSettingChoices(ref, options)
   the options that decide which Sessions a load opens — Gemma 4's `speculative` and `vision`, EmbeddingGemma's `vision` and
   `audio`, Wan's `textEncoder` route; the component replacement (`components`); the fetch-layer knobs of
   `fromPretrained` and `signal`, without `onProgress`; and `device`, a device's facts to report on (`DeviceFacts` —
-  `deviceFacts(gpu)` of `@karume/runtime`, or facts given by hand), read once at the call — all of
+  `deviceFacts(gpu)` of `@karume/runtime`, or facts given by hand or carried as JSON), read once at the call and
+  refused with a `ModelInputError` before anything is fetched when it is not of that shape (the feature lists not arrays
+  of strings, the lane mapping not a boolean, the limit missing or not a positive integer) — all of
   `SessionSettingChoicesFetchOptions`, which every class's options include. Options that carry `session`
   or any of the eight settings as an option of its own are refused with a `ModelInputError` naming them, before
   anything is fetched (`assertNoSettingsInQuery` in `packages/models/src/session/options.ts`, called by every class's

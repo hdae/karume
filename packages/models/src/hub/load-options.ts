@@ -112,7 +112,8 @@ export type SessionSettingChoicesFetchOptions = Omit<FromPretrainedHubOptions, "
      * A device to report on (`deviceFacts(gpu)` of `@karume/runtime`, or facts given by hand):
      * each verdict then says what a load given that value would run on it
      * (`SessionSettingVerdict.device`). Plain data — the query still requests no adapter and runs
-     * nothing on a GPU. Absent: the answer is the device-free one, with no `device` field.
+     * nothing on a GPU. A value not of the `DeviceFacts` shape is refused with a `ModelInputError`
+     * before anything is fetched. Absent: the answer is the device-free one, with no `device` field.
      */
     readonly device?: DeviceFacts;
   };

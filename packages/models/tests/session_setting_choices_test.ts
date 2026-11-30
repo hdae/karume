@@ -296,8 +296,8 @@ describe("the device report", () => {
   };
   /** No feature at all: no shader-f16, no subgroups, no WGSL dp4a; 32 KiB of workgroup storage. */
   const BARE: DeviceFacts = {
-    features: new Set(),
-    wgslLanguageFeatures: new Set(),
+    features: [],
+    wgslLanguageFeatures: [],
     subgroupLanesLinear: false,
     limits: { maxComputeWorkgroupStorageSize: 32768 },
   };
@@ -379,7 +379,7 @@ describe("the device report", () => {
     // With the built-in listed, it is present, and the a8 attention's canary decides on it.
     const dp4a = sessionSettingChoicesOf({ model: "m", quant: "q" }, judgement, {
       ...BARE,
-      wgslLanguageFeatures: new Set(["packed_4x8_integer_dot_product"]),
+      wgslLanguageFeatures: ["packed_4x8_integer_dot_product"],
     });
     const a8 = verdictOf(dp4a, "attentionCompute", "a8").device?.[0];
     assertEquals(a8?.features, [{ feature: "packed_4x8_integer_dot_product", present: true }]);
@@ -573,4 +573,67 @@ describe("an answer shares nothing mutable", () => {
     assertEquals(JSON.stringify(RECEIVERS.map(({ receives }) => receives)), routes);
     assertEquals(declared, { numerics: { level: "reorder" }, linearCompute: "a8" });
   });
+});
+
+/**
+ * The device to report on is plain data a caller can build by hand or carry as JSON, so the query
+ * checks its shape at its boundary: every class refuses a malformed `device` with ModelInputError,
+ * before any request. Fault: drop the check — the query goes on to the fetch (and a malformed value
+ * would surface as a TypeError inside the report, or a report on a limit that is not a number).
+ */
+describe("every class's query refuses a malformed device, before any request", () => {
+  const facts = {
+    features: [],
+    wgslLanguageFeatures: [],
+    subgroupLanesLinear: false,
+    limits: { maxComputeWorkgroupStorageSize: 32768 },
+  };
+  const MALFORMED: readonly (readonly [string, unknown, string])[] = [
+    ["null", null, "device must be an object"],
+    ["an array", [], "device must be an object"],
+    [
+      "features as a Set",
+      { ...facts, features: new Set(["shader-f16"]) },
+      "device.features must be an array of strings",
+    ],
+    [
+      "a feature that is not a string",
+      { ...facts, wgslLanguageFeatures: [1] },
+      "device.wgslLanguageFeatures must be an array of strings",
+    ],
+    [
+      "subgroupLanesLinear missing",
+      { ...facts, subgroupLanesLinear: undefined },
+      "device.subgroupLanesLinear must be a boolean",
+    ],
+    ["limits missing", { ...facts, limits: undefined }, "device.limits must be an object"],
+    ...[Number.NaN, Number.POSITIVE_INFINITY, 0, -1, 1.5, "32768"].map(
+      (storage) =>
+        [
+          `limit ${String(storage)}`,
+          { ...facts, limits: { maxComputeWorkgroupStorageSize: storage } },
+          "device.limits.maxComputeWorkgroupStorageSize must be a positive integer",
+        ] as const,
+    ),
+  ];
+  for (const [owner, query] of QUERIES) {
+    it(owner, async () => {
+      let requests = 0;
+      const fetch = () => {
+        requests += 1;
+        return Promise.reject(new Error("the refusal should have come first"));
+      };
+      const where = `${owner}.sessionSettingChoices`;
+      for (const [name, device, message] of MALFORMED) {
+        // A malformed value, as a JavaScript caller or a JSON file would pass it.
+        const error = await assertRejects(
+          () => query({ device, fetch }),
+          ModelInputError,
+          `${where}: ${message} (`,
+        );
+        assert(error.message.startsWith(where), `${name}: ${error.message}`);
+      }
+      assertEquals(requests, 0);
+    });
+  }
 });

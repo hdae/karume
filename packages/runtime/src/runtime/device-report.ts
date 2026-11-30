@@ -32,7 +32,12 @@ import {
   decideAttentionRoute,
   readAttentionDeviceFacts,
 } from "./attention-route.ts";
-import { type DeviceFacts, type DeviceSwitch, deviceSwitches } from "./device-switches.ts";
+import {
+  type DeviceFacts,
+  deviceFactSets,
+  type DeviceSwitch,
+  deviceSwitches,
+} from "./device-switches.ts";
 import { attentionSites, dimValues } from "./option-applicability.ts";
 import { executionKnobDefaults } from "./session-options-check.ts";
 import { I8A8_DOT, type SessionOptions } from "./session-types.ts";
@@ -107,7 +112,7 @@ const onlineAttentionOf = (
   device: DeviceFacts,
 ): { readonly runs: readonly OnlineAttentionRun[]; readonly subgroupForm: boolean } => {
   // The geometry profile's key-axis form changes no route's reduction form, so none is read.
-  const facts = readAttentionDeviceFacts(device, {});
+  const facts = readAttentionDeviceFacts(deviceFactSets(device), {});
   const withSubgroups = { ...facts, subgroups: true };
   // `depth:run` → how many sites run so at that depth (each site counted once per pair).
   const counts = new Map<string, number>();
@@ -147,7 +152,11 @@ const onlineAttentionOf = (
       runs: run,
       ...(run === "three-dispatch"
         ? {
-            message: attentionOnlineFallbackWarning(depth, facts, device.features.has("subgroups")),
+            message: attentionOnlineFallbackWarning(
+              depth,
+              facts,
+              device.features.includes("subgroups"),
+            ),
           }
         : {}),
     }))
@@ -185,10 +194,11 @@ export const deviceReport = (
       knobs.attentionCompute,
       new Set(),
     ) !== undefined;
-  const dp4a = dp4aAvailable(device.wgslLanguageFeatures);
+  const sets = deviceFactSets(device);
+  const dp4a = dp4aAvailable(sets.wgslLanguageFeatures);
   const features: DeviceFeatureUse[] = [
     ...(online.subgroupForm
-      ? [{ feature: "subgroups", present: readAttentionDeviceFacts(device, {}).subgroups } as const]
+      ? [{ feature: "subgroups", present: readAttentionDeviceFacts(sets, {}).subgroups } as const]
       : []),
     ...(int8 ? [{ feature: DP4A_WGSL_FEATURE, present: dp4a } as const] : []),
   ];

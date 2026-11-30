@@ -351,8 +351,8 @@ const queryDisagreements = (
  * at D = 128 apply where a preset asks for them.
  */
 const BARE_DEVICE: DeviceFacts = {
-  features: new Set(),
-  wgslLanguageFeatures: new Set(),
+  features: [],
+  wgslLanguageFeatures: [],
   subgroupLanesLinear: false,
   limits: { maxComputeWorkgroupStorageSize: 32768 },
 };

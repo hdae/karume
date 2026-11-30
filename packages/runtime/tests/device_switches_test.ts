@@ -71,8 +71,8 @@ const captureWarningsAsync = async (body: () => Promise<void>): Promise<string[]
 };
 
 const facts = (features: readonly string[], wgsl: readonly string[]): DeviceFacts => ({
-  features: new Set(features),
-  wgslLanguageFeatures: new Set(wgsl),
+  features: [...features],
+  wgslLanguageFeatures: [...wgsl],
   subgroupLanesLinear: false,
   limits: { maxComputeWorkgroupStorageSize: 32768 },
 });
@@ -160,7 +160,12 @@ describe("deviceSwitches: a8 without dp4a", () => {
     const requested: SessionOptions = { linearCompute: "a8", attentionCompute: "a8" };
     const { options, switches } = deviceSwitches(requested, WITHOUT_DP4A);
     assertStrictEquals(options, requested, "the emulation is a kernel form, not an option value");
-    const message = a8EmulationWarning("a8", "f32", "a8", WITHOUT_DP4A.wgslLanguageFeatures);
+    const message = a8EmulationWarning(
+      "a8",
+      "f32",
+      "a8",
+      new Set(WITHOUT_DP4A.wgslLanguageFeatures),
+    );
     assert(message !== undefined);
     assertEquals(switches, [{ key: A8_EMULATION_WARNING_KEY, message }]);
   });
@@ -185,17 +190,17 @@ describe("deviceSwitches: a8 without dp4a", () => {
 });
 
 describe("deviceFacts", () => {
-  it("reads the enabled features, the WGSL language features, the lane mapping and the limit, as copies", () => {
-    const gpu = fakeGpuContext(fakeDevice({ features: [SHADER_F16_FEATURE, "subgroups"] }));
+  it("reads the enabled features (sorted), the WGSL language features, the lane mapping and the limit, as plain data", () => {
+    const gpu = fakeGpuContext(fakeDevice({ features: ["subgroups", SHADER_F16_FEATURE] }));
     const read = deviceFacts(gpu);
     assertEquals(read, {
-      features: new Set([SHADER_F16_FEATURE, "subgroups"]),
-      wgslLanguageFeatures: new Set<string>(),
+      features: [SHADER_F16_FEATURE, "subgroups"],
+      wgslLanguageFeatures: [],
       subgroupLanesLinear: false,
       limits: { maxComputeWorkgroupStorageSize: gpu.limits.maxComputeWorkgroupStorageSize },
     });
-    assertNotStrictEquals(read.features, gpu.features);
-    assertNotStrictEquals(read.wgslLanguageFeatures, gpu.wgslLanguageFeatures);
+    // Plain data: it goes through JSON unchanged (facts carried from another machine are the same).
+    assertEquals(JSON.parse(JSON.stringify(read)), read);
   });
 });
 
