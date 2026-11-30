@@ -19,6 +19,7 @@ import {
   fetchAssets,
   type FileRef,
   type LoadedManifest,
+  type LocalDirectoryOptions,
   loadManifest,
   parseManifest,
   type ResolvedSelection,
@@ -116,7 +117,21 @@ const crossRepos = (root: URL): ReadonlySet<string> => {
  */
 export const mirrorDirectory = (root: URL): DistributionSource => mirrorSource(root, []);
 
-const mirrorSource = (root: URL, chain: readonly string[]): DistributionSource => {
+/**
+ * The cross-repo mapping {@link mirrorDirectory} gives the mirror at `root`, for a source over
+ * another directory that stands in for it (a temporary manifest — `helpers/manifest-override.ts`).
+ */
+export const mirrorCrossRepo = (root: URL): LocalDirectoryOptions => ({
+  crossRepo: crossRepoSources(root, []),
+});
+
+const mirrorSource = (root: URL, chain: readonly string[]): DistributionSource =>
+  nodeDirectory(root.pathname, { crossRepo: crossRepoSources(root, chain) });
+
+const crossRepoSources = (
+  root: URL,
+  chain: readonly string[],
+): Record<string, DistributionSource> => {
   const crossRepo: Record<string, DistributionSource> = {};
   for (const repo of crossRepos(root)) {
     const [owner, name] = repo.split("/");
@@ -137,7 +152,7 @@ const mirrorSource = (root: URL, chain: readonly string[]): DistributionSource =
     }
     crossRepo[repo] = mirrorSource(sibling, [...chain, repo]);
   }
-  return nodeDirectory(root.pathname, { crossRepo });
+  return crossRepo;
 };
 
 /** The loaded manifest of a mirror, the selection, and the container of `key` in it. */

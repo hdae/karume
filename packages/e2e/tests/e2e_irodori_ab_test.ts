@@ -28,28 +28,28 @@
  * shown).
  *
  * Every check runs once per model in {@link SUBJECTS} — `v4.1-small` (the distribution the
- * examples' scripts default to) and `v4-large` (ADR 0151 — 24 DiT blocks of width 2048) — through
- * the same code; what differs per model (its mirror, its bands, its census-table row, its
- * `quantize_rows` counts) is that model's own measurement, never borrowed from the other.
+ * examples' scripts default to), `v4-large` (ADR 0151 — 24 DiT blocks of width 2048) and
+ * `v4.1-small-mf` (ADR 0150 — the MeanFlow student of v4.1-small) — through the same code; what
+ * differs per model (its mirror, its bands, its census-table row, its `quantize_rows` counts) is
+ * that model's own measurement, never borrowed from another.
  *
- * MUST: the assets are `models/karume-irodori-v4.1-small/` and `models/karume-irodori-v4-large/`
- * (untracked, local assets of the real-GPU machine), each with the v4-small mirror
- * `models/karume-irodori-v4-small/` it reads its borrowed files from. A model whose mirror is
- * absent, or an environment without a GPU, **SKIPs explicitly** with the reason (ADR 0005).
+ * The MeanFlow model runs every check unchanged: its loop is the same DiT loop with one conditional
+ * forward per step and no CFG (4 steps), so its step-1 latent is the first of 4 updates (where the
+ * RF models' is the first of their CFG loop), every `dit` run of the census is that one conditional
+ * forward, and its `dit_context` runs once per generation as the RF models' does.
+ *
+ * MUST: the assets are `models/karume-irodori-v4.1-small/`, `models/karume-irodori-v4-large/` and
+ * `models/karume-irodori-v4.1-small-mf/` (untracked, local assets of the real-GPU machine), each with
+ * the sibling mirrors it reads its borrowed files from (v4-small's; v4.1-small's too for the
+ * MeanFlow model's `duration`). A model whose mirror or a borrowed mirror is absent, or an
+ * environment without a GPU, **SKIPs explicitly** with the reason (ADR 0005).
  */
 
 import { test } from "vite-plus/test";
 import { assert, assertEquals, assertThrows } from "@std/assert";
-import {
-  type DistributionSource,
-  type Manifest,
-  parseManifest,
-  resolveSelection,
-  selectionRefs,
-} from "@karume/hub";
-import { nodeDirectory } from "@karume/hub/node";
+import { type DistributionSource, type Manifest, parseManifest } from "@karume/hub";
 import type { SessionDiagnostics } from "@karume/runtime";
-import { Pipeline, type RunComponent, SOURCES } from "../../models/irodori.ts";
+import { Pipeline, type RunComponent } from "../../models/irodori.ts";
 import {
   assertSeatsApplied,
   type CensusRow,
@@ -78,17 +78,14 @@ import {
 } from "../../models/tests/helpers/census-table.ts";
 import { GPU_AVAILABLE } from "../../models/tests/helpers/gpu.ts";
 import { withManifestOverride } from "../../models/tests/helpers/manifest-override.ts";
+import {
+  mirrorCrossRepo,
+  mirrorDirectory,
+  mirrorHasModel,
+  mirrorRoot,
+} from "../../models/tests/helpers/mirror.ts";
 import { readTextIfPresent } from "../../models/tests/helpers/read-if-present.ts";
 
-/**
- * Both distributions reference files they share with v4-small in v4-small's repository (v4.1-small
- * its shared components — ADR 0038 §7 addendum 2026-10-28; v4-large its codec pair — ADR 0151); a
- * local source reads them from v4-small's mirror through an explicit mapping. A mirror built before
- * the references declares none, and the mapping goes unused.
- */
-const V4_REPO = SOURCES["irodori-v4-small"].repo;
-const V4_ASSETS_DIR = new URL("../../../models/karume-irodori-v4-small/", import.meta.url);
-const CROSS_REPO = { crossRepo: { [V4_REPO]: nodeDirectory(V4_ASSETS_DIR) } };
 /**
  * Where the measurements and settlements go (`outputs/verify/<environment key>/<date>_irodori-ab/`
  * — safe to delete).
@@ -197,11 +194,29 @@ type ModelSpec = {
  * width 2048) + `dit_context` 144 (24 blocks × text / speaker / caption × K / V), measured from the
  * census log line of the key census test on the mirror (2026-11-14, the same machine), equal to the
  * census table's GEMM counts.
+ *
+ * `v4.1-small-mf` — bands, derivation table (2026-11-30, `node-nvidia-geforce-rtx-3080-ti` / Node,
+ * reference seat `i8`, ceiling = measured × 2 to 2 significant digits; the three runs of the day
+ * printed the same measurement):
+ *
+ * | Case    | relRMS      | maxAbs      | floor | ceiling | Date, machine          |
+ * | ------- | ----------- | ----------- | ----- | ------- | ---------------------- |
+ * | no-ref  | 1.2920e-2   | 5.1325e-2   | 0     | 2.6e-2  | 2026-11-30 RTX 3080 Ti |
+ * | caption | 9.9454e-3   | 3.1476e-2   | 0     | 2.0e-2  | 2026-11-30 RTX 3080 Ti |
+ *
+ * Its step-1 latent is the first of 4 updates, each over a quarter of the trajectory, where the RF
+ * models' is the first of 40; its difference is larger than theirs, and the band is this model's
+ * own, not compared with theirs.
+ *
+ * `v4.1-small-mf` — `quantize_rows`: one per i8a8 linear — `dit` 248 (the RF `dit`'s 245 plus the 3
+ * of the interval embedding's `delta_cond_module`) + `dit_context` 72, measured from the census log
+ * line of the key census test on the mirror (2026-11-30, the same machine), equal to the census
+ * table's GEMM counts.
  */
 const SUBJECTS: readonly ModelSpec[] = [
   {
     model: "v4.1-small",
-    assetsDir: new URL("../../../models/karume-irodori-v4.1-small/", import.meta.url),
+    assetsDir: mirrorRoot("karume-irodori-v4.1-small"),
     distHint:
       "cd tools/export-recipes && uv run python dist.py --pipeline irodori --model v4.1-small --resolve-refs hf",
     bands: {
@@ -212,7 +227,7 @@ const SUBJECTS: readonly ModelSpec[] = [
   },
   {
     model: "v4-large",
-    assetsDir: new URL("../../../models/karume-irodori-v4-large/", import.meta.url),
+    assetsDir: mirrorRoot("karume-irodori-v4-large"),
     distHint:
       "cd tools/export-recipes && uv run python dist.py --pipeline irodori-large --resolve-refs hf",
     bands: {
@@ -221,51 +236,45 @@ const SUBJECTS: readonly ModelSpec[] = [
     },
     quantizeRowsPerRun: { dit: 485, "dit-context": 144 },
   },
+  {
+    model: "v4.1-small-mf",
+    assetsDir: mirrorRoot("karume-irodori-v4.1-small-mf"),
+    distHint:
+      "cd tools/export-recipes && uv run python dist.py --pipeline irodori --model v4.1-small-mf --resolve-refs hf",
+    bands: {
+      "no-ref": { floor: 0, ceiling: 2.6e-2 },
+      caption: { floor: 0, ceiling: 2.0e-2 },
+    },
+    quantizeRowsPerRun: { dit: 248, "dit-context": 72 },
+  },
 ];
 
 /** A model under test with its distribution read (or found absent) at module evaluation. */
 type Subject = ModelSpec & {
   /** The manifest text (`undefined` = the mirror is absent). */
   readonly manifestText: string | undefined;
-  /** Whether this model's checks run (GPU + its mirror + the v4-small mirror it borrows from). */
+  /**
+   * Whether this model's checks run (GPU + its mirror + the sibling mirrors it borrows from —
+   * without one the check SKIPs explicitly instead of failing on the first file it cannot read: a
+   * missing asset, not a defect).
+   */
   readonly runnable: boolean;
 };
 
-/**
- * Whether the distribution reads any file from v4-small's repository. Without v4-small's mirror the
- * gate SKIPs explicitly instead of failing on the first file it cannot read (a missing asset, not a
- * defect).
- */
-const borrowsFromV4 = (text: string, model: string): boolean => {
-  const manifest = parseManifest(text);
-  return Object.keys(manifest.models[model].quants).some((quant) =>
-    selectionRefs(resolveSelection(manifest, { model, quant })).some((ref) => ref.repo === V4_REPO),
-  );
-};
-
 const openSubject = async (spec: ModelSpec): Promise<Subject> => {
-  const manifestText = await readTextIfPresent(new URL("karume.json", spec.assetsDir));
-  if (manifestText === undefined) {
+  const present = mirrorHasModel(spec.assetsDir, spec.model);
+  if (!present) {
     console.warn(
-      `[karume] ${spec.assetsDir.pathname} has no karume.json, so Irodori ${spec.model}'s self A/B check SKIPs` +
-        ` (${spec.distHint})`,
-    );
-  }
-  const missingV4 =
-    manifestText !== undefined &&
-    borrowsFromV4(manifestText, spec.model) &&
-    (await readTextIfPresent(new URL("karume.json", V4_ASSETS_DIR))) === undefined;
-  if (missingV4) {
-    console.warn(
-      `[karume] ${spec.assetsDir.pathname} references ${V4_REPO}, but ${V4_ASSETS_DIR.pathname} has no` +
-        ` karume.json — SKIP the Irodori ${spec.model} A/B gate (cd tools/export-recipes && uv run python dist.py` +
-        " --pipeline irodori)",
+      `[karume] the mirror ${spec.assetsDir.pathname} with model '${spec.model}' is absent (or a mirror it` +
+        ` borrows from is), so Irodori ${spec.model}'s self A/B check SKIPs (${spec.distHint})`,
     );
   }
   return {
     ...spec,
-    manifestText,
-    runnable: GPU_AVAILABLE && manifestText !== undefined && !missingV4,
+    manifestText: present
+      ? await readTextIfPresent(new URL("karume.json", spec.assetsDir))
+      : undefined,
+    runnable: GPU_AVAILABLE && present,
   };
 };
 
@@ -273,9 +282,12 @@ const subjects: readonly Subject[] = await Promise.all(SUBJECTS.map(openSubject)
 
 const readManifest = (subject: Subject): Manifest => parseManifest(subject.manifestText as string);
 
-/** The distribution with its cross-repository mapping. */
-const assetsSource = (subject: Subject): DistributionSource =>
-  nodeDirectory(subject.assetsDir, CROSS_REPO);
+/**
+ * The distribution, whose cross-repository references (v4-small's shared components and codec
+ * pair — ADR 0038 §7 addendum 2026-10-28, ADR 0151; v4.1-small's `duration` for the MeanFlow model
+ * — ADR 0150) resolve to the sibling mirrors.
+ */
+const assetsSource = (subject: Subject): DistributionSource => mirrorDirectory(subject.assetsDir);
 
 type Observation = {
   readonly latent: Float32Array<ArrayBuffer>;
@@ -465,9 +477,9 @@ for (const subject of subjects) {
             `i8a8 linear ${first.i8a8Linear} / quantize_rows ${first.quantizeRows} / ` +
             `f32 linear ${first.plainLinear}`,
         );
-        // Every forward runs the same plan (uncond is a mask reduction — ADR 0047 decision 1), so
-        // the counts do not vary per run. A variation is direct evidence that "only some runs fell
-        // to another path".
+        // Every forward runs the same plan (uncond is a mask reduction — ADR 0047 decision 1; the
+        // MeanFlow model runs the conditional forward alone), so the counts do not vary per run. A
+        // variation is direct evidence that "only some runs fell to another path".
         for (const [index, census] of observed[component].entries()) {
           assertEquals(
             census,
@@ -531,7 +543,7 @@ for (const subject of subjects) {
           subject.assetsDir,
           injected,
           (source) => observeStep1(source, model, PRACTICAL, FAULT_CASE, SEED),
-          CROSS_REPO,
+          mirrorCrossRepo(subject.assetsDir),
         );
         const measured = measureAb(faulty.latent, referenceRun.latent);
         recorded.comparisons.push(
