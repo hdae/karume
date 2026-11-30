@@ -305,6 +305,25 @@ describe("the device report", () => {
   const plain = sessionSettingChoicesOf({ model: "m", quant: "q" }, judgement);
   const reported = sessionSettingChoicesOf({ model: "m", quant: "q" }, judgement, BARE);
 
+  /**
+   * `requiresFeatures` and the report's switches come from the one derivation of the runtime
+   * (`deviceSwitches`), so on a device without shader-f16 they agree on every value: the feature is
+   * named exactly where a receiving Session switches. Fault: keep a table of f16 values in models
+   * and let the runtime switch another value — the two answers part.
+   */
+  it("names shader-f16 in requiresFeatures exactly where a receiving Session switches without it", () => {
+    for (const { key, values } of reported.settings) {
+      for (const verdict of values) {
+        const switches = (verdict.device ?? []).some((report) => report.switches.length > 0);
+        assertEquals(
+          verdict.requiresFeatures.includes("shader-f16"),
+          switches,
+          `${key}: ${JSON.stringify(verdict.value)}`,
+        );
+      }
+    }
+  });
+
   /** Fault: give every verdict a report whatever the call — the device-free answer gains a field. */
   it("is absent without a device, and adds nothing else to the answer with one", () => {
     for (const { values } of plain.settings) {

@@ -37,6 +37,8 @@ import type { GpuFeaturesSpec, RequiredLimitsSpec } from "@karume/hub";
 import {
   type AcquireGpuOptions,
   applyDeviceSwitches,
+  type DeviceFacts,
+  deviceSwitches,
   type GpuContext,
   readAdapterLimits,
   type RequiredLimits,
@@ -51,14 +53,8 @@ type GpuFeatureEntry = {
    * request, not a requirement — the module doc).
    */
   readonly acquire: AcquireGpuOptions;
-  /** The feature's spelling in diagnostics (the WebGPU-side name). */
+  /** The feature's spelling in diagnostics and in the device's facts (the WebGPU-side name). */
   readonly label: string;
-  /**
-   * Whether the effective `SessionOptions` need this feature to run as requested (without it the
-   * runtime's Session runs them on another path — the f16 row of the device switches,
-   * `deviceSwitches` of `@karume/runtime`).
-   */
-  readonly requiredBy: (options: SessionOptions) => boolean;
   /** The field added to the declaration when it is required ({@link sessionGpuFeatures}). */
   readonly declare: GpuFeaturesSpec;
 };
@@ -68,7 +64,6 @@ const FEATURES = {
     wanted: (spec) => spec.shaderF16 === true,
     acquire: { shaderF16: "available" },
     label: "shader-f16",
-    requiredBy: (options) => options.linearCompute === "f16" || options.attentionCompute === "f16",
     declare: { shaderF16: true },
   },
 } as const satisfies { readonly [K in keyof Required<GpuFeaturesSpec>]: GpuFeatureEntry };
@@ -79,13 +74,43 @@ const FEATURES = {
 export type GpuFeatureName = (typeof FEATURES)[keyof typeof FEATURES]["label"];
 
 /**
+ * A device with the features a distribution can declare ({@link FEATURES}) but `absent`, and no
+ * other fact: the pair {@link needsFeature} compares.
+ *
+ * MUST: built on each call, not at module scope (no execution at import — the barrel's
+ * tree-shaking condition).
+ */
+const declarableFeatures = (absent?: string): DeviceFacts => ({
+  features: Object.values(FEATURES)
+    .map((feature) => feature.label)
+    .filter((label) => label !== absent),
+  wgslLanguageFeatures: [],
+  subgroupLanesLinear: false,
+  limits: { maxComputeWorkgroupStorageSize: 0 },
+});
+
+/**
+ * Whether `options` need the feature `label` to run as requested: the runtime's device switches
+ * (`deviceSwitches` of `@karume/runtime`) switch more on a device without it than on one with it,
+ * every other fact the same. Read from the runtime's derivation, so which value needs which feature
+ * is stated once, there (the module doc).
+ */
+const needsFeature = (label: string, options: SessionOptions): boolean => {
+  const keys = (device: DeviceFacts): string =>
+    deviceSwitches(options, device)
+      .switches.map((entry) => entry.key)
+      .join(",");
+  return keys(declarableFeatures(label)) !== keys(declarableFeatures());
+};
+
+/**
  * The device features the settings `options` need to run as requested (on a device without one
- * the runtime's Session switches them — {@link FEATURES}), by their WebGPU names (`"shader-f16"`
- * for an f16 compute).
+ * the runtime's Session switches them — {@link needsFeature}), by their WebGPU names
+ * (`"shader-f16"` for an f16 compute).
  */
 export const requiredGpuFeatures = (options: SessionOptions): readonly GpuFeatureName[] =>
   Object.values(FEATURES)
-    .filter((feature) => feature.requiredBy(options))
+    .filter((feature) => needsFeature(feature.label, options))
     .map((feature) => feature.label);
 
 /**
@@ -110,7 +135,9 @@ export const sessionGpuFeatures = (
   let merged = spec;
   for (const feature of Object.values(FEATURES)) {
     const declared = merged !== undefined && feature.wanted(merged);
-    if (!declared && feature.requiredBy(options)) merged = { ...merged, ...feature.declare };
+    if (!declared && needsFeature(feature.label, options)) {
+      merged = { ...merged, ...feature.declare };
+    }
   }
   return merged;
 };
