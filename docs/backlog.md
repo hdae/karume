@@ -241,8 +241,11 @@ maintainer's ruling of 2026-11-06).
          `nvidia-blackwell` and `apple-metal-3` (perf-ledger K-110); `nvidia-ampere`, E4B, 12B, 26B and a speculative
          decode are measured with no table's choices since then
          ([research 2026-11-18](research/2026-11-18-blackwell-gemv-table-decode.md) is of `nvidia-blackwell` before
-         that derivation). What the planner (`--gemv-plan`) still lists against the current default on the records the
-         tables were derived from: on `nvidia-blackwell` the int8 `262144 × 1536` case at one row; on `apple-metal-3`
+         that derivation), and `nvidia-blackwell` as regenerated on 2026-11-30 with no decode at all. What the planner
+         (`--gemv-plan`) still lists against the current default on the records the tables were derived from: on
+         `nvidia-blackwell`'s 84 records the int8 `262144 × 1536` case at one row (on the 85 of 2026-11-30, two int4
+         g32 cases for the rule of two records, `1024 × 5632` and `2816 × 1024`, at 1, 4 and 8 rows — 180 candidate
+         measurements —, and 2,958 in 145 groups that only a steady record fills); on `apple-metal-3`
          three cases at one row (int8 `262144 × 1536` and `1024 × 256`, int4 `3840 × 4096`); on `nvidia-ampere` 290 of
          the full set's 345 groups (counted only here);
        - no test runs a table's parallel rows on their own shapes on the development machine (an injected table would
@@ -254,12 +257,17 @@ maintainer's ruling of 2026-11-06).
          [research](research/2026-11-28-gemv-adoption-rule.md)) and the embedded tables**: `apple-m5` and
          `apple-metal-3` are regenerated under it at ×1.065 from the GEMV records their headers cite (the maintainer's
          ruling of 2026-11-28; 2 and 11 rows changed, each choice the tables held kept). `nvidia-ampere`'s records are
-         unsteady, so the rule of two records decides its every shape and gives its field back byte for byte. Left:
-         **`nvidia-blackwell` is not regenerated** — the maintainer waits for a second measurement on the RTX 5070 Ti;
-         the 84 records its header cites would change 6 rows under the new rule (one bf16 exception's read-ahead and
-         five int4 exceptions added, `outputs/misc/gemv-rule-2026-11-28/impl/table-diff-nvidia-blackwell.md`, outside
-         git). A table derived at another margin takes it on the generator's command line (`--gemv-margin`), whose
-         verdict lines also list what ×1.03 would change;
+         unsteady, so the rule of two records decides its every shape and gives its field back byte for byte.
+         `nvidia-blackwell` waited for a second measurement on the RTX 5070 Ti and was regenerated on 2026-11-30, on
+         the maintainer's ruling of that day that its one steady record of 2026-11-27 stands on its own: from the 84
+         records its header cited and that one, at ×1.065, each choice it held kept — 12 sequential exceptions added and
+         one bf16 exception's read-ahead changed, 5 parallel rows added and 23 row blocks set or moved (the spec lists
+         them). A table derived at another margin takes it on the generator's command line (`--gemv-margin`), whose
+         verdict lines also list what ×1.03 would change (15 decisions on `nvidia-blackwell`'s 85 records). Left:
+         **a first derivation under the rule of one steady record is not a fixed point** (not fixed): on
+         `nvidia-blackwell` the generator's first run gave two of the rows it added (int8 `262144 × 256` and int4 g32
+         `262144 × 1024`) row blocks of 4, and a second run, with those rows in the table as the table's choices, moved
+         both to 8; a third run changes nothing. The table was written by the second run;
        - left as they are after the implementation's reviews (2026-11-28), each open:
          - a reference whose re-timing pass throws makes its row a failure row, as a failed round does, so the group
            loses its candidates' gains and its class count (the conservative choice; leaving the re-timing absent would

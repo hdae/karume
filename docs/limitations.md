@@ -727,30 +727,33 @@ planned at the runtime default, and the windows it folds are counted unfused. It
 it plans its fusions with the default geometry profile's GEMV choices, and a Session plans them with
 those of its adapter's table. The two differ in one place. The linear → `static_quantize` fusion folds
 a linear whose shape has a parallel row, and each embedded table has rows on shapes the default has
-none for: `nvidia-blackwell` (the RTX 5070 Ti's table) on 20 (5 of them bf16 linears of regular
+none for: `nvidia-blackwell` (the RTX 5070 Ti's table) on 25 (5 of them bf16 linears of regular
 Gemma 4 E2B and E4B), `apple-metal-3` (the Apple M2's) on 13 (2 bf16; its 11 integer shapes are
 among `nvidia-blackwell`'s), `nvidia-ampere` (the RTX 3080 Ti's) on 11 (2 bf16; its 9 integer
-shapes are among `nvidia-blackwell`'s) and `apple-m5` (the Apple M5's) on 17 (6 bf16; 10 of its 11
-integer shapes are among `nvidia-blackwell`'s, and the eleventh is the int4 output head of Gemma 4
+shapes are among `nvidia-blackwell`'s) and `apple-m5` (the Apple M5's) on 17 (6 bf16; its 11
+integer shapes are among `nvidia-blackwell`'s, one of them the int4 output head of Gemma 4
 E4B q4_0 QAT, `262144 × 2560`); no registered table removes a row of the default or changes which
 rows read packed activations (a core-lane test). On such an adapter a linear of one of those shapes that
 feeds a `static_quantize`, with linear at `reorder` and at most 8 rows, is one fused step in the
 Session and two nodes in the estimate: the estimate then counts the linear's f32 output (4 · rows · N
-bytes: at most 393,216 for the 17 shapes that are not an output head, 8,388,608 for the three that
+bytes: at most 393,216 for the 18 shapes that are not an output head, 8,388,608 for the seven that
 are) where the Session has none, and may count the `static_quantize`'s output as packed int8 where
 the Session keeps it f32 (a bf16 linear is never fused with a following `static_quantize`, so only
 the integer-stored shapes can be). No graph of a
 Gemma 4 distribution has such a linear (2026-11-18): over every model and drafter graph of the three
 distributions, 2,072 of the 7,556 linears taken at 1, 4 and 8 rows are on one of the 37 shapes the
-table then had rows on and the default had none for — these 20 among them; drafter linears, the bf16
-linears of regular E2B and E4B and the int2 output heads of the mobile line —
+table then had rows on and the default had none for — the 20 it held until 2026-11-30 among them;
+drafter linears, the bf16 linears of regular E2B and E4B and the int2 output heads of the mobile line —
 and none feeds a `static_quantize` (only linears of the mobile line feed one); the fusion plans of the mobile line's `i4`, `i4-gemvpar` and `i4-fast`
 at 1, 4 and 8 rows are the same step for step under both sets of choices, and so is every byte
 (resident, peak and each scenario's workspace) of 23 estimates: the models and drafters of the three
 distributions at their `bf16`, `i4`, `i4-gemvpar` and `i4-fast` presets. That comparison was made with
-`nvidia-blackwell`'s choices; the shapes the other three tables add are bf16 ones, among those, or
-`apple-m5`'s int4 output head, which no `static_quantize` follows (the recipe inserts none around the
-head), so no Gemma 4 linear of theirs feeds a `static_quantize` either. A table
+`nvidia-blackwell`'s choices of that day and was not run again. The five rows the table added on
+2026-11-30 are on output heads — the int4 ones of E2B and E4B q4_0 QAT (`262144 × 1536`, `262144 × 2560`)
+and of the 12B and 26B A4B drafters (`262144 × 1024`), the int8 one of the E2B and E4B drafters
+(`262144 × 256`) —, which no `static_quantize` follows (the recipe inserts none around a head), and on the
+int8 E4B drafter's `256 × 5120`, a drafter linear. The shapes the other three tables add are bf16 ones
+or among `nvidia-blackwell`'s, so no Gemma 4 linear of theirs feeds a `static_quantize` either. A table
 injected with `acquireGpu({ geometryProfile })` that names other parallel shapes is in the same
 position, and nothing checks it. The `unaccounted` field
 lists what is not counted, verbatim — ① fusion the options passed do not describe ② the quantization
@@ -929,14 +932,17 @@ GEMM skeleton while being ×6 faster at M=8 and ×3 faster at M=32. 4 by-design 
   default but in the table of the device that gains from it. Each of the four measured devices has a table derived
   from its own GEMV sweep records. Such a table starts from the default's exceptions: it keeps the ones its records
   give no evidence about, and replaces one only when its records adopt another variant over it, which takes ×1.10
-  in every group under the rule of two records (`nvidia-ampere`, `nvidia-blackwell`), or ×1.065 times the two
+  in every group under the rule of two records (`nvidia-ampere`), or ×1.065 times the two
   kernels' gaps in every steady record under the rule of one steady record (`apple-metal-3` and `apple-m5`,
-  regenerated so on 2026-11-28) — a device on which an inherited exception is slower by less keeps it.
+  regenerated so on 2026-11-28, and `nvidia-blackwell`, on 2026-11-30) — a device on which an inherited exception
+  is slower by less keeps it.
   - `nvidia-ampere` (RTX 3080 Ti, Node, Vulkan): the default's 22, and 50 of its own — 37 int4 and 11 int8 shapes of
     the QAT models and their MTP drafters, the bf16 output head of regular E2B, `262144 × 1536`, and bf16
     `10240 × 2560` (×1.10 to ×1.88).
-  - `nvidia-blackwell` (RTX 5070 Ti, Chrome, D3D12): the default's 22, two of them with its own variant (bf16
-    `1536 × 256` `c16u8` and `4096 × 2560` `c16u16`, ×1.11 to ×1.21), and 41 int4 and int8 shapes of its own.
+  - `nvidia-blackwell` (RTX 5070 Ti, Chrome, D3D12): the default's 22, three of them with its own variant (bf16
+    `1536 × 256` `c16u8` and `4096 × 2560` `c16u16`, ×1.11 to ×1.21; `4096 × 1536` `c16u16`, ×1.069, which the
+    rule of one steady record replaced), and 53 int4 and int8 shapes of its own (12 of them, ×1.079 to ×1.302,
+    added by the rule of one steady record).
   - `apple-metal-3` (Apple M2, Chrome, Metal): the default's 22, 17 of them with its own variant of 32 to 256
     columns per workgroup (×1.10 to ×1.54 on 15; ×1.070 and ×1.089 on bf16 `6144 × 1536` and `4096 × 2560`, which
     the rule of one steady record replaced), and 70 int2, int4 and int8 shapes of its own. The M2's records compare
@@ -963,8 +969,8 @@ GEMM skeleton while being ×6 faster at M=8 and ×3 faster at M=32. 4 by-design 
     and 16 words read ahead; none at 4 and no bf16 row — and none of them is adopted.
 - **On each embedded table's adapter the parallel rows are that table's**: `nvidia-ampere` 49 apart from the
   default's (other lanes on 14 of the default's rows, one of them bf16; 11 rows on shapes the default has none for, 2
-  of them bf16; the staged form or another row block on the rest); `nvidia-blackwell` 62 apart from the default's
-  (other lanes on 23 of the default's rows, one of them bf16; 20 rows on shapes the default has none for, 5 of them
+  of them bf16; the staged form or another row block on the rest); `nvidia-blackwell` 69 apart from the default's
+  (other lanes on 23 of the default's rows, one of them bf16; 25 rows on shapes the default has none for, 5 of them
   bf16; the staged form or another row block on the rest); `apple-metal-3` 69 apart from the default's (other lanes
   on 35 of the default's rows, 4 of them bf16; 13 rows on shapes the default has none for, 2 of them bf16; the staged
   form cleared or another row block on the rest); `apple-m5` 66 apart from the default's (other lanes on 18 of the
@@ -972,14 +978,15 @@ GEMM skeleton while being ×6 faster at M=8 and ×3 faster at M=32. 4 by-design 
   each of the 49 rows it changes, and the staged form set or cleared on 7 of them). Each table is derived from GEMV sweep records of one device:
   the RTX 3080 Ti under Node on Vulkan, the RTX 5070 Ti in Chrome on D3D12, the Apple M2 and the Apple M5 in Chrome
   on Metal. A Session with linear at `reorder` there gives other bits than the same Session on another adapter on
-  the shapes whose lanes differ or whose row is new (25, 43, 48 and 35 of them), inside the band of `linear`. Each row of a table's own met the
+  the shapes whose lanes differ or whose row is new (25, 48, 48 and 35 of them), inside the band of `linear`. Each row of a table's own met the
   adoption rule in every record that is evidence ([spec](spec/geometry-profiles.md#deriving-the-gemv-choices)).
   A decode token was measured with `nvidia-blackwell` as it was before its derivation from 82 records (QAT `i4-fast`
   E2B, E4B and 12B, the same tokens — [research](research/2026-11-18-blackwell-gemv-table-decode.md)); with the rows
   derived on 2026-11-19, `nvidia-blackwell` and `apple-metal-3` were measured end to end on E2B alone and
   `nvidia-ampere` was not ([research](research/2026-11-19-gemv-tables-across-devices.md) §3) — measurements taken
   before the derivation of 2026-11-21 that the three tables hold now (`apple-metal-3` with what the rule of one
-  steady record added on 2026-11-28) —, and no test runs a
+  steady record added on 2026-11-28, `nvidia-blackwell` with what it added on 2026-11-30, which no decode was
+  measured with) —, and no test runs a
   table's rows on their own shapes on the development machine — the records hold their band readings. A parallel row is reached
   only by a Session that runs linear at `reorder`: of regular (bf16) Gemma 4's presets only `bf16-fast` declares
   that level (in the recipe and the local mirror, not published yet), so only its Sessions run the bf16 rows.

@@ -344,14 +344,14 @@ matched without a description: the predicted table of [the three levels](#the-th
   pairing); no size reads the
   sequential variants, a row's lanes, its staged flag or its row block. No registered
   table removes a parallel row of the default, moves a packed flag or adds a packed row. Each adds rows on shapes the
-  default has none for — `nvidia-ampere` 11, `nvidia-blackwell` 20, `apple-metal-3` 13 and `apple-m5` 17 —, so on
+  default has none for — `nvidia-ampere` 11, `nvidia-blackwell` 25, `apple-metal-3` 13 and `apple-m5` 17 —, so on
   its adapter the Session's fusion plan differs from the estimate's where a linear of one of those shapes feeds a
   `static_quantize` with linear at `reorder` and at most 8 rows. A bf16 linear is never fused with a following
-  `static_quantize`, and the integer shapes `nvidia-ampere`, `apple-metal-3` and `apple-m5` add are among those
-  `nvidia-blackwell` adds, except `apple-m5`'s int4 `262144 × 2560`: the output head of Gemma 4 E4B q4_0 QAT, which
-  no `static_quantize` follows (its recipe inserts none around the head). No graph of a Gemma 4 distribution has such
-  a linear: their plans and estimates are the same under each table ([limitations](../limitations.md), the section
-  on `workspaceBytes`).
+  `static_quantize`, and the integer shapes `nvidia-ampere`, `apple-metal-3` and `apple-m5` add are among the 20
+  `nvidia-blackwell` adds: linears of the MTP drafters and output heads, among them the int4 output heads of Gemma 4
+  E2B and E4B q4_0 QAT (`262144 × 1536`, `262144 × 2560`), which no `static_quantize` follows (their recipe inserts
+  none around a head). No graph of a Gemma 4 distribution has such a linear: their plans and estimates are the same
+  under each table ([limitations](../limitations.md), the section on `workspaceBytes`).
 - The default profile's sequential variant is 32 columns per workgroup and 4 weight words read ahead (`c32u4`). Its
   per-shape exceptions are 22 bf16 linears of regular Gemma 4 E2B and E4B, which read 8 or 16 words ahead: `c16u8`
   on 11 shapes, `c16u16` on 10 and `c32u16` on `1536 × 256`. A bf16 word holds 8 elements where an int4 word holds
@@ -392,7 +392,7 @@ matched without a description: the predicted table of [the three levels](#the-th
     `c16u1` on two int4 output heads each, `c16u8` on the 12B drafter's int4 output head `262144 × 1024` and `c32u8`
     on bf16 `10240 × 2560` (the smallest gains of the 50 ×1.10 to ×1.88). The bf16 output head of regular E4B,
     `262144 × 2560`, has none: against the general variant's repeated fastest time no candidate reaches ×1.10
-    (`c16u4` ×0.97 to ×1.00). Of the 50, 32
+    (`c16u4` ×0.97 to ×1.00). Of the 50, 40
     are on shapes `nvidia-blackwell` has an exception for too, 6 of them with the same variant.
   - 49 parallel rows apart from the default's. 38 of the default's 88 rows are changed — 37 integer-stored and bf16
     `512 × 1536`, at 32 lanes in place of 16 (×1.20 at one row, not slower at 4 and 8): other lanes on 14, the staged
@@ -405,25 +405,36 @@ matched without a description: the predicted table of [the three levels](#the-th
     rows with other lanes and on the 11 added ones, inside the band of `linear`. On the other 24 changed rows it
     writes the words of the default's row: the staged form and the row-blocked form give the parallel GEMV's words
     at the same lanes.
-- `nvidia-blackwell`'s field is the default profile's choices with what the derivation adopts from 84 GEMV sweep
-  records of the RTX 5070 Ti in Chrome (D3D12) in place:
-  - The default's 22 exceptions, in the default's order; two of them with the variant the records adopt over the
-    default's: bf16 `1536 × 256` runs `c16u8` in place of `c32u16` (×1.19 to ×1.21), and bf16 `4096 × 2560`
-    `c16u16` in place of `c16u8` (×1.11 to ×1.12). On the other 20 no variant reaches the ×1.10 that replaces an
-    exception.
-  - 41 per-shape exceptions after them, on int4 (32) and int8 (9) shapes, which read 8 or 16 words ahead: `c16u8` on
-    16 shapes, `c32u8` on 15, `c16u16` on 9 and `c32u16` on one.
-  - 62 parallel rows apart from the default's. 41 of the default's 71 integer-stored rows are changed: other lanes
-    on 22, the staged flag set on 31, another row block on 6 (three lose theirs, two go from 4 to 8 and one from 2 to
-    4). One of its 17 bf16 rows is changed, `2560 × 4096`: 32 lanes, staged, in place of 16 (×1.22 to ×1.23 at one
-    row, not slower at 4 and 8); on the other 16 no candidate reaches ×1.10. 20 rows are on shapes the default has
-    none for: int4 8 and int8 5 (shapes of the MTP
-    drafters), the int2 output heads `262144 × 1536` and `262144 × 2560`, and bf16 5 — `8960 × 1536`,
-    `1536 × 2048`, `12288 × 1536`, `10240 × 2560` and `2560 × 256`. Of these 5, 3 have 8 lanes, one 16 and one 32,
-    two of them staged; each is ×2.06 to ×4.1 faster than the default's choice at one row (the sequential GEMV),
-    ×1.92 to ×4.1 at 4 rows and ×1.04 to ×2.20 at 8 (the GEMM), in four records or more at each row count.
+- `nvidia-blackwell`'s field is the default profile's choices with what the derivation adopts from 85 GEMV sweep
+  records of the RTX 5070 Ti in Chrome (D3D12) in place — 56 sequential decisions and 69 parallel ones adopted. The
+  rule of two records adopted 43 and 62 of them from 84 records of 2026-11-18 and 19 (2026-11-21); the table was
+  regenerated on 2026-11-30 by the rule of one steady record from those choices, which it keeps every one of, with
+  a steady record of 2026-11-27 (the `explore` set) as the 85th, and that added 13 sequential choices, 5 parallel
+  rows and 23 row blocks:
+  - The default's 22 exceptions, in the default's order; three of them with the variant the records adopt over the
+    default's: bf16 `1536 × 256` runs `c16u8` in place of `c32u16` (×1.19 to ×1.21), bf16 `4096 × 2560` `c16u16` in
+    place of `c16u8` (×1.11 to ×1.12), and bf16 `4096 × 1536` `c16u16` in place of `c16u8` (the rule of one steady
+    record's, ×1.069 to ×1.074). On the other 19 no variant qualifies to replace one.
+  - 53 per-shape exceptions after them, on int4 (43) and int8 (10) shapes, which read 8 or 16 words ahead: `c32u8` on
+    22 shapes, `c16u8` on 19, `c16u16` on 10 and `c32u16` on 2. Twelve of the 53 are the rule of one steady
+    record's: 11 int4 and int8 `256 × 5120`, the smallest gains ×1.079 to ×1.302.
+  - 69 parallel rows apart from the default's. 43 of the default's 71 integer-stored rows are changed: other lanes
+    on 22, the staged flag set on 31, another row block on 26 (18 without one take one — 2 on 10, 4 on 5, 8 on 3 —,
+    four go from 4 to 8, one from 2 to 4, and three lose theirs). One of its 17 bf16 rows is changed, `2560 × 4096`:
+    32 lanes, staged, in place of 16 (×1.22 to ×1.23 at one row in the records of 2026-11-18 and 19, not slower at 4
+    and 8); on the other 16 no candidate qualifies. 25 rows are on shapes the default has none for: int4 11 and int8
+    7 (shapes of the MTP drafters, their output heads among them, and the int4 output heads of E2B and E4B q4_0 QAT),
+    the int2 output heads `262144 × 1536` and `262144 × 2560`, and bf16 5 — `8960 × 1536`, `1536 × 2048`,
+    `12288 × 1536`, `10240 × 2560` and `2560 × 256`. Of these 5, 3 have 8 lanes, one 16 and one 32, two of them
+    staged; each is ×2.06 to ×4.1 faster than the default's choice at one row (the sequential GEMV), ×1.92 to ×4.1 at
+    4 rows and ×1.04 to ×2.20 at 8 (the GEMM), in four records or more of 2026-11-18 and 19 at each row count. Five
+    of the 25 are the rule of one steady record's, from the record of 2026-11-27 alone: the int4 g32 output heads
+    `262144 × 1536` and `262144 × 2560` (8 lanes, staged, row blocks of 4) and `262144 × 1024` (4 lanes, staged, row
+    blocks of 8), and int8 `256 × 5120` (32 lanes, staged) and `262144 × 256` (4 lanes, row blocks of 8), each
+    ×1.276 to ×9.356 faster than the default's choice at one row, ×1.569 to ×7.009 at 4 rows and ×1.375 to ×4.887 at
+    8.
   - With linear at `reorder`, a Session on that adapter adds in another order than one on another adapter on the 23
-    rows with other lanes and on the 20 added ones, inside the band of `linear`. On the other 19 changed rows it
+    rows with other lanes and on the 25 added ones, inside the band of `linear`. On the other 21 changed rows it
     writes the words of the default's row: the staged form and the row-blocked form give the parallel GEMV's words
     at the same lanes.
 - `apple-metal-3`'s field is the default profile's choices with what the derivation adopts from 14 GEMV sweep
@@ -879,9 +890,9 @@ written.
   parallel rows in place and its 50 pinned exceptions and 11 pinned parallel rows after them; `nvidia-blackwell`'s,
   `apple-metal-3`'s and `apple-m5`'s hold the default's general variant and thread target, the default's 22
   exceptions in the default's order — each with the default's variant except the ones the case names with the
-  table's (two, 17 and none) —, the counted exceptions of their own after them (41, 70 and 45), and every parallel
-  row of the default in the default's order, a counted number of them changed (42, 56 and 49), with the counted rows
-  added (20, 13 and 17); no registered table
+  table's (three, 17 and none) —, the counted exceptions of their own after them (53, 70 and 45), and every parallel
+  row of the default in the default's order, a counted number of them changed (44, 56 and 49), with the counted rows
+  added (25, 13 and 17); no registered table
   removes a parallel row of the default, moves a packed flag or adds a
   packed row; a profile with other choices changes the selection and the pipeline key (core lane).
 - Every per-shape exception of the sequential variant that can run — the default profile's and those of every

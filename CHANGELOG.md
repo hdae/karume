@@ -295,8 +295,9 @@ measurements in `docs/research/`.
   adds two sequential exceptions (int4 `12288 × 1536`, int8 `256 × 2560`); `apple-metal-3` adds five (int4, int8 and
   int2), gives two bf16 exceptions another variant (`6144 × 1536` and `4096 × 2560`, `c128u16`) and moves four int4
   g32 parallel rows from a row block of 4 to 2. A sequential variant and a row block write the words of the choice
-  they replace, so no Session's numbers change on those adapters. `nvidia-ampere` (its records are unsteady, so the
-  rule of two records gives its field back) and `nvidia-blackwell` (waiting for a second measurement) are unchanged.
+  they replace, so no Session's numbers change on those adapters. `nvidia-ampere` is unchanged (its records are
+  unsteady, so the rule of two records gives its field back); `nvidia-blackwell` is derived again in its own entry
+  (below).
 - `@karume/runtime`: the embedded table `nvidia-ampere` carries the grid-fill rule of the GEMM, (128, 48) over the
   code's ladder with its largest step in the skeleton form `tas-tb-un`, derived from two grid records of the
   RTX 3080 Ti that time the ladder's forms; its tile families and GEMV choices are unchanged.
@@ -305,6 +306,15 @@ measurements in `docs/research/`.
   3080 Ti, kernel time only), with the same output words; a Session compiles more distinct tiles at first use. The
   table matches every Ampere adapter by vendor and architecture, so a smaller Ampere GPU runs integers measured on the
   RTX 3080 Ti.
+- `@karume/runtime`: the embedded table `nvidia-blackwell` holds GEMV choices derived again by the rule of one steady
+  record at ×1.065 from the 84 GEMV records its header cited and one steady record of the RTX 5070 Ti of 2026-11-27,
+  every choice it held kept: it adds 12 sequential exceptions (11 int4 shapes and int8 `256 × 5120`), gives bf16
+  `4096 × 1536` `c16u16` in place of `c16u8`, adds five parallel rows — the int4 g32 output heads `262144 × 1536`
+  and `262144 × 2560` of E2B and E4B q4_0 QAT and `262144 × 1024` of the 12B and 26B A4B drafters, the int8
+  `256 × 5120` of the E4B drafter and `262144 × 256` of the E2B and E4B drafters — and sets or moves 23 row blocks (19 rows without one
+  take one, four go from 4 to 8). A sequential variant and a row block write the words of the choice they replace;
+  with linear at `reorder`, a Session on a Blackwell adapter adds in another order on the five new rows' shapes,
+  inside the band of `linear`.
 - The benchmark app (private): the GEMV patterns are counted by the rule of one steady record
   (`gemvSteadyReading` of `@karume/runtime/tune`: a candidate's row against the reference's row of the same group,
   and against the device table's choice where the record names it, as the derivation keeps a table's choice),
