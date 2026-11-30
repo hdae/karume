@@ -7,9 +7,9 @@
  * table is built here from synthetic records of one adapter (the grid records from
  * packages/runtime/tests/helpers/grid-records.ts). The formatter is the real one. No GPU.
  *
- * The two RTX 3080 Ti grid records `nvidia-ampere`'s field was derived from (2026-11-28, the five
- * tiles alone, outside git under `outputs/`) derive that field again, its ladder plain, against the
- * table without the field; on a machine without them the case is skipped with one console line.
+ * The two RTX 3080 Ti grid records `nvidia-ampere`'s field was derived from (2026-11-29, the ladder
+ * with its forms, outside git under `outputs/`) derive that field again, its largest step in the
+ * skeleton form, against the table without the field; on a machine without them the case is skipped with one console line.
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -173,17 +173,17 @@ describe("the command line with --grid-records", () => {
   });
 });
 
-describe("replaying the RTX 3080 Ti grid records of 2026-11-28", () => {
+describe("replaying the RTX 3080 Ti grid records of 2026-11-29", () => {
   const paths = [
-    "outputs/workbench/node-nvidia-geforce-rtx-3080-ti/geometry-sweep_2026-11-28T05-13-00.json",
-    "outputs/workbench/node-nvidia-geforce-rtx-3080-ti/geometry-sweep_2026-11-28T05-21-20.json",
+    "outputs/workbench/node-nvidia-geforce-rtx-3080-ti/geometry-sweep_2026-11-29T19-33-40.json",
+    "outputs/workbench/node-nvidia-geforce-rtx-3080-ti/geometry-sweep_2026-11-29T19-59-52.json",
   ];
   const missing = paths.filter((path) => !existsSync(join(REPOSITORY_ROOT, path)));
   if (missing.length > 0) {
     console.log(`skipped: the replay of nvidia-ampere's grid records needs ${missing.join(", ")}`);
   }
   it.skipIf(missing.length > 0)(
-    "derives nvidia-ampere's field again — (256, 48) on the plain ladder — against the table without it",
+    "derives nvidia-ampere's field again — (128, 48), the largest step in the skeleton form — against the table without it",
     () => {
       const records = paths.map((path) =>
         loadRecord(readFileSync(join(REPOSITORY_ROOT, path)), path, "grid-records"),
@@ -195,11 +195,13 @@ describe("replaying the RTX 3080 Ti grid records of 2026-11-28", () => {
         { table: bucketsOnly },
       );
       assertEquals(derivation.gemmGrid, gemmGrid);
-      assertEquals(derivation.gemmGrid?.keepLargest.minWorkgroups, 256);
+      assertEquals(derivation.gemmGrid?.keepLargest.minWorkgroups, 128);
       assertEquals(derivation.gemmGrid?.minWorkgroups, 48);
-      // The records time no form: every step stays plain
-      assert(derivation.steps.every((step) => step.form === undefined));
-      assert(derivation.gemmGrid?.ladder.every((tile) => tile.form === undefined));
+      // Only the largest step clears the bar for a form; the others stay plain
+      assertEquals(
+        derivation.gemmGrid?.ladder.map((tile) => tile.form),
+        ["tas-tb-un", undefined, undefined, undefined, undefined],
+      );
     },
   );
 });

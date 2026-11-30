@@ -81,7 +81,7 @@
       "node-nvidia-geforce-rtx-3080-ti": "a71b92e402df085edc32ec2d209f6a0be6a08fd4132c52cedb85560aa047f8b6"
     },
     "irodori-v4-small-dit-cut2/s48-s513/exact/census": {
-      "node-nvidia-geforce-rtx-3080-ti": "6ae5fccba37948234ae7f71b863f5daf27eed0bc0ffbe4e60d8404d72bf42edb"
+      "node-nvidia-geforce-rtx-3080-ti": "2ddc924830d417633e9c7f9c31d52d2bc8a7af5bad3e361acec74dc2f4af5c25"
     },
     "irodori-v4-small-dit-cut2/s48-s513/exact/outputs": {
       "node-nvidia-geforce-rtx-3080-ti": "aa0b29af4218e70b6be07856d32e66bd781cc270f1f89ed13189332024e614a7"
@@ -117,7 +117,7 @@
       "node-nvidia-geforce-rtx-3080-ti": "d859c8c77440504e9f8cb194307cef62f29c48c6a7002f3e4f1ebecc04f50ab5"
     },
     "wan2.2-ti2v-5b-transformer-cut2/s16-s513/exact/census": {
-      "node-nvidia-geforce-rtx-3080-ti": "4de661e52e8fb89c7f5b70ae8aa1103d1cd6e40fc3e423147c7b1f3314668697"
+      "node-nvidia-geforce-rtx-3080-ti": "6465d2e0c35988fd49e6df1acf7fd2efbb4faa80806a79a8b9567b266f7bc63b"
     },
     "wan2.2-ti2v-5b-transformer-cut2/s16-s513/exact/outputs": {
       "node-nvidia-geforce-rtx-3080-ti": "8ffee64a894acbbf9e170ed03e2bde3e1521dd43c7b207b979b47700ad0eb08a"

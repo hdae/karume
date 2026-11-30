@@ -358,7 +358,9 @@ maintainer's ruling of 2026-11-06).
          derive `nvidia-ampere`'s (256, 48), plain). Dry run on its two records of the new set (2026-11-29, against
          the table without the field, not written): step 0 takes `tas-tb-un` (×1.304), steps 1 to 4 stay plain
          (`tb-un` ×0.994 to ×1.007), and (128, 48) over that ladder at ×0.772 is written over the plain ladder's
-         (256, 48) at ×0.931 — regenerating `nvidia-ampere` from them waits on the maintainer's go.
+         (256, 48) at ×0.931. `nvidia-ampere` was regenerated from them on the maintainer's go (2026-11-30): its
+         field is (128, 48) with step 0 in `tas-tb-un`; the two census rows of this machine's corpus runs that the
+         new keys move were recorded again, their output rows unchanged.
          Waiting, each on that device's own grid records
          of the new set (a record with rounded GPU timestamps is no evidence: Chrome needs its WebGPU developer-features
          flag; the benchmark page's default run takes the set), then a dry run and the maintainer's go to regenerate:

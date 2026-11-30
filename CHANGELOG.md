@@ -293,8 +293,9 @@ measurements in `docs/research/`.
   g32 parallel rows from a row block of 4 to 2. A sequential variant and a row block write the words of the choice
   they replace, so no Session's numbers change on those adapters. `nvidia-ampere` (its records are unsteady, so the
   rule of two records gives its field back) and `nvidia-blackwell` (waiting for a second measurement) are unchanged.
-- `@karume/runtime`: the embedded table `nvidia-ampere` carries the grid-fill rule of the GEMM, (256, 48) over the
-  code's ladder, derived from two grid records of the RTX 3080 Ti; its tile families and GEMV choices are unchanged.
+- `@karume/runtime`: the embedded table `nvidia-ampere` carries the grid-fill rule of the GEMM, (128, 48) over the
+  code's ladder with its largest step in the skeleton form `tas-tb-un`, derived from two grid records of the
+  RTX 3080 Ti that time the ladder's forms; its tile families and GEMV choices are unchanged.
   On an adapter it matches, linear, matmul and bmm take the tile the dispatch grid's workgroup count picks instead
   of the row-count bucket's (a census-weighted ×0.926 of the GEMM time over the grid set's 33 cases on the RTX
   3080 Ti, kernel time only), with the same output words; a Session compiles more distinct tiles at first use. The

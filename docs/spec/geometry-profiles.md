@@ -122,8 +122,8 @@ count instead of the row count alone (`gemmGrid` — ADR [0157](../decisions/015
 - **Without the field** the lookup is the `gemmRows` rule of M, the same object as before the field existed, so a
   table without it keeps every pipeline key, WGSL text and dispatch. The default profile carries no rule.
 - **The table that carries it**: `nvidia-ampere`, with the code's ladder, K floor and padding bound and the integers
-  (256, 48) derived from two grid records of the RTX 3080 Ti (Node, Vulkan) of 2026-11-28 against its bucket-only
-  table — the generator given the grid records and the 24 GEMV sweep records its header cites, its tile families
+  (128, 48), its largest step in the skeleton form `tas-tb-un`, derived from two grid records of the RTX 3080 Ti
+  (Node, Vulkan) of 2026-11-29 — the generator given the grid records and the 24 GEMV sweep records its header cites, its tile families
   carried over and its GEMV choices derived again unchanged. On its adapter linear, matmul and bmm take the rule's
   tile; their output words are the bucket tile's (on the development machine the corpus's output rows are unchanged
   and 8 of its 22 census rows moved by the tile alone). The table is matched by vendor and architecture
