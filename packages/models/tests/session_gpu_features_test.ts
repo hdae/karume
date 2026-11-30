@@ -304,7 +304,7 @@ test("every family checks the GPU it acquired through assertAcquiredGpuCapabilit
       "assertAcquiredGpuCapabilities(",
       `${file}: the helper is not called after acquisition`,
     );
-    for (const bare of ["assertGpuFeaturesGranted(", "assertRequiredLimitsSatisfied("]) {
+    for (const bare of ["applyDeviceSwitches(", "assertRequiredLimitsSatisfied("]) {
       assert(!after.includes(bare), `${file}: '${bare}' is written by hand after acquisition`);
     }
   }
