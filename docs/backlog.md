@@ -49,8 +49,12 @@ maintainer's ruling of 2026-11-06).
    possible in principle). Left:
    - 26B's QAT MTP drafter (`google/gemma-4-26B-A4B-it-qat-q4_0-unquantized-assistant`), which the recipe ships, with
      every expert resident only: the expert cache keeps refusing `speculative`, and the two together are not planned
-     (the maintainer's ruling of 2026-11-27 — taken up later if needed). Left: the export's goldens, the run in Chrome
-     on the RTX 5070 Ti (the VRAM headroom and the acceptance). Uploaded to `karume-gemma4-qat` on 2026-11-30 on the
+     (the maintainer's ruling of 2026-11-27 — taken up later if needed). Run in Chrome on the RTX 5070 Ti from the
+     local mirror (2026-11-30, the Playground's chat page, three turns, one run each): with the drafter 77 of 138 and
+     142 of 273 drafted tokens were accepted in the two long turns, the tokens were the ones of the run without it,
+     and under `i4-fast` the decode was 98.5 / 79.4 / 97.9 tokens per second against 88.4 / 75.8 / 94.6 without it
+     (`i4` with the drafter: 80.7 / 67.6 / 73.5; `i4` without it was not run). Left: the export's goldens and the
+     VRAM headroom. Uploaded to `karume-gemma4-qat` on 2026-11-30 on the
      maintainer's approval (the three drafter parts, with the manifest and the card files). The local mirror
      `models/karume-gemma4-qat` holds `26b/drafter` since 2026-11-28, where the mirror e2e takes its manifest and
      drafter container (no GPU); this machine checks the drafter on the 12-layer cut
@@ -362,11 +366,18 @@ maintainer's ruling of 2026-11-06).
          (256, 48) at ×0.931. `nvidia-ampere` was regenerated from them on the maintainer's go (2026-11-30): its
          field is (128, 48) with step 0 in `tas-tb-un`; the two census rows of this machine's corpus runs that the
          new keys move were recorded again, their output rows unchanged.
+         `nvidia-blackwell` takes no field (dry run of 2026-11-30 on the RTX 5070 Ti's two grid records of that day,
+         both steady, the table unchanged): step 0 takes `tb-un` (×1.154), steps 1 to 4 stay plain, and none of the 35
+         pairs qualifies over either ladder. The lowest weighted time is (128, 128) over the ladder with the steps'
+         forms at ×0.976, refused because two heavy cases get slower than the table's own tile beyond the tolerance
+         (`grid-linear-m729-n1152-k1152-wf32` at ×0.862 and `grid-linear-m768-n2560-k10240-wi4g32` at ×0.897), while
+         others gain much (`grid-linear-m768-n128-k2816-wi4g32` ×3.549, `grid-linear-m768-n256-k1536-wbf16` ×2.992):
+         the rule's two thresholds do not separate the two groups on this device. A rule of another shape for it is
+         not designed.
          Waiting, each on that device's own grid records
          of the new set (a record with rounded GPU timestamps is no evidence: Chrome needs its WebGPU developer-features
          flag; the benchmark page's default run takes the set), then a dry run and the maintainer's go to regenerate:
-         `nvidia-blackwell` (the RTX 5070 Ti), `apple-metal-3` (the M2) and `apple-m5` (the M5); `apple-metal-3-shared`
-         takes no field (a shared table);
+         `apple-metal-3` (the M2) and `apple-m5` (the M5); `apple-metal-3-shared` takes no field (a shared table);
        - outside the rule's scope, each its own item if taken up: the i8a8 linear (keyed by M only too, not measured
          at small N), the states-shaped and row-block attention (they read the default bucket table directly), conv1d /
          conv2d / conv3d and the fused attention's fixed fields.
