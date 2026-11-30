@@ -516,24 +516,37 @@ maintainer's ruling of 2026-11-06).
     6. **Done (2026-11-29).** Device fallbacks become warned switches, and the query reports them (decision 8, and
        decision 7's device report left from item 5). Built on the current structure, not on the strategy registry
        ([spec/numerics.md](spec/numerics.md#what-a-device-switches)): one runtime derivation of the switches from a
-       device's facts (`deviceSwitches`, `DeviceFacts` read with `deviceFacts(gpu)`), applied by Session construction
-       before anything derives from the options and by `applyDeviceSwitches`, which warns once per device and key; f16
-       without `shader-f16` runs `"f32"` (the throw is removed), with the refusals judged on the requested values; the
+       device's facts (`deviceSwitches`, `DeviceFacts` — plain JSON data — read with `deviceFacts(gpu)`), applied by
+       Session construction before anything derives from the options and by `applyDeviceSwitches`, which warns once per
+       device and key; f16 without `shader-f16` runs `"f32"` (the throw is removed), with the refusals judged on the
+       requested values (a linear's at the first run's plan step, before fusion, on every linear of the plan); the
        attention dp4a canary's untrusted verdict runs that attention in f32 and its `emu-exact` verdict warns once; the
        online attention's three-dispatch fallback for the device warns once (`decideAttentionRoute`);
        `acquireGpu({ shaderF16: "available" })`; in `@karume/models` a manifest's `gpuFeatures` is a request — a
-       self-acquired device asks for `"available"`, a shared GPU's switches are told at admission before any weight part
-       is fetched, and the limits stay a requirement; and the query's device report — `sessionSettingChoices` given
-       `device` says per verdict and receiving Session which settings switch and to what, how each online attention
+       self-acquired device asks for `"available"`, a shared GPU's switches are told at admission after its refusals and
+       before any weight part is fetched, and the limits stay a requirement; and the query's device report —
+       `sessionSettingChoices` given `device` (checked at the query's boundary) says per verdict and receiving Session
+       which settings switch, to what and with the Session's warning, how each online attention
        runs, which device features its kernels use where the device has them (`subgroups`,
        `packed_4x8_integer_dot_product`) and whether the attention canary decides part of it, all from the runtime's
-       `deviceReport` (the functions Session construction calls). Left: the subgroup forms (`REORDER_STRATEGIES`
-       `rmsNorm` / `linearGemv`) still throw — they are no public option since 2026-11-15, so their fallback is decided
-       when a per-adapter table lists one; the memory estimate does not apply the switches (S runs in f32 after an f16 or
-       untrusted switch, so the memory a Session takes can exceed its estimate); a switch shows in the warning and the
-       pipeline keys only (a diagnostics record of the switches is proposed to the maintainer separately); the online
-       fallback is told once per device whatever the head depth; the query reports on facts read from an acquired
-       device or given by hand (an adapter reader for a device not yet acquired is not built).
+       `deviceReport` (the functions Session construction calls). Left:
+       - the subgroup forms (`REORDER_STRATEGIES` `rmsNorm` / `linearGemv`) still throw — they are no public option
+         since 2026-11-15, so their fallback is decided when a per-adapter table lists one;
+       - the memory estimate does not apply the switches: S runs in f32 after an f16 or untrusted switch (an f16
+         `attentionCompute`, or a8 with `attentionScoreStorage: "none"` after an untrusted canary verdict), so the
+         memory a Session takes can exceed its estimate;
+       - the warn-once key is per device, not per head depth or per set of switched keys: the first Session's text
+         stays — a later `attentionCompute: "f16"` switch after a `linearCompute` one shows only in the pipeline keys,
+         the untrusted warning's `"none"` clause only when the first a8 Session asked for it, and the online fallback
+         is told for the first head depth only;
+       - a refusal that depends on the online attention's route, which predates this item: a8 with
+         `attentionScoreStorage: "none"` at D = 128, N above `LINEAR_I8A8_MAX_K` and N % 4 ≠ 0 is refused ("N exceeds
+         the i32 reduction guard") on a device the online kernel fits, and passes on the three dispatches of a 32 KiB
+         device without subgroups (the refusal reads the route, which reads the device);
+       - a switch shows in the warning and the pipeline keys only (a diagnostics record of the switches is proposed to
+         the maintainer separately);
+       - the query reports on facts read from an acquired device or given by hand: no reader for an adapter before
+         acquisition is built.
     7. Run-time canaries for linear and conv3d a8's dp4a choice and for online attention's `sg32` / `wg` choice on devices
        where the path is requested (decisions 6 and 9).
     8. `/kernel-check` (the workbench's `kernel-check` entry) covers the default kernels; where the per-GPU evidence
