@@ -68,7 +68,8 @@ export type { SessionSettings } from "./src/session/options.ts";
  * accepts on the Sessions a load builds, from the manifest and part 0 alone (no GPU, no weight
  * part): the preset and its declaration, the receiving Sessions, and per setting and per value the
  * verdict (accepted, or admission's refusal), the places, the settings it is judged with and the
- * device features it requires — and, given a device's facts (`deviceFacts(gpu)` of
+ * device features it needs to run as requested (on a device without one it switches) — and, given a
+ * device's facts (`deviceFacts(gpu)` of
  * `@karume/runtime`), what each receiving Session would run on that device. Plain data.
  */
 export type {

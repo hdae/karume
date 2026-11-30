@@ -33,8 +33,9 @@ export const MODEL_CHOICES: readonly Choice<IrodoriMount>[] = [
 
 /**
  * `session.linearCompute` of `fromPretrained` (the linears of `dit` / `dit_context` only): `preset`
- * leaves it to the preset's `session` declaration. `"f16"` is not offered: it needs a device
- * acquired with `shaderF16: true`, which this page does not request.
+ * leaves it to the preset's `session` declaration. `"f16"` is not offered: it needs a device with
+ * `shader-f16`, which this page does not request, so a load given it would run f16 compute as
+ * `"f32"` (the runtime's device switch, told once), not the value chosen.
  */
 export type LinearChoice = "preset" | "f32" | "a8";
 
@@ -293,8 +294,10 @@ const unansweredProblem = (
  * selectable only once the answer accepts it, so before the query is asked, while the answer is
  * pending or after the query failed every explicit value is disabled (never assumed to be
  * accepted). A value the answer accepts but whose `requiresFeatures` is not empty is not offered
- * either: the page acquires its device without any optional feature, so a load given it would
- * fail. A choice that is not offered returns to `preset` (a switch to a preset that refuses it).
+ * either: the page acquires its device without any optional feature, so a load given it would run
+ * on the device switch's path (f16 compute as `"f32"`, with the runtime's warning) instead of the
+ * value chosen. A choice that is not offered returns to `preset` (a switch to a preset that refuses
+ * it).
  */
 export const linearControl = (answer: LinearAnswer, choice: LinearChoice): LinearControl => {
   if (answer.kind !== "ready") {
