@@ -466,11 +466,12 @@ maintainer's ruling of 2026-11-06).
     query, which names a method the released 0.24.0 packages do not have yet. `karume-gemma4-qat` followed on 2026-11-30 with 26B's drafter
     parts, which its manifest names (approved then; its tree differs in the three added parts, the four files and
     the LFS rules of the new parts in `.gitattributes`). The package pins move at the next release, and the release's rebuild rewrites
-    the seven patched manifests.
+    the seven patched manifests. `karume-depth-anything-v2`'s line on Base and Large now cites the `license` of the
+    model cards of `Depth-Anything-V2-Base-hf` and `-Large-hf`, each pinned at the commit read (the maintainer's
+    ruling of 2026-11-30; in the recipe and the local mirror, uploaded with the next release).
   - **Needs a ruling** (left as it was; each has legal weight or rests on a fact not read):
     - Upstream statements left in the recipe's words, because their source at the pinned commit is not the Hub card:
-      `karume-depth-anything-v2`'s line that upstream licenses Base and Large **cc-by-nc-4.0** (their cards were not
-      read); `karume-birefnet-hr`'s line that several datasets the BiRefNet repository draws on are distributed for
+      `karume-birefnet-hr`'s line that several datasets the BiRefNet repository draws on are distributed for
       research purposes (from the GitHub README, which has no pinned commit here); `karume-lucida`'s explanation that
       the m35 variant has `Normalize` folded into its first convolution (from a table cell of the upstream card);
       `karume-anima-2.9b`'s summary of the upstream's recommended steps and guidance (numbers, not a sentence).
