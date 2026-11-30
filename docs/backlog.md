@@ -538,7 +538,8 @@ maintainer's ruling of 2026-11-06).
          `attentionCompute`, or a8 with `attentionScoreStorage: "none"` after an untrusted canary verdict), so the
          memory a Session takes can exceed its estimate;
        - the warn-once key is per device, not per head depth or per set of switched keys: the first Session's text
-         stays — a later `attentionCompute: "f16"` switch after a `linearCompute` one shows only in the pipeline keys,
+         stays — a later `attentionCompute: "f16"` switch after a `linearCompute` one is not printed (it shows in that
+         Session's diagnostics and the pipeline keys),
          the untrusted warning's `"none"` clause only when the first a8 Session asked for it (its advice, and the
          inexact notice's, is written for that first Session's score storage too), and the online fallback is told
          for the first head depth only;
@@ -546,8 +547,8 @@ maintainer's ruling of 2026-11-06).
          `attentionScoreStorage: "none"` at D = 128, N above `LINEAR_I8A8_MAX_K` and N % 4 ≠ 0 is refused ("N exceeds
          the i32 reduction guard") on a device the online kernel fits, and passes on the three dispatches of a 32 KiB
          device without subgroups (the refusal reads the route, which reads the device);
-       - a switch shows in the warning and the pipeline keys only (a diagnostics record of the switches is proposed to
-         the maintainer separately);
+       - the online attention's fallback to the three dispatches shows in its warning and the pipeline keys only: a
+         Session's `diagnostics().deviceSwitches` records the switch table's rows (2026-11-30), not that route;
        - the query reports on facts read from an acquired device or given by hand: no reader for an adapter before
          acquisition is built.
     7. Run-time canaries for linear and conv3d a8's dp4a choice and for online attention's `sg32` / `wg` choice on devices

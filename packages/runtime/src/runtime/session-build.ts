@@ -45,7 +45,11 @@ import {
   type AttentionSeats,
   readAttentionDeviceFacts,
 } from "./attention-route.ts";
-import { applySessionDeviceSwitches, leaveA8AttentionAdvice } from "./device-switches.ts";
+import {
+  applySessionDeviceSwitches,
+  type DeviceSwitch,
+  leaveA8AttentionAdvice,
+} from "./device-switches.ts";
 import {
   digestExpertItem,
   type ExpertPool,
@@ -540,6 +544,12 @@ export type SessionState = {
    */
   readonly requestedSeats: AttentionSeats & { readonly linearCompute: "f32" | "a8" | "f16" };
   /**
+   * The switches construction's {@link applySessionDeviceSwitches} call derived (the source of
+   * `diagnostics().deviceSwitches`). Fixed at construction, like {@link buildStats}.
+   * MUST: this call's return value, not a second derivation (device-switches.ts is the one table).
+   */
+  readonly deviceSwitches: readonly DeviceSwitch[];
+  /**
    * The device facts the online attention kernel's route reads (subgroups and the workgroup-storage
    * limit — ADR 0132 decision 5). Read once here from the device's enabled features and granted
    * limits; `"none"` adds no construction-time rejection (the route falls back per node).
@@ -789,7 +799,11 @@ export const buildSessionState = async (
   // one given them); deriving from the requested values would, for example, keep linear at
   // `reorder` on the sequential kernels for an f16 request that runs as f32, where a Session given
   // f32 runs the parallel GEMV.
-  const running = applySessionDeviceSwitches(gpu, options, attentionCanary).options;
+  const { options: running, switches: deviceSwitches } = applySessionDeviceSwitches(
+    gpu,
+    options,
+    attentionCanary,
+  );
   // The knobs the fusion pass reads, through the one mapping every planner of "what a Session
   // would" shares (the disabled rule names are checked against the rule list here).
   const fusionKnobs = sessionFusionKnobs(running, fusionRules);
@@ -1455,6 +1469,7 @@ export const buildSessionState = async (
     // test-only row-block split and disabled rules) — the values the checks above read.
     ...fusionKnobs,
     requestedSeats,
+    deviceSwitches,
     fusionRules,
     geometryProfile,
     useCounts: countUses(graph),

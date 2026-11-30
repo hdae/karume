@@ -134,6 +134,12 @@ reference or with identical numbers:
   derives anything from them (the kernels the levels select, the fusion knobs): a switched Session is the Session of the
   values it runs — the same kernels, pipeline keys and output words as a Session given those values. The diagnostic
   pipeline keys show what ran. Nothing fails for a missing `shader-f16` or an untrusted integer attention.
+- **In the Session's diagnostics.** `session.diagnostics().deviceSwitches` holds the switches its construction made,
+  in the order of the table, each with its key, the options it switched and its warning: the value construction's
+  derivation returned, fixed at construction. A row is there whether or not its warning was printed for this Session
+  (an earlier Session or an admission on the device may have told it); nothing switched → an empty list. The online
+  attention's fallback ([below](#the-online-attention-without-room-for-it)) is not a row: it shows in the pipeline
+  keys.
 - **A load of `@karume/models`.** A preset's `gpuFeatures` is a request, not a requirement. A pipeline that acquires
   its device asks for each feature the preset declares, and each its composed settings need (`shader-f16` for an
   f16 compute), as `"available"` (above), and applies the switches of its composed settings right after the

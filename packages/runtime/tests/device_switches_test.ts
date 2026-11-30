@@ -38,7 +38,7 @@ import { I8A8_DOT, type SessionOptions } from "../src/runtime/session-types.ts";
 import { fakeDevice, fakeGpuContext, fakeRecipeGpuContext } from "./helpers/fake-gpu.ts";
 import { linearStaticQuantizeModel } from "./helpers/linear-static-quantize-graph.ts";
 import { mergeGraph } from "./helpers/merged-graph.ts";
-import { type DeclarationJson, fill, GRAPH_NAME } from "./helpers/model-fixture.ts";
+import { type DeclarationJson, fill, GRAPH_NAME, memoryModel } from "./helpers/model-fixture.ts";
 
 /** Replaces `console.warn`, runs `body` and always restores it (returns the emitted text as is). */
 const captureWarnings = (body: () => void): string[] => {
@@ -287,9 +287,14 @@ const UNTRUSTED: AttentionI8a8Untrusted = {
     "dp4a: attention_qk:v3:i8a8:… band ratio 11.2 / emu: attention_qk:v3:i8a8:… band ratio 11.2",
 };
 
-/** A fake device with dp4a listed, whose attention canary slot already holds `verdict`. */
-const gpuWithVerdict = async (verdict: AttentionI8a8Verdict): Promise<GpuContext> => {
-  const base = fakeSessionGpu([]);
+/**
+ * A fake device with dp4a listed, whose attention canary slot already holds `verdict` (the device
+ * of `base`, by default one without shader-f16).
+ */
+const gpuWithVerdict = async (
+  verdict: AttentionI8a8Verdict,
+  base: GpuContext = fakeSessionGpu([]),
+): Promise<GpuContext> => {
   const gpu = new GpuContext(
     base.device,
     base.adapterInfo,
@@ -369,6 +374,68 @@ describe("the attention canary's untrusted verdict", () => {
     assertEquals([state?.attentionCompute, state?.attentionI8a8Dot], ["a8", "emu"]);
     assertEquals(warnings.length, 1, JSON.stringify(warnings));
     assert(warnings[0].includes("runs emulated"), warnings[0]);
+  });
+});
+
+/** A Session over {@link LINEAR_GRAPH} on `gpu` (a fake device that builds recipes and buffers). */
+const sessionOn = async (gpu: GpuContext, options: SessionOptions) =>
+  await createSessionFromContainer(gpu, memoryModel(LINEAR_GRAPH, []), GRAPH_NAME, options);
+
+describe("the Session's diagnostics record its switches", () => {
+  it("a second Session on the device reports its switch, though no warning is printed for it", async () => {
+    const gpu = fakeRecipeGpuContext();
+    const requested = { attentionCompute: "f16" } as const;
+    const firstWarnings = await captureWarningsAsync(async () => {
+      await sessionOn(gpu, { linearCompute: "f16" });
+    });
+    assertEquals(firstWarnings.length, 1, "the premise: the first Session tells the switch");
+    let second: Awaited<ReturnType<typeof sessionOn>> | undefined;
+    const secondWarnings = await captureWarningsAsync(async () => {
+      second = await sessionOn(gpu, requested);
+    });
+    assertEquals(secondWarnings, [], "the key was told by the first Session");
+    const expected = deviceSwitches(requested, deviceFacts(gpu)).switches;
+    assertEquals(
+      expected.map((entry) => entry.switched),
+      [["attentionCompute"]],
+    );
+    // Its own row, naming its own option — not the first Session's text.
+    assertEquals(second?.diagnostics().deviceSwitches, expected);
+  });
+
+  it("a Session with nothing switched reports an empty list", async () => {
+    const bare = await sessionOn(fakeRecipeGpuContext(), {});
+    assertEquals(bare.diagnostics().deviceSwitches, []);
+    const f16 = await sessionOn(fakeRecipeGpuContext({}, [SHADER_F16_FEATURE]), {
+      linearCompute: "f16",
+      attentionCompute: "f16",
+    });
+    assertEquals(f16.diagnostics().deviceSwitches, []);
+  });
+
+  it("reports the untrusted canary's row after the device's, with the text it warned", async () => {
+    const gpu = await gpuWithVerdict(UNTRUSTED, fakeRecipeGpuContext());
+    const requested: SessionOptions = {
+      linearCompute: "f16",
+      attentionCompute: "a8",
+      attentionScoreStorage: "none",
+    };
+    let session: Awaited<ReturnType<typeof sessionOn>> | undefined;
+    const warnings = await captureWarningsAsync(async () => {
+      session = await sessionOn(gpu, requested);
+    });
+    const [deviceRow, ...rest] = deviceSwitches(requested, deviceFacts(gpu)).switches;
+    assertEquals([deviceRow?.key, rest], ["f16-without-shader-f16", []]);
+    assertEquals(session?.diagnostics().deviceSwitches, [
+      deviceRow,
+      {
+        key: "attention-a8-untrusted",
+        switched: ["attentionCompute", "attentionScoreStorage"],
+        message: warnings[1],
+      },
+    ]);
+    assertEquals(warnings.length, 2, JSON.stringify(warnings));
+    assert(warnings[1].includes(UNTRUSTED.mismatch), warnings[1]);
   });
 });
 

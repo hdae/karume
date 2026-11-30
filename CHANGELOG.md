@@ -93,6 +93,10 @@ measurements in `docs/research/`.
   `device` is `DeviceFacts`, plain data read from a `GpuContext` with `deviceFacts(gpu)` (its feature lists are arrays
   of strings, so it goes through JSON as it is). `applyDeviceSwitches(gpu,
   options)` derives them on a `GpuContext` and warns once per device and switch.
+- `@karume/runtime`: `SessionDiagnostics.deviceSwitches` lists the device switches a Session's construction made (key,
+  switched options and warning), also when the once-per-device warning was already given by an earlier Session or an
+  admission on the device and nothing is printed for this one; empty when nothing switched. The online attention's
+  fallback is not listed (it shows in the pipeline keys).
 - `@karume/runtime`: `acquireGpu({ shaderF16: "available" })` requests `shader-f16` only when the adapter lists it, and
   acquires the device without it otherwise, without an error. When the feature's known-answer run misses on a device
   that was granted it, the device is acquired again without it and the miss is warned once, as with

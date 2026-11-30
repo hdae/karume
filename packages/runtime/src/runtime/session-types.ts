@@ -9,6 +9,7 @@ import type { IrDtype } from "../format/ir.ts";
 import type { ArenaStats } from "../gpu/arena.ts";
 import type { BatchScope, ResidentTensor } from "../gpu/device.ts";
 import type { GpuTimingStats, SubmitPolicy, SubmitStats } from "../gpu/submit.ts";
+import type { DeviceSwitch } from "./device-switches.ts";
 import type { ScoreStorage } from "../kernels/score-storage.ts";
 import type { StateStorage } from "../kernels/state-storage.ts";
 import type { FusionCounts, FusionRule } from "./fusion.ts";
@@ -1188,6 +1189,22 @@ export type SessionDiagnostics = {
    * added or renamed).
    */
   readonly geometryProfile: string;
+  /**
+   * The device switches this Session's construction made (SPEC:
+   * docs/spec/numerics.md#what-a-device-switches): every row the switch table derived for its
+   * options on its device — f16 compute without `shader-f16`, a8 attention after the attention
+   * canary's untrusted verdict, the emulated integer dot product of a8 without dp4a — each with its
+   * key, the options it switched and its warning text, in the order of the table. Empty when
+   * nothing switched. Fixed at construction (like {@link SessionDiagnostics.buildStats}).
+   *
+   * A row is here whether or not its warning was printed for this Session: the warning is told
+   * once per device, so a second Session on the device, or a Session after an upper layer's
+   * admission told it, prints nothing — this field is how such a caller learns its values switched.
+   * NOTE: the online attention's fallback to the three dispatches on a device that lacks what it
+   * needs is not a row (it is decided per attention, at recipe derivation); it shows in the
+   * pipeline keys ({@link SessionDiagnostics.lastRunPipelines}).
+   */
+  readonly deviceSwitches: readonly DeviceSwitch[];
   /**
    * The intermediate-buffer figures of the latest run. undefined if nothing has run.
    *

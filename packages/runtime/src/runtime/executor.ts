@@ -1671,6 +1671,7 @@ export class Session {
       storage: this.#state.storage,
       buildStats: this.#state.buildStats,
       geometryProfile: this.#state.geometryProfile.id,
+      deviceSwitches: this.#state.deviceSwitches,
       lastRun: this.#lastRun,
       lastRunTiming: this.#state.scheduler.timing,
       lastRunFusions: this.#lastRunFusions,
