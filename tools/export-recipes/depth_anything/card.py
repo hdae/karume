@@ -64,15 +64,14 @@ DEPTH_ANYTHING_PAPER = "arxiv.org/abs/2406.09414"
 #: spelling of `depth_anything/export.py`). A model name not listed here has no attribution to
 #: write, so the card fails instead of rendering.
 #:
-#: MUST: **only Small is Apache-2.0** (checked 2026-08-14 against the HF model API:
-#: `depth-anything/Depth-Anything-V2-Base-hf` and `-Large-hf` are both `license:
-#: cc-by-nc-4.0`). The size axis itself is the distribution's model axis (models side by side in
-#: one per-generation repository — `depth_anything.distribution`), but **only what this table
-#: lists can be shipped**. The check has two stages, the name and the provenance the series'
-#: container states (`provenance.license` must equal this table's licence), and that is where an
-#: accident of redistributing NC weights under an Apache-2.0 card stops. Adding Base / Large goes
-#: together with splitting the licence field per model ({@link DEPTH_ANYTHING_LICENSE} holds a
-#: single value today).
+#: MUST: **only Small is Apache-2.0** (Base and Large are `license: cc-by-nc-4.0` —
+#: {@link DEPTH_ANYTHING_NON_COMMERCIAL}). The size axis itself is the distribution's model axis
+#: (models side by side in one per-generation repository — `depth_anything.distribution`), but
+#: **only what this table lists can be shipped**. The check has two stages, the name and the
+#: provenance the series' container states (`provenance.license` must equal this table's
+#: licence), and that is where an accident of redistributing NC weights under an Apache-2.0 card
+#: stops. Adding Base / Large goes together with splitting the licence field per model
+#: ({@link DEPTH_ANYTHING_LICENSE} holds a single value today).
 DEPTH_ANYTHING_UPSTREAM: Mapping[str, str] = {
     "small": "depth-anything/Depth-Anything-V2-Small-hf",
 }
@@ -82,6 +81,21 @@ DEPTH_ANYTHING_UPSTREAM: Mapping[str, str] = {
 #: THIRD_PARTY_NOTICES.md). The card pins every model at it.
 DEPTH_ANYTHING_REVISIONS: Mapping[str, str] = {
     "small": "5426e4f0f36572d16453bbda7a8389317b1bef99",
+}
+
+#: The license upstream gives Base and Large, which is why they are not converted or redistributed
+#: (an HF license identifier, as their model cards' front matter writes it).
+DEPTH_ANYTHING_NON_COMMERCIAL_LICENSE = "cc-by-nc-4.0"
+
+#: The upstream checkpoints of the sizes not redistributed → the commit whose model card declares
+#: {@link DEPTH_ANYTHING_NON_COMMERCIAL_LICENSE}, which the card cites as the source of that
+#: statement. They are the transformers checkpoints of the same line as Small's
+#: ({@link DEPTH_ANYTHING_UPSTREAM}), the ones a Base / Large model would be converted from; the
+#: front matter at each commit and the HF model API were read on 2026-11-30
+#: (THIRD_PARTY_NOTICES.md). The license sits in the front matter alone, so it is cited, not quoted.
+DEPTH_ANYTHING_NON_COMMERCIAL: Mapping[str, str] = {
+    "depth-anything/Depth-Anything-V2-Base-hf": "b1958afc87fb45a9e3746cb387596094de553ed8",
+    "depth-anything/Depth-Anything-V2-Large-hf": "7581137eff8d4e94f6e796d3baea0e9fa79b22d2",
 }
 
 #: What the upstream card states of how Depth Anything V2 was trained, quoted verbatim (the
@@ -211,9 +225,13 @@ def _depth_anything_base_weights(manifest: Mapping[str, Any]) -> list[str]:
             f"- **`{name}`**: {pinned(repo, DEPTH_ANYTHING_REVISIONS[name])}, licensed"
             f" **{DEPTH_ANYTHING_LICENSE}** {APACHE_LICENSE_REFERENCE}."
         )
+    sources = " and ".join(
+        pinned(repo, revision) for repo, revision in DEPTH_ANYTHING_NON_COMMERCIAL.items()
+    )
     lines += [
-        "- **Only the Small checkpoint is redistributed**: upstream licenses Base and Large"
-        " **cc-by-nc-4.0**, so they are not converted or redistributed here.",
+        "- **Only the Small checkpoint is redistributed**: Base and Large are licensed"
+        f" **{DEPTH_ANYTHING_NON_COMMERCIAL_LICENSE}** — the `license` of their model cards,"
+        f" {sources} — so they are not converted or redistributed here.",
         *quotation(
             DEPTH_ANYTHING_TRAINING_QUOTE,
             "- **Training data**: the upstream model card",

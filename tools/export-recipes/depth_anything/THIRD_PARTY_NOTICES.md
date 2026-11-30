@@ -30,6 +30,24 @@ check made on that date, and moving a pin needs the check again.
   is present. Read on 2026-11-27.
   - `depth-anything/Depth-Anything-V2-Small-hf` at `5426e4f0f36572d16453bbda7a8389317b1bef99` — how
     Depth Anything V2 was trained.
+- **Sizes not redistributed** — the model card's sentence that upstream licenses Base and Large
+  `cc-by-nc-4.0` cites the transformers checkpoints of the same line as the converted Small
+  (`card.py`, `DEPTH_ANYTHING_NON_COMMERCIAL`), each at the commit read. Read on 2026-11-30 from the
+  public HF model API (`/api/models/<repo>`: `sha`, `cardData.license`) and, for the two cited, the
+  `README.md` front matter at that commit; the license is stated in the front matter alone, not in
+  the card's text, so the card cites it rather than quoting it:
+
+  | Repository                                  | Commit read (`main`, 2026-11-30)           | `license`      | Cited on the card |
+  | ------------------------------------------- | ------------------------------------------ | -------------- | ----------------- |
+  | `depth-anything/Depth-Anything-V2-Base-hf`  | `b1958afc87fb45a9e3746cb387596094de553ed8` | `cc-by-nc-4.0` | yes               |
+  | `depth-anything/Depth-Anything-V2-Large-hf` | `7581137eff8d4e94f6e796d3baea0e9fa79b22d2` | `cc-by-nc-4.0` | yes               |
+  | `depth-anything/Depth-Anything-V2-Base`     | `a4e71a6c2ce52fe50df0f212066b0d4a87be9b5e` | `cc-by-nc-4.0` | no                |
+  | `depth-anything/Depth-Anything-V2-Large`    | `cbbb86a30ce19b5684b7a05155dc7e6cbc7685b9` | `cc-by-nc-4.0` | no                |
+  | `depth-anything/Depth-Anything-V2-Small`    | `03876f8651c73a60fe4c2c48294e09fcb6838fcf` | `apache-2.0`   | no                |
+  | `depth-anything/Depth-Anything-V2-Small-hf` | `5426e4f0f36572d16453bbda7a8389317b1bef99` | `apache-2.0`   | the revision used |
+
+  The original (non-`-hf`) repositories hold the upstream's own checkpoints, which this recipe does
+  not read; they declare the same licenses and are recorded here only as read.
 
 ## Upstream inventory
 
@@ -44,7 +62,7 @@ is published, and checked again when its pin moves.
 | Revision used            | `5426e4f0f36572d16453bbda7a8389317b1bef99` (fetched 2026-08-16 into `inputs/depth-anything/Depth-Anything-V2-Small-hf`)                                                                                                                                                             |
 | Form of copy             | Loaded, not copied. Re-distributed in converted storage form.                                                                                                                                                                                                                       |
 | Code license             | n/a (weights only)                                                                                                                                                                                                                                                                  |
-| Weights license          | Apache-2.0. `card.py` records `apache-2.0` (checked on the HF model API, 2026-08-14); the model card front matter at the revision used (`5426e4f0`) says `license: apache-2.0` (checked 2026-11-26). Base and Large are CC BY-NC 4.0 and are not shipped (`card.py`).                |
+| Weights license          | Apache-2.0. `card.py` records `apache-2.0` (checked on the HF model API, 2026-08-14); the model card front matter at the revision used (`5426e4f0`) says `license: apache-2.0` (checked 2026-11-26; `main` is still `5426e4f0`, checked 2026-11-30). Base and Large are CC BY-NC 4.0 and are not shipped (read 2026-11-30 — "Sizes not redistributed" above). |
 | Attribution requirements | Apache 2.0 §4: the distribution bundles `LICENSE.md` (verbatim `../_shared/licenses/apache_license_2_0.txt`) and `NOTICE.md` (§4(b) statement of changes — container re-expression, the two bit-exact rewrites, the non-bit-exact transposed-convolution rewrite, no quantization). |
 
 ### transformers (model implementation)

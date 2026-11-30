@@ -601,10 +601,22 @@ class TestDepthAnythingModelCard:
     def test_it_states_that_only_the_apache_licensed_size_is_redistributed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Base / Large are CC BY-NC 4.0. "What is absent" is the fact readers look for first."""
+        """Base / Large are CC BY-NC 4.0. "What is absent" is the fact readers look for first, and
+        the card names where upstream says so: the model cards of the transformers checkpoints of
+        Base and Large, each at the commit read (docs/spec/distribution-cards.md#license-statements
+        — the license as its HF identifier, the repository pinned)."""
         card = (self._run(tmp_path, monkeypatch) / MODEL_CARD_FILENAME).read_text(encoding="utf-8")
-        assert "Only the Small checkpoint is redistributed" in card
-        assert "upstream licenses Base and Large **cc-by-nc-4.0**" in card
+        assert (
+            "- **Only the Small checkpoint is redistributed**: Base and Large are licensed"
+            " **cc-by-nc-4.0** — the `license` of their model cards,"
+            " [depth-anything/Depth-Anything-V2-Base-hf]"
+            "(https://huggingface.co/depth-anything/Depth-Anything-V2-Base-hf)"
+            " at commit `b1958afc87fb45a9e3746cb387596094de553ed8` and"
+            " [depth-anything/Depth-Anything-V2-Large-hf]"
+            "(https://huggingface.co/depth-anything/Depth-Anything-V2-Large-hf)"
+            " at commit `7581137eff8d4e94f6e796d3baea0e9fa79b22d2`"
+            " — so they are not converted or redistributed here.\n" in card
+        )
 
     def test_the_title_comes_from_the_upstream_checkpoint_name(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
