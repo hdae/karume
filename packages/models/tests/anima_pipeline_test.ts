@@ -474,6 +474,53 @@ test("fromAssets: when the shared GPU lacks shader-f16, the explicit f16 compute
   assertStringIncludes(warnings[0].message, "acquireGpu({ shaderF16: true })");
 });
 
+/**
+ * The refusals of the admission come before the device switches: a load refused on a shared GPU
+ * without shader-f16 tells no switch, and leaves the once-per-device key to the load that runs.
+ * Fault: tell the switches before the limits check (or before the judgement) — the refused load
+ * warns, and the next load on the device is silent.
+ */
+test("fromAssets: a load refused on a shared GPU without shader-f16 tells no switch, and the next load tells it", async () => {
+  const gpu = fakeGpuContext(fakeDevice());
+  const short = parseManifest(
+    manifestText({
+      quants: {
+        "bf16+dit8-a8-attn8-s16": {
+          weights: Object.fromEntries(WEIGHT_NAMES.map((name) => [name, "bf16"])),
+          session: {},
+          // The fake device grants 0 of every limit.
+          requiredLimits: { maxBufferSize: 1 },
+        },
+      },
+    }),
+  );
+  const refused = await capturedWarnings(() =>
+    assertRejects(
+      () =>
+        Pipeline.fromAssets(
+          { manifest: short, assets: PLACED_COMPONENTS },
+          { gpu, session: { linearCompute: "f16" } },
+        ),
+      Error,
+      "does not meet the required device limits",
+    ),
+  );
+  assertEquals(refused, []);
+  const runs = await capturedWarnings(() =>
+    assertRejects(
+      () =>
+        Pipeline.fromAssets(
+          { manifest: parseManifest(manifestText()), assets: PLACED_COMPONENTS },
+          { gpu, session: { linearCompute: "f16" } },
+        ),
+      Error,
+      "asset 'tokenizer' is missing",
+    ),
+  );
+  assertEquals(runs.length, 1);
+  assertStringIncludes(runs[0].message, 'linearCompute: "f16"');
+});
+
 // ---- The DiT residency construction option (ADR 0112) ------------------------------------------
 
 test("fromAssets: an unknown residency spelling gives a ModelInputError before touching the assets", async () => {

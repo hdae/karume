@@ -414,10 +414,10 @@ export const admitMoss = async (
   const { config, quant, preset, quantName } = selection;
   if (options.gpu !== undefined) {
     // A shared GPU is read now, before the weights (features are requested only at device creation
-    // — ADR 0028): a feature it lacks switches the DiT's settings that need it, told once per
-    // device by the runtime's device switches; a device limit it falls short of fails.
+    // — ADR 0028): a device limit it falls short of fails; a feature it lacks switches the DiT's
+    // settings that need it, told once per device by the runtime's device switches, at the end of
+    // the admission.
     const where = `${OWNER}: quant '${quantName}'`;
-    applyDeviceSwitches(options.gpu, preset.dit);
     assertRequiredLimitsSatisfied(quant.requiredLimits, options.gpu.limits, where);
   }
   const { ropeBase, trainingGrid } = await readMossDitAssets(ditComponents.dit);
@@ -433,6 +433,9 @@ export const admitMoss = async (
     await readMossLatentBatchNorm(vaeComponents.pre),
     FAMILY,
   );
+  // Last, after every refusal of the admission: a refused load tells no switch, and leaves the
+  // once-per-device key to the load that runs.
+  if (options.gpu !== undefined) applyDeviceSwitches(options.gpu, preset.dit);
   return { ...selection, dit, vae };
 };
 
@@ -498,9 +501,6 @@ const loadMoss = async (
   try {
     // Inside the try: an internally acquired device must not be left without an owner.
     await settleAbort(options.signal);
-    // The switches of a feature the device lacks, told once per device (silent on a shared GPU,
-    // told at admission through the same function).
-    applyDeviceSwitches(gpu, preset.dit);
     if (ownsGpu) {
       assertRequiredLimitsSatisfied(
         admitted.quant.requiredLimits,
@@ -508,6 +508,9 @@ const loadMoss = async (
         `${OWNER}: quant '${quantName}'`,
       );
     }
+    // The switches of a feature the device lacks, told once per device after the limits (silent
+    // on a shared GPU, told at admission through the same function).
+    applyDeviceSwitches(gpu, preset.dit);
     return {
       generate: {
         gpu,

@@ -1415,12 +1415,11 @@ export class Pipeline {
         : assertAnimaResidency(options.residency, "anima.Pipeline: residency");
 
     // MUST: a shared GPU is read in this hook, before the weights are downloaded — unlike acquiring
-    // a GPU internally there is no reason to wait for `acquireGpu`. A feature it lacks switches the
-    // settings that need it, told here once per device (the runtime's device switches — the
-    // Sessions built on it later are silent); a device limit it falls short of fails (the later
-    // checks call the same functions).
+    // a GPU internally there is no reason to wait for `acquireGpu`. A device limit it falls short of
+    // fails (the later checks call the same functions); a feature it lacks switches the settings
+    // that need it, told once per device after the judgement ({@link Pipeline.#judge} — the
+    // runtime's device switches; the Sessions built on it later are silent).
     if (options.gpu !== undefined) {
-      applyDeviceSwitches(options.gpu, sessionOptions);
       assertRequiredLimitsSatisfied(
         quant.requiredLimits,
         options.gpu.limits,
@@ -1437,6 +1436,10 @@ export class Pipeline {
    * it, fails here, before the weight parts are fetched (the same function as every family,
    * `resolveSessionOptions`, which composes the same value `#admit` did). Returns what it judged
    * on (read by {@link Pipeline.sessionSettingChoices}).
+   *
+   * On a shared GPU it then tells the device switches of the admitted settings: the judgement is the
+   * admission's last refusal, so a refused load tells no switch and leaves the once-per-device key
+   * to the load that runs.
    */
   static #judge(
     admitted: AnimaAdmission,
@@ -1450,6 +1453,7 @@ export class Pipeline {
       options.session ?? {},
       `anima.Pipeline: quant '${admitted.quantName}'`,
     );
+    if (options.gpu !== undefined) applyDeviceSwitches(options.gpu, admitted.sessionOptions);
     return { receivers, declared: admitted.quant.session };
   }
 

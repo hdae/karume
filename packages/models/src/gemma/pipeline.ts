@@ -1644,11 +1644,10 @@ const gemmaSourcesExample = (family: GemmaFamily): string =>
     : 'SOURCES["gemma4-qat-mobile"] (@karume/models/gemma4-qat-mobile)';
 
 /**
- * The steps of a load that read a device: a shared GPU's device switches of the composed settings,
- * and the adapter's limits or the shared GPU's.
+ * The step of a load's admission that reads a device: the adapter's limits or the shared GPU's (a
+ * shared GPU's device switches are told after the whole admission, by the load).
  */
 type Gemma4DeviceCheck = (check: {
-  readonly sessionOptions: SessionOptions;
   readonly requiredLimits: RequiredLimitsSpec | undefined;
   readonly where: string;
 }) => Promise<void>;
@@ -1718,7 +1717,6 @@ const admitGemma4Pretrained = async (
   // device).
   if (device !== undefined) {
     await device({
-      sessionOptions: quantSession,
       requiredLimits: quant.requiredLimits,
       where: quantWhere,
     });
@@ -1885,12 +1883,7 @@ export class GemmaPipeline {
       options,
       where,
       vision,
-      async ({ sessionOptions, requiredLimits, where: quantWhere }) => {
-        // MUST: a shared GPU's missing features are told at this step, before the weights are
-        // downloaded (unlike a device acquired here, they cannot be requested): the settings that
-        // need one switch, told once per device by the runtime's device switches, and the Sessions
-        // built on it later are silent.
-        if (options.gpu !== undefined) applyDeviceSwitches(options.gpu, sessionOptions);
+      async ({ requiredLimits, where: quantWhere }) => {
         // The `requiredLimits` the distribution declared are checked here **before fetching the
         // weight parts** (ADR 0089 decision 5 — the limits of a shared GPU, or the adapter's
         // measured values on the path that acquires its own). Unlike the other families this sits
@@ -1906,7 +1899,16 @@ export class GemmaPipeline {
       componentKeys,
       // The family check runs at the admission step (before fetching the weight parts —
       // `src/hub/components.ts`).
-      admit,
+      async (opener) => {
+        const admission = await admit(opener);
+        // MUST: a shared GPU's missing features are told at this step, before the weights are
+        // downloaded (unlike a device acquired here, they cannot be requested): the settings that
+        // need one switch, told once per device by the runtime's device switches, and the Sessions
+        // built on it later are silent. Last, after every refusal of the admission: a refused load
+        // tells no switch, and leaves the once-per-device key to the load that runs.
+        if (options.gpu !== undefined) applyDeviceSwitches(options.gpu, admission.quantSession);
+        return admission;
+      },
       {
         ...hubOptions,
         ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),

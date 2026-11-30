@@ -216,12 +216,12 @@ export const assertRequiredLimitsSatisfied = (
 
 /**
  * The steps of construction once the GPU is in hand (acquired by the family, or the shared
- * `options.gpu`): the device switches of the effective settings are told, once per device
- * (`applyDeviceSwitches` of `@karume/runtime` — a device without a feature a setting needs runs it
- * on the runtime's defined path, and the Sessions built on the device later stay silent), and the
- * declared `requiredLimits` are met ({@link assertRequiredLimitsSatisfied} — a GPU short of one
- * is refused). The one implementation every family's construction calls right after
- * `options.gpu ?? acquireGpu(...)`.
+ * `options.gpu`): the declared `requiredLimits` are met ({@link assertRequiredLimitsSatisfied} — a
+ * GPU short of one is refused), then the device switches of the effective settings are told, once
+ * per device (`applyDeviceSwitches` of `@karume/runtime` — a device without a feature a setting
+ * needs runs it on the runtime's defined path, and the Sessions built on the device later stay
+ * silent). The refusal comes first, so a refused GPU tells no switch. The one implementation every
+ * family's construction calls right after `options.gpu ?? acquireGpu(...)`.
  *
  * MUST: every family goes through this one function rather than writing the two steps itself.
  * Written by hand in each family, one family can drop the limits half for a device it acquired
@@ -249,8 +249,8 @@ export const assertAcquiredGpuCapabilities = (
   gpu: GpuContext,
   where: string,
 ): void => {
-  applyDeviceSwitches(gpu, sessionOptions);
   assertRequiredLimitsSatisfied(requiredLimits, gpu.limits, where);
+  applyDeviceSwitches(gpu, sessionOptions);
 };
 
 /**

@@ -336,12 +336,14 @@ const admitUmt5 = (
   // Session built on it later is silent); a device limit it falls short of fails (the later check
   // calls the same functions).
   if (options.gpu !== undefined) {
-    applyDeviceSwitches(options.gpu, sessionOptions);
     assertRequiredLimitsSatisfied(
       quant.requiredLimits,
       options.gpu.limits,
       `${OWNER}: quant '${quantName}'`,
     );
+    // Last, after every refusal of the admission: a refused load tells no switch, and leaves the
+    // once-per-device key to the load that runs.
+    applyDeviceSwitches(options.gpu, sessionOptions);
   }
   return {
     quantName,
@@ -400,7 +402,6 @@ const buildUmt5 = async (
   const gpu = options.gpu ?? (await acquireGpu(toAcquireGpuOptions(gpuFeatures)));
   const ownsGpu = options.gpu === undefined;
   try {
-    applyDeviceSwitches(gpu, sessionOptions);
     // The limits of a device acquired here are also checked here — `fromAssets` has no place for a
     // check before fetching (`fromPretrained` checks the adapter values). {@link admitUmt5} checks a
     // shared GPU.
@@ -411,6 +412,8 @@ const buildUmt5 = async (
         `${OWNER}: quant '${quantName}'`,
       );
     }
+    // After the limits: a device refused for them tells no switch.
+    applyDeviceSwitches(gpu, sessionOptions);
     return {
       gpu,
       ownsGpu,

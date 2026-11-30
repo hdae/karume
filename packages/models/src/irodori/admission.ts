@@ -484,12 +484,14 @@ export const admitIrodori = async (
   // the Sessions built on it later are silent); a device limit it falls short of fails (the later
   // checks call the same functions).
   if (options.gpu !== undefined) {
-    applyDeviceSwitches(options.gpu, ditSessionOptions);
     assertRequiredLimitsSatisfied(
       quant.requiredLimits,
       options.gpu.limits,
       `irodori.Pipeline: quant '${quantName}'`,
     );
+    // Last, after every refusal of the admission: a refused load tells no switch, and leaves the
+    // once-per-device key to the load that runs.
+    applyDeviceSwitches(options.gpu, ditSessionOptions);
   }
 
   return {

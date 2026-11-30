@@ -572,12 +572,11 @@ const admitWan = async (
   );
   const gpuFeatures = sessionGpuFeatures(quant.gpuFeatures, sessionOptions);
 
-  // MUST: a shared GPU is read here, before the weights are downloaded. A feature it lacks switches
-  // the settings that need it, told here once per device (the runtime's device switches — the
-  // Sessions built on it later are silent); a device limit it falls short of fails (the later
-  // checks call the same functions).
+  // MUST: a shared GPU is read here, before the weights are downloaded. A device limit it falls
+  // short of fails (the later checks call the same functions); a feature it lacks switches the
+  // settings that need it, told once per device at the end of the admission (the runtime's device
+  // switches — the Sessions built on it later are silent).
   if (options.gpu !== undefined) {
-    applyDeviceSwitches(options.gpu, sessionOptions);
     assertRequiredLimitsSatisfied(
       quant.requiredLimits,
       options.gpu.limits,
@@ -605,6 +604,9 @@ const admitWan = async (
     spec.generation,
     spec.owner,
   );
+  // Last, after every refusal of the admission: a refused load tells no switch, and leaves the
+  // once-per-device key to the load that runs.
+  if (options.gpu !== undefined) applyDeviceSwitches(options.gpu, sessionOptions);
   return {
     config,
     quantName,
