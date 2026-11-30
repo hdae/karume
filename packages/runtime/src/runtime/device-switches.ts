@@ -35,6 +35,7 @@ import {
 } from "../gpu/attention-dp4a-canary.ts";
 import { type GpuContext, RUNTIME_INTERNAL, SHADER_F16_FEATURE } from "../gpu/device.ts";
 import { A8_EMULATION_WARNING_KEY, a8EmulationWarning } from "./a8-emulation-warning.ts";
+import type { ScoreStorage } from "../kernels/score-storage.ts";
 import type { SessionOptions } from "./session-types.ts";
 
 /**
@@ -115,22 +116,41 @@ const f16SwitchWarning = (requested: readonly string[]): string =>
   `  the f16 compute (${requested.join(" / ")}: "f16") runs as "f32".\n` +
   `The numbers are those of the f32 path (toward the reference, not those of f16 compute), and the speed and memory saving of f16 are lost.\n` +
   `To run f16 compute, acquire the device with acquireGpu({ shaderF16: true }) on an adapter that has the feature` +
-  ` (a feature can only be requested when the device is created).`;
+  ` (a feature can only be requested when the device is created). Where the adapter lists it but its shader-f16 canary` +
+  ` failed at acquisition (told then), shaderF16: true turns that miss into an error instead; f16 compute cannot run there.`;
+
+/**
+ * The settings that take attention off a8 in a form the option checks accept, for a request whose S
+ * is stored as `scoreStorage` (omitted: `"f32"`): `"none"` is the online kernel, a8 only, so it
+ * moves too, and S stored in f16 cannot be given with `attentionCompute: "f16"`
+ * (`sessionOptionsViolation`).
+ */
+export const leaveA8AttentionAdvice = (scoreStorage: ScoreStorage | undefined): string => {
+  if (scoreStorage === "none")
+    return "set attentionCompute to 'f32' and attentionScoreStorage to 'f32'";
+  if (scoreStorage === "f16") return "set attentionCompute to 'f32'";
+  return "set attentionCompute to 'f32' or 'f16'";
+};
 
 /**
  * The warning of the a8 attention switch after the attention canary's untrusted verdict
- * (src/gpu/attention-dp4a-canary.ts), with the verdict's own line (where each arm missed).
+ * (src/gpu/attention-dp4a-canary.ts), with the verdict's own line (where each arm missed), for a
+ * request whose S is stored as `scoreStorage`.
  */
 const untrustedAttentionWarning = (
   decision: AttentionI8a8Verdict,
-  scoreStorageNone: boolean,
-): string =>
-  `@karume/runtime: the i8a8 canary of fused attention cannot trust this device's integer attention, so\n` +
-  `  attentionCompute "a8" runs as "f32"${scoreStorageNone ? ' (and attentionScoreStorage "none" as "f32")' : ""}.\n` +
-  `  ${formatAttentionI8a8Decision(decision)}\n` +
-  `The numbers are those of the f32 attention (toward the reference), and the speed of a8 attention is lost` +
-  `${scoreStorageNone ? " (S is stored again, in f32)" : ""}. Linear and conv3d a8 are not checked by this canary and keep their int8 path.\n` +
-  `To choose the attention path yourself, and drop this warning, set attentionCompute to 'f32' or 'f16'.`;
+  scoreStorage: ScoreStorage | undefined,
+): string => {
+  const scoreStorageNone = scoreStorage === "none";
+  return (
+    `@karume/runtime: the i8a8 canary of fused attention cannot trust this device's integer attention, so\n` +
+    `  attentionCompute "a8" runs as "f32"${scoreStorageNone ? ' (and attentionScoreStorage "none" as "f32")' : ""}.\n` +
+    `  ${formatAttentionI8a8Decision(decision)}\n` +
+    `The numbers are those of the f32 attention (toward the reference), and the speed of a8 attention is lost` +
+    `${scoreStorageNone ? " (S is stored again, in f32)" : ""}. Linear and conv3d a8 are not checked by this canary and keep their int8 path.\n` +
+    `To choose the attention path yourself, and drop this warning, ${leaveA8AttentionAdvice(scoreStorage)}.`
+  );
+};
 
 /**
  * The options a Session given `requested` runs on a device with `device`'s facts, and the switches
@@ -186,7 +206,7 @@ const deriveDeviceSwitches = (
   if (untrusted) {
     switches.push({
       key: ATTENTION_A8_UNTRUSTED_KEY,
-      message: untrustedAttentionWarning(attentionCanary, scoreStorageNone),
+      message: untrustedAttentionWarning(attentionCanary, withoutF16.attentionScoreStorage),
     });
   }
   const options: SessionOptions = untrusted

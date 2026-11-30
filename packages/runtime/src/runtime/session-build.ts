@@ -45,7 +45,7 @@ import {
   type AttentionSeats,
   readAttentionDeviceFacts,
 } from "./attention-route.ts";
-import { applySessionDeviceSwitches } from "./device-switches.ts";
+import { applySessionDeviceSwitches, leaveA8AttentionAdvice } from "./device-switches.ts";
 import {
   digestExpertItem,
   type ExpertPool,
@@ -396,6 +396,8 @@ const attentionCanaryVerdict = async (
   gpu: GpuContext,
   forced: I8a8Dot | undefined,
   attentionCompute: ComputePrecision,
+  /** The S storage the Session requested (the advice of the notice reads it). */
+  attentionScoreStorage: ScoreStorage,
   dp4a: boolean,
   profile: GeometryProfile,
 ): Promise<AttentionI8a8Verdict | undefined> => {
@@ -406,7 +408,7 @@ const attentionCanaryVerdict = async (
       pv: profile.i8a8.attentionPv,
     }),
   );
-  const notice = attentionCanaryNotice(decision);
+  const notice = attentionCanaryNotice(decision, attentionScoreStorage);
   if (notice !== undefined) gpu[RUNTIME_INTERNAL].warnOnce(notice.key, notice.message);
   return decision;
 };
@@ -429,6 +431,7 @@ const attentionCanaryVerdict = async (
  */
 const attentionCanaryNotice = (
   decision: AttentionI8a8Verdict,
+  attentionScoreStorage: ScoreStorage,
 ): { readonly key: string; readonly message: string } | undefined => {
   if (decision.branch === "dp4a-exact" || decision.branch === "untrusted") return undefined;
   if (decision.branch === "emu-exact") {
@@ -448,8 +451,8 @@ const attentionCanaryNotice = (
       `@karume/runtime: the i8a8 canary of fused attention did not match the known answer exactly.\n` +
       `  ${formatAttentionI8a8Decision(decision)}\n` +
       `a8 attention on this device is not bit-identical with other machines (the difference is inside the sanity band,\n` +
-      `at the level of rounding differences in the shared f32 epilogue). If you need bit identity, set attentionCompute to 'f32' or\n` +
-      `'f16'.`,
+      `at the level of rounding differences in the shared f32 epilogue). If you need bit identity,\n` +
+      `${leaveA8AttentionAdvice(attentionScoreStorage)}.`,
   };
 };
 
@@ -774,6 +777,7 @@ export const buildSessionState = async (
     gpu,
     options[I8A8_DOT],
     requestedSeats.attentionCompute,
+    requestedSeats.attentionScoreStorage,
     dp4a,
     geometryProfile,
   );

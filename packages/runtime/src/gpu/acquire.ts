@@ -338,13 +338,26 @@ const raceCanaryDeviceLost = <T>(
   ]);
 
 /**
- * The canary itself (runs {@link SHADER_F16_CANARY_WGSL} and compares).
+ * The canary itself (runs {@link SHADER_F16_CANARY_WGSL} and compares): fails with a
+ * {@link GpuFeatureError} when the run misses the known answer, saying to omit `shaderF16`.
  *
  * NOTE: exported for tests (the mismatch path and the loss path cannot be produced on a real GPU).
  * The public surface is the explicit list in mod.ts, so exporting here does not widen the API
  * surface (ADR 0008).
  */
 export const assertShaderF16Executes = async (device: GPUDevice): Promise<void> => {
+  const mismatch = await shaderF16CanaryMismatch(device);
+  if (mismatch !== undefined) {
+    throw new GpuFeatureError(`${mismatch} Omit shaderF16 and run on the default f32 path`);
+  }
+};
+
+/**
+ * Runs the canary: what it observed when the run misses the known answer (without what to do about
+ * it — the error of `shaderF16: true` and the notice of `"available"` each say their own), or
+ * `undefined` when it matches. A lost device or a failed pipeline throws.
+ */
+const shaderF16CanaryMismatch = async (device: GPUDevice): Promise<string | undefined> => {
   const byteLength = SHADER_F16_CANARY_EXPECTED.length * 4;
   const out = device.createBuffer({
     size: byteLength,
@@ -384,15 +397,13 @@ export const assertShaderF16Executes = async (device: GPUDevice): Promise<void> 
     const observed = [...new Float32Array(staging.getMappedRange().slice(0))];
     staging.unmap();
     const matches = SHADER_F16_CANARY_EXPECTED.every((value, index) => observed[index] === value);
-    if (!matches) {
-      throw new GpuFeatureError(
-        `'${SHADER_F16_FEATURE}' is listed, but an actual run of the f16 kernel does not match the known answer` +
-          ` (expected [${SHADER_F16_CANARY_EXPECTED.join(", ")}] / observed [${observed.join(", ")}]). ` +
-          "The f16 implementation of this environment cannot be trusted (all zeros is the same silent failure as denoland/deno#23125; " +
-          "a mismatch in the first element alone means the rounding through the shared f16 tile did not happen). Omit shaderF16 and " +
-          "run on the default f32 path",
-      );
-    }
+    if (matches) return undefined;
+    return (
+      `'${SHADER_F16_FEATURE}' is listed, but an actual run of the f16 kernel does not match the known answer` +
+      ` (expected [${SHADER_F16_CANARY_EXPECTED.join(", ")}] / observed [${observed.join(", ")}]). ` +
+      "The f16 implementation of this environment cannot be trusted (all zeros is the same silent failure as denoland/deno#23125; " +
+      "a mismatch in the first element alone means the rounding through the shared f16 tile did not happen)."
+    );
   } finally {
     staging.destroy();
     out.destroy();
@@ -407,9 +418,9 @@ const SHADER_F16_CANARY_WARNING_KEY = "shader-f16-canary-failed";
  * was granted it, and then failed the canary. The wording follows the subgroups canary's notice
  * ({@link subgroup32CanaryNotice}) — what happened, and what makes it go away.
  */
-const shaderF16CanaryNotice = (cause: Error): string =>
+const shaderF16CanaryNotice = (cause: string): string =>
   `@karume/runtime: this adapter lists '${SHADER_F16_FEATURE}', but the shader-f16 canary failed\n` +
-  `  (${cause.message}),\n` +
+  `  (${cause}),\n` +
   `  so acquireGpu({ shaderF16: "available" }) acquired the device without it.\n` +
   `f16 compute (linearCompute / attentionCompute "f16") runs as "f32" on this device, with the numbers of the f32 path.\n` +
   `Pass shaderF16: true to make this an error instead.`;
@@ -418,23 +429,20 @@ const shaderF16CanaryNotice = (cause: Error): string =>
  * Runs the shader-f16 canary for `shaderF16: "available"` and returns its failure, or undefined when
  * it passed.
  *
- * - A known-answer mismatch ({@link GpuFeatureError}), or a validation or internal error at pipeline
- *   creation: the device was granted the feature and does not run `enable f16` correctly, so it is
- *   not usable (unlike the subgroups canary, a validation error here is no legitimate device
+ * - A known-answer mismatch ({@link shaderF16CanaryMismatch}), or a validation or internal error at
+ *   pipeline creation: the device was granted the feature and does not run `enable f16` correctly,
+ *   so it is not usable (unlike the subgroups canary, a validation error here is no legitimate device
  *   variant — the feature itself was granted — so it is surfaced as well).
  * - Anything else (device loss, out of memory) is not a statement about shader-f16 and propagates.
+ *
+ * The failure is what the notice embeds: a fact, never the advice of `shaderF16: true`'s error.
  */
-const shaderF16Miss = async (device: GPUDevice): Promise<Error | undefined> => {
+const shaderF16Miss = async (device: GPUDevice): Promise<string | undefined> => {
   try {
-    await assertShaderF16Executes(device);
-    return undefined;
+    return await shaderF16CanaryMismatch(device);
   } catch (cause) {
-    if (
-      cause instanceof GpuFeatureError ||
-      cause instanceof GpuValidationError ||
-      cause instanceof GpuInternalError
-    ) {
-      return cause;
+    if (cause instanceof GpuValidationError || cause instanceof GpuInternalError) {
+      return cause.message;
     }
     throw cause;
   }
@@ -992,7 +1000,7 @@ const planDevice = (
  */
 type PlannedDevice =
   | { readonly device: GPUDevice; readonly shaderF16Miss?: undefined }
-  | { readonly device?: undefined; readonly shaderF16Miss: Error };
+  | { readonly device?: undefined; readonly shaderF16Miss: string };
 
 /**
  * Requests the planned device and checks what does not depend on subgroups (the granted limits,

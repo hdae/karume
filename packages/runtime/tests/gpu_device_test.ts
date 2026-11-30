@@ -422,6 +422,8 @@ test("the shader-f16 canary passes only when it matches the known answer", async
       GpuFeatureError,
     );
     assert(error.message.includes("does not match the known answer"), error.message);
+    // shaderF16: true's error says what to do (the "available" notice embeds the miss without it).
+    assert(error.message.endsWith("Omit shaderF16 and run on the default f32 path"), error.message);
   }
 });
 
@@ -1143,6 +1145,9 @@ describe("acquireGpu shaderF16 'available' (acquires without the feature where i
       assert(warnings[0]?.includes("the shader-f16 canary failed"), warnings[0]);
       assert(warnings[0]?.includes("does not match the known answer"), warnings[0]);
       assert(warnings[0]?.includes('acquireGpu({ shaderF16: "available" })'), warnings[0]);
+      // The miss is told as a fact: not with the advice of shaderF16: true's error, which would
+      // contradict the notice's own (pass shaderF16: true to make this an error).
+      assert(!warnings[0]?.includes("Omit shaderF16"), warnings[0]);
     } finally {
       gpu.destroy();
     }

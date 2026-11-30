@@ -7,7 +7,13 @@
 // on a real GPU (tests/gpu_f16_compute_test.ts, tests/gpu_attention_dp4a_canary_test.ts).
 
 import { describe, it } from "vite-plus/test";
-import { assert, assertEquals, assertNotStrictEquals, assertStrictEquals } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertNotStrictEquals,
+  assertRejects,
+  assertStrictEquals,
+} from "@std/assert";
 import type {
   AttentionI8a8Untrusted,
   AttentionI8a8Verdict,
@@ -332,6 +338,104 @@ describe("the attention canary's untrusted verdict", () => {
     assertEquals([state?.attentionCompute, state?.attentionI8a8Dot], ["a8", "emu"]);
     assertEquals(warnings.length, 1, JSON.stringify(warnings));
     assert(warnings[0].includes("runs emulated"), warnings[0]);
+  });
+});
+
+describe("the advice of a warning is one Session construction accepts", () => {
+  /** The settings a warning says drop it: the text after "drop this warning, " / "bit identity,". */
+  const advice = (warning: string, lead: string): string => {
+    const at = warning.indexOf(lead);
+    assert(at >= 0, warning);
+    return warning
+      .slice(at + lead.length)
+      .replace(/\s+/g, " ")
+      .trim();
+  };
+
+  /**
+   * Per requested S storage: the advice, the settings it names (each must pass construction over the
+   * request), and the advice a single text for every request would give (each refused).
+   */
+  const ROWS: readonly {
+    readonly scoreStorage: "f32" | "f16" | "none" | undefined;
+    readonly expected: string;
+    readonly advised: readonly SessionOptions[];
+    readonly refused: readonly SessionOptions[];
+  }[] = [
+    {
+      scoreStorage: undefined,
+      expected: "set attentionCompute to 'f32' or 'f16'.",
+      advised: [{ attentionCompute: "f32" }, { attentionCompute: "f16" }],
+      refused: [],
+    },
+    {
+      scoreStorage: "f32",
+      expected: "set attentionCompute to 'f32' or 'f16'.",
+      advised: [{ attentionCompute: "f32" }, { attentionCompute: "f16" }],
+      refused: [],
+    },
+    {
+      scoreStorage: "f16",
+      expected: "set attentionCompute to 'f32'.",
+      advised: [{ attentionCompute: "f32" }],
+      refused: [{ attentionCompute: "f16" }],
+    },
+    {
+      scoreStorage: "none",
+      expected: "set attentionCompute to 'f32' and attentionScoreStorage to 'f32'.",
+      advised: [{ attentionCompute: "f32", attentionScoreStorage: "f32" }],
+      refused: [{ attentionCompute: "f32" }, { attentionCompute: "f16" }],
+    },
+  ];
+
+  const requestOf = (scoreStorage: "f32" | "f16" | "none" | undefined): SessionOptions => ({
+    attentionCompute: "a8",
+    ...(scoreStorage === undefined ? {} : { attentionScoreStorage: scoreStorage }),
+  });
+
+  for (const { scoreStorage, expected, advised, refused } of ROWS) {
+    const storage = scoreStorage ?? "omitted";
+    it(`untrusted canary, S stored as ${storage}: ${expected}`, async () => {
+      const warnings = await captureWarningsAsync(async () => {
+        await stateOn(await gpuWithVerdict(UNTRUSTED), requestOf(scoreStorage));
+      });
+      assertEquals(warnings.length, 1, JSON.stringify(warnings));
+      assertEquals(advice(warnings[0], "drop this warning,"), expected);
+    });
+
+    it(`inexact canary, S stored as ${storage}: ${expected}`, async () => {
+      const gpu = await gpuWithVerdict({
+        dot: "dp4a",
+        exact: false,
+        branch: "band-both-identical",
+        maxAbsError: 1e-7,
+        maxBandRatio: 0.2,
+      });
+      const warnings = await captureWarningsAsync(async () => {
+        await stateOn(gpu, requestOf(scoreStorage));
+      });
+      assertEquals(warnings.length, 1, JSON.stringify(warnings));
+      assertEquals(advice(warnings[0], "bit identity,"), expected);
+    });
+
+    it(`S stored as ${storage}: what the advice names is accepted, the rest is refused`, async () => {
+      const gpu = fakeSessionGpu([SHADER_F16_FEATURE]);
+      for (const settings of advised) {
+        await stateOn(gpu, { ...requestOf(scoreStorage), ...settings });
+      }
+      for (const settings of refused) {
+        await assertRejects(() => stateOn(gpu, { ...requestOf(scoreStorage), ...settings }));
+      }
+    });
+  }
+
+  it("the f16 switch says shaderF16: true turns a failed shader-f16 canary into an error", () => {
+    const [warning] = deviceSwitches({ linearCompute: "f16" }, WITHOUT_F16).switches;
+    assert(warning?.message.includes("acquireGpu({ shaderF16: true })"), warning?.message);
+    assert(
+      warning?.message.includes("shaderF16: true turns that miss into an error instead"),
+      warning?.message,
+    );
   });
 });
 
