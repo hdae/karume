@@ -1323,14 +1323,15 @@ describe("a table without the GEMV choices runs with the default profile's, reso
     assertEquals([changed, added], [counts.changed, counts.added]);
   };
 
-  it("nvidia-blackwell's are the default's with what its own records adopt in place: two of the default's exceptions with another variant, 41 more sequential exceptions, and 62 parallel rows changed or added", () => {
+  it("nvidia-blackwell's are the default's with what its own records adopt in place: three of the default's exceptions with another variant, 53 more sequential exceptions, and 69 parallel rows changed or added", () => {
     assertDerivedFrom(
       "nvidia-blackwell",
       new Map([
         ["bf16 1536 256", { cols: 16, unroll: 8 }],
+        ["bf16 4096 1536", { cols: 16, unroll: 16 }],
         ["bf16 4096 2560", { cols: 16, unroll: 16 }],
       ]),
-      { ownExceptions: 41, changed: 42, added: 20 },
+      { ownExceptions: 53, changed: 44, added: 25 },
     );
   });
 
