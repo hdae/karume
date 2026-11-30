@@ -19,9 +19,10 @@ measurements in `docs/research/`.
 
 - `@karume/runtime`: a Session given `linearCompute` or `attentionCompute` `"f16"` on a device without `shader-f16`
   runs that option as `"f32"` and warns once per device, instead of failing at construction with an `ExecutionError`;
-  its kernels, pipeline keys and output are those of a Session given `"f32"`. The refusals do not move:
-  `linearCompute: "f16"` on int8 or int4 weights and f16 attention on the states form fail on every device, with the
-  same error.
+  its kernels, pipeline keys and output are those of a Session given `"f32"`. The refusals stay:
+  `linearCompute: "f16"` on int8, int4 or int2 weights and f16 attention on the states form fail on every device, with
+  the same error at the first run. A linear's is judged at that run's plan step, before fusion, on every device (it
+  was judged when the linear's kernel was built), so a linear a fused step would take is refused too.
 - `@karume/models`: a preset's `gpuFeatures` is a request, not a requirement. A load given a shared `GpuContext`
   without `shader-f16`, for a preset or explicit settings that compute in f16, no longer fails at admission ("requires
   shader-f16, but it is not enabled on the passed GpuContext"): admission tells the switch once per device, before

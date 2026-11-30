@@ -142,10 +142,13 @@ reference or with identical numbers:
   no table of which value switches. A preset's `requiredLimits` stay a requirement: a GPU short of one is refused
   before the weights are fetched.
 - **Refusals do not depend on the device.** A combination no kernel implements is refused on the requested values, not
-  on the switched ones: `linearCompute: "f16"` on int8 or int4 weights, and any value but `"f32"` of either attention
-  option on the states form or the readonly form, fail on a device without `shader-f16` with the error a device with it
-  gives, at the same point (the first run that builds that op); so do `attentionCompute: "a8"` with a mask, a band or
-  GQA, and the i8a8 reduction guards, where the attention canary's untrusted verdict runs a8 attention as f32.
+  on the switched ones: `linearCompute: "f16"` on int8, int4 or int2 weights, and any value but `"f32"` of either
+  attention option on the states form or the readonly form, fail on a device without `shader-f16` with the error a device
+  with it gives, at the same point; so do `attentionCompute: "a8"` with a mask, a band or GQA, and the i8a8 reduction
+  guards, where the attention canary's untrusted verdict runs a8 attention as f32. The point is the first run: its plan
+  step, before fusion, judges every linear of the plan on the requested `linearCompute` (so a linear a fused step would
+  take on the switched value is refused too), and the build of an attention op judges it on the requested attention
+  values.
 
 ### The attention canary
 

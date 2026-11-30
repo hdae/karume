@@ -24,11 +24,14 @@ import {
   deviceFacts,
   deviceSwitches,
 } from "../src/runtime/device-switches.ts";
+import { createSessionFromContainer } from "../src/runtime/executor.ts";
+import { ExecutionError } from "../src/runtime/plan.ts";
 import { buildSessionState } from "../src/runtime/session-build.ts";
 import { I8A8_DOT, type SessionOptions } from "../src/runtime/session-types.ts";
-import { fakeDevice, fakeGpuContext } from "./helpers/fake-gpu.ts";
+import { fakeDevice, fakeGpuContext, fakeRecipeGpuContext } from "./helpers/fake-gpu.ts";
+import { linearStaticQuantizeModel } from "./helpers/linear-static-quantize-graph.ts";
 import { mergeGraph } from "./helpers/merged-graph.ts";
-import type { DeclarationJson } from "./helpers/model-fixture.ts";
+import { type DeclarationJson, fill, GRAPH_NAME } from "./helpers/model-fixture.ts";
 
 /** Replaces `console.warn`, runs `body` and always restores it (returns the emitted text as is). */
 const captureWarnings = (body: () => void): string[] => {
@@ -356,4 +359,72 @@ describe("applyDeviceSwitches", () => {
     });
     assertEquals(warnings, []);
   });
+});
+
+describe("a linear refusal is judged on the requested compute form, before fusion", () => {
+  // The shape a device switch would otherwise carry past every refusal: at `reorder`, a device
+  // without shader-f16 runs an f16 request as f32, linear takes the parallel GEMV, and linear →
+  // static_quantize on an integer-resident weight of a parallel-table shape is one fused step
+  // (linearStaticQuantize) that never goes through the selection. A device with shader-f16 keeps
+  // f16, the window stays unfused, and the selection refuses. Both refuse with the same error, at
+  // the plan step. The fake GPU builds recipes without running them (helpers/fake-gpu.ts).
+  const limits = { maxBufferSize: 2 ** 32, maxStorageBufferBindingSize: 2 ** 31 - 4 } as const;
+  const reorder = { numerics: { level: "reorder" } } as const;
+  const x = { x: fill([4, 1536], (i) => Math.sin(i * 0.037)) };
+  /** The output width of a storage's parallel-table shape (12288 columns for INT2). */
+  const widthOf = (storage: "i2" | "i4" | "i8") => (storage === "i2" ? 12288 : 256);
+
+  /** The error the first run of a Session given `options` fails with (warnings swallowed). */
+  const firstRunError = async (
+    features: readonly string[],
+    storage: "i2" | "i4" | "i8",
+    options: SessionOptions,
+  ): Promise<{ readonly error: unknown; readonly fused: number | undefined }> => {
+    let error: unknown;
+    let fused: number | undefined;
+    await captureWarningsAsync(async () => {
+      const session = await createSessionFromContainer(
+        fakeRecipeGpuContext(limits, features),
+        linearStaticQuantizeModel({ storage, n: widthOf(storage) }),
+        GRAPH_NAME,
+        options,
+      );
+      error = await session.run(x).then(
+        () => undefined,
+        (failure: unknown) => failure,
+      );
+      fused = session.diagnostics().lastRunFusions?.linearStaticQuantize;
+    });
+    return { error, fused };
+  };
+
+  const expected = {
+    i8:
+      "linear [4,1536] × [256,1536]: linearCompute 'f16' cannot be combined with i8-resident weights" +
+      " (w8a16 is not implemented). Set linearCompute to 'a8', or store this weight as f32 / f16 / bf16",
+    i4:
+      "linear [4,1536] × [256,1536]: linearCompute 'f16' cannot be combined with i4-resident weights" +
+      " (w4a16 is not implemented). Set linearCompute to 'a8', or store this weight as f32 / f16 / bf16",
+    i2: "linear: i2 residency supports only linearCompute 'f32'",
+  } as const;
+
+  for (const storage of ["i8", "i4", "i2"] as const) {
+    it(`${storage}-resident weight: linearCompute 'f16' fails with and without shader-f16 alike`, async () => {
+      // The premise: the Session of the values the request switches to takes the fused window.
+      const premise = await firstRunError([], storage, { ...reorder, linearCompute: "f32" });
+      assertEquals(premise.fused, 1, "f32 at reorder fuses linear → static_quantize");
+      const request = { ...reorder, linearCompute: "f16" } as const;
+      const without = await firstRunError([], storage, request);
+      const withF16 = await firstRunError([SHADER_F16_FEATURE], storage, request);
+      for (const [device, outcome] of [
+        ["without shader-f16", without],
+        ["with shader-f16", withF16],
+      ] as const) {
+        assert(outcome.error instanceof ExecutionError, `${device}: ${String(outcome.error)}`);
+        assertEquals(outcome.error.message, expected[storage], device);
+        // Refused at the plan step: the run reports no fusion counts.
+        assertEquals(outcome.fused, undefined, device);
+      }
+    });
+  }
 });

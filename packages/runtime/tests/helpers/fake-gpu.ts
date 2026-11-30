@@ -120,10 +120,15 @@ export const losableGpuContext = (
  * checked against), so a run stops at the transient plan (`invalid transient plan limit`), after
  * every step was planned and every recipe built — enough to observe a refusal raised while either
  * happens, without a GPU. The device parts go through a cast, as in {@link fakeDevice}. `limits`
- * replaces some of those zeros (the buffer limits a graph with weights needs to be built).
+ * replaces some of those zeros (the buffer limits a graph with weights needs to be built);
+ * `features` are the device's enabled features (none by default).
  */
-export const fakeRecipeGpuContext = (limits: Partial<RequiredLimits> = {}): GpuContext => {
+export const fakeRecipeGpuContext = (
+  limits: Partial<RequiredLimits> = {},
+  features: Iterable<string> = [],
+): GpuContext => {
   const device = fakeDevice({
+    features,
     createBuffer: (descriptor) =>
       ({
         size: descriptor.size,

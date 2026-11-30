@@ -52,7 +52,7 @@ import {
 } from "../kernels/linear-i8a8.ts";
 import { quantizeRowsPrologueEligible } from "../kernels/quantize-rows.ts";
 import type { WeightStorage } from "../kernels/weight-storage.ts";
-import { numel } from "../ops.ts";
+import { numel, WEIGHT_SLOTS } from "../ops.ts";
 import type { LinearPrologue, PackedActivations } from "./fusion-rule.ts";
 import {
   linearIntegerGemvVariant,
@@ -62,6 +62,7 @@ import {
 import { ExecutionError, type NodePlan } from "./plan.ts";
 import type { LinearGemvReduce } from "./session-types.ts";
 import type { StrategyInfo } from "./strategy-level.ts";
+import type { ResidentWeight } from "./weight-residency.ts";
 
 export type LinearStrategyId =
   | "integer-gemv"
@@ -240,8 +241,10 @@ export type LinearComputeFacts = {
  * - The i8a8 path on i4 storage with `n · k` above {@link LINEAR_W4A8_MAX_WEIGHT_ELEMENTS}: the
  *   kernel indexes the weight's elements in u32.
  *
- * MUST: the one statement of these rules. The selection refuses with it ({@link LINEAR_SELECTION}),
- * the i8a8 program restates it before it builds (`linearI8a8Program` in linear-program.ts), the
+ * MUST: the one statement of these rules. A Session judges the requested compute form with it on
+ * every linear of a plan before fusion ({@link planLinearComputeViolation}), the selection refuses
+ * with it ({@link LINEAR_SELECTION}), the i8a8 program restates it before it builds
+ * (`linearI8a8Program` in linear-program.ts), the
  * memory estimate refuses through both, and the applicability check of admission reads it from a
  * graph's declaration before any weight is fetched (`sessionOptionApplicability` in
  * option-applicability.ts) — a second copy would let admission accept what the first run refuses.
@@ -284,6 +287,45 @@ export const linearComputeViolation = (
       `linear i8a8 ${operands}: the weight's ${n * k} elements exceed the u32 element index of the w4a8 path` +
       ` (${LINEAR_W4A8_MAX_WEIGHT_ELEMENTS}; set linearCompute to 'f32')`
     );
+  }
+  return undefined;
+};
+
+/**
+ * The first refusal {@link linearComputeViolation} gives a plan's linears (in plan order) under
+ * `linearCompute`, or `undefined` when every linear runs under it. A weight not resident in
+ * compressed form is read as f32, which no rule refuses; an i4f16 weight is `expert_linear`'s alone,
+ * and the recipe builder refuses it on a linear with its own message.
+ *
+ * MUST: a Session calls it on the plan's nodes **before fusion**, with the compute form the caller
+ * requested (the executor's `SessionState.requestedSeats`) — a fused step does not go through the
+ * selection, and its rule matches on the form that runs, so a device switch would otherwise carry an
+ * unimplemented request past every refusal (an f16 request on int8 weights that runs as f32 on the
+ * parallel GEMV's fused epilogue). Judged here, the refusal is the same error at the same point on
+ * every device.
+ */
+export const planLinearComputeViolation = (
+  nodes: readonly NodePlan[],
+  residentWeights: ReadonlyMap<string, ResidentWeight>,
+  linearCompute: LinearKnobs["linearCompute"],
+): string | undefined => {
+  for (const node of nodes) {
+    if (node.contract.kind !== "linear") continue;
+    const slot = WEIGHT_SLOTS.get(node.node.op);
+    const resident = slot === undefined ? undefined : residentWeights.get(node.node.ins[slot]);
+    if (resident === undefined || resident.storage === "i4f16") continue;
+    const [x, weight] = node.inputShapes;
+    const violation = linearComputeViolation(
+      `[${x.join(",")}] × [${weight.join(",")}]`,
+      {
+        weightStorage: resident.storage,
+        groupSize: resident.storage === "i4" ? resident.groupSize : undefined,
+        n: weight[0],
+        k: weight[1],
+      },
+      linearCompute,
+    );
+    if (violation !== undefined) return violation;
   }
   return undefined;
 };

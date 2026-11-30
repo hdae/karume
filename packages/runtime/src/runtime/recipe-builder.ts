@@ -167,11 +167,12 @@ export type RecipeBuilderContext = {
   readonly attentionCompute: ComputePrecision;
   readonly attentionScoreStorage: ScoreStorage;
   /**
-   * The values the caller requested of the three fields above, before the device switches (the
-   * executor's `SessionState.requestedSeats`). The refusals of a combination no kernel implements
-   * read these, so a refusal does not depend on the device; the kernels follow the fields above.
+   * The values the caller requested of the two attention fields above, before the device switches
+   * (the executor's `SessionState.requestedSeats`). The refusals of a combination no kernel
+   * implements read these, so a refusal does not depend on the device; the kernels follow the fields
+   * above. The requested `linearCompute` is judged before fusion, in the executor's plan step.
    */
-  readonly requestedSeats: AttentionSeats & { readonly linearCompute: "f32" | "a8" | "f16" };
+  readonly requestedSeats: AttentionSeats;
   /**
    * The device facts the online attention kernel's route reads (ADR 0132 — fixed once at Session
    * construction, like {@link geometryProfile}).

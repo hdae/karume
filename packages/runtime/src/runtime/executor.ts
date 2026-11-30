@@ -56,6 +56,7 @@ import { numel, RUNTIME_SUPPORT } from "../ops.ts";
 import { assertRuntimeSupport } from "../ops/support.ts";
 import { type AdmissionReport, estimateGraphMemory, type EstimateOptions } from "./estimate.ts";
 import { type ExecStep, type FusionCounts, planFusions } from "./fusion.ts";
+import { planLinearComputeViolation } from "./linear-strategies.ts";
 import {
   type ChainedRun,
   GenerationContext,
@@ -2561,6 +2562,14 @@ export class Session {
     stateShapes: ReadonlyMap<string, readonly number[]> | undefined,
   ): PlannedSteps {
     const plan = planGraph(this.#state.graph, bindings, stateShapes);
+    // MUST: before fusion, on the requested compute form (planLinearComputeViolation) — a fused
+    // linear never meets the selection's refusals, and the fusion rules match on the form that runs.
+    const refusal = planLinearComputeViolation(
+      plan.nodes,
+      this.#state.residentWeights,
+      this.#state.requestedSeats.linearCompute,
+    );
+    if (refusal !== undefined) throw new ExecutionError(refusal);
     const { maxStorageBufferBindingSize, maxComputeWorkgroupsPerDimension } =
       this.#state.gpu.limits;
     // The instances are not passed to the fusion pure function; only at plan derivation are they

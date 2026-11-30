@@ -33,7 +33,7 @@ import { ExecutionError, type NodePlan } from "../plan.ts";
 import { gemmUsesVec4 } from "../../kernels/gemm.ts";
 import type { LinearPrologue, PackedActivations } from "../fusion.ts";
 import { type LinearProgram, linearProgramFor, type ProgramOperand } from "../linear-program.ts";
-import { linearComputeViolation, selectLinearStrategy } from "../linear-strategies.ts";
+import { selectLinearStrategy } from "../linear-strategies.ts";
 import { bmmKey, bmmParams, bmmWgsl } from "../../kernels/bmm.ts";
 import { gemmTileM, gemmTileN } from "../../kernels/gemm-geometry.ts";
 import { gemmShapeGeometry } from "../../kernels/geometry-profile.ts";
@@ -159,18 +159,9 @@ export const buildLinear = async (
   const m = numel(x.slice(0, -1));
   const weightStorage = face.weightStorage(step);
   const groupSize = weightStorage === "i4" ? face.weightGroupSize(step) : undefined;
-  // A refusal does not depend on the device: when a device switch changed the compute form, the
-  // requested one is judged here with the selection's own rule (the selection below judges the form
-  // that runs), so f16 on int8 weights fails on a device without shader-f16 as on one with it.
-  const requested = face.state.requestedSeats.linearCompute;
-  if (requested !== face.state.linearCompute) {
-    const refusal = linearComputeViolation(
-      `[${x.join(",")}] × [${weight.join(",")}]`,
-      { weightStorage, groupSize, n, k },
-      requested,
-    );
-    if (refusal !== undefined) throw new ExecutionError(refusal);
-  }
+  // The requested compute form was judged on every linear of the plan before fusion
+  // (`planLinearComputeViolation`, called by the executor's plan step); the selection judges the
+  // form that runs.
   const choice = selectLinearStrategy({
     plan: step,
     weightStorage,
