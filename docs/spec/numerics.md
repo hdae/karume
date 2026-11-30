@@ -209,10 +209,20 @@ decides it, from those facts and the graph's declaration alone — no GPU, no we
   a8 attention requested on a device that lists the dp4a built-in). Its verdict is a measurement at the first such
   Session on the device and is not part of the report.
 
-Every part is a function Session construction or its first run's recipe derivation calls, on the same facts: a
-Session built on a device with those facts gives exactly the warnings the report names. The choices of the geometry
-profile are not reported (forms of identical numbers, chosen from the adapter). Facts built by hand can claim what no
-device measured.
+Every part is a function Session construction or its first run's recipe derivation calls, on the same facts, and a
+Session built on a device with those facts gives the report's warnings, within three limits:
+
+- **Once per device.** Each warning key is told once per device, whichever Session meets it first; the online
+  fallback's key does not tell depths apart, so where the report names the fallback at two head depths a Session tells
+  the first it builds.
+- **At the first run.** The online fallback is told when the first run derives that attention's recipe; a Session built
+  and not run tells none of it.
+- **The canary decides.** Where the attention canary's verdict is untrusted, the Session runs a8 attention as f32 and
+  tells `"attention-a8-untrusted"` in place of the online fallback; the report, which has no verdict, names the fallback
+  and says `attentionCanary`.
+
+The choices of the geometry profile are not reported (forms of identical numbers, chosen from the adapter). Facts built
+by hand can claim what no device measured.
 
 ## Fusions
 

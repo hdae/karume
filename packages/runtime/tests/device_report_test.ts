@@ -3,7 +3,8 @@
 // pinned on hand-built facts without a GPU, and the report is held to Session construction and the
 // first run's recipe derivation on the same facts: a Session on a fake GPU that derives its recipes
 // (`fakeRecipeGpuContext` — the run stops at the transient plan, after every recipe was built)
-// gives exactly the warnings the report says it gives.
+// gives the warnings the report says it gives (on a fresh device, run once, with no canary verdict —
+// the limits the spec names).
 
 import { describe, it } from "vite-plus/test";
 import { assertEquals, assertRejects } from "@std/assert";

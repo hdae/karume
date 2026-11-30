@@ -172,7 +172,9 @@ const onlineAttentionOf = (
  *
  * MUST: every part is read from the function Session construction or its recipe derivation calls
  * on the same facts (the module doc) — a report computed another way could say what a Session on
- * the device does not do.
+ * the device does not do. A Session's warnings are the report's within the spec's limits: once per
+ * device and key (the online fallback's key does not tell depths apart), the online fallback at the
+ * first run's recipe derivation, and an untrusted canary verdict's warning in place of the fallback.
  *
  * Pure: it reads only its arguments and checks nothing — a caller that needs the option checks runs
  * `sessionOptionsViolation` on `options` first, as Session construction does.
