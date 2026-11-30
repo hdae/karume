@@ -59,10 +59,11 @@ describe("deviceReport: the online attention by head depth and device", () => {
         depth: 128,
         count: 1,
         runs: "three-dispatch",
-        message: attentionOnlineFallbackWarning(128, {
-          subgroups: false,
-          maxComputeWorkgroupStorageSize: 32768,
-        }),
+        message: attentionOnlineFallbackWarning(
+          128,
+          { subgroups: false, maxComputeWorkgroupStorageSize: 32768 },
+          false,
+        ),
       },
     ]);
     // Subgroups would hold the subgroup form's 31,232 B; the int8 dot product runs emulated.

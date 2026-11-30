@@ -226,11 +226,15 @@ export const ATTENTION_ONLINE_FALLBACK_KEY = "attention-online-fallback";
  * neither reduction form at head depth `depth` (an {@link AttentionRouteDecision} with
  * `onlineFallback: "device"`). The wording follows the device switches' warnings
  * (device-switches.ts): what runs instead, what it costs, and what makes it go away — the way to
- * the subgroup form only where the device's limit holds that form's tiles.
+ * the subgroup form only where the device's limit holds that form's tiles and re-acquiring can add
+ * subgroups: `subgroupsEnabled` is whether the device enabled the `subgroups` feature. A device
+ * that enabled it and still has no usable subgroups (no WGSL `subgroup_id`, or lanes not mapped
+ * linearly — {@link readAttentionDeviceFacts}) gains nothing from acquiring again.
  */
 export const attentionOnlineFallbackWarning = (
   depth: number,
   device: AttentionDeviceFacts,
+  subgroupsEnabled: boolean,
 ): string => {
   const subgroupBytes = attentionOnlineI8a8WorkgroupStorageBytes(depth, "sg32");
   const limit = device.maxComputeWorkgroupStorageSize;
@@ -241,7 +245,7 @@ export const attentionOnlineFallbackWarning = (
     `${device.subgroups ? "" : " and usable 32-lane subgroups, which this device does not have"},` +
     ` the workgroup-memory form ${attentionOnlineI8a8WorkgroupStorageBytes(depth, "wg")} B; the device grants ${limit} B.\n` +
     `The numbers are those of the three-dispatch a8 attention, not the online kernel's, and S takes memory again.\n` +
-    (!device.subgroups && subgroupBytes <= limit
+    (!subgroupsEnabled && !device.subgroups && subgroupBytes <= limit
       ? `To run the online kernel, acquire the device with acquireGpu({ subgroups: "available" }) on an adapter that has subgroups.\n`
       : "") +
     `To choose the three dispatches yourself, and drop this warning, set attentionScoreStorage to 'f32'.`

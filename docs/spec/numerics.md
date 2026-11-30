@@ -177,7 +177,7 @@ tiles and scratch fit. Which form ran shows only in the pipeline keys (`:sg32` /
 
 | The online kernel does not run because | That attention runs | Told once per device |
 | --- | --- | --- |
-| the device holds neither form (at D = 128 `sg32` declares 31,232 B and `wg` 35,328 B, so a device without usable subgroups and a 32 KiB limit) | the three dispatches of `attentionCompute: "a8"`, with S in f32 | `"attention-online-fallback"`: the depth, both forms' bytes and the device's limit |
+| the device holds neither form (at D = 128 `sg32` declares 31,232 B and `wg` 35,328 B, so a device without usable subgroups and a 32 KiB limit) | the three dispatches of `attentionCompute: "a8"`, with S in f32 | `"attention-online-fallback"`: the depth, both forms' bytes and the device's limit; `acquireGpu({ subgroups: "available" })` only where the `sg32` tiles fit and the device did not enable `subgroups` |
 | the kernel does not take the shape (D is not 64 or 128) | the same three dispatches | — (the input decides) |
 
 The decision, and its reason, is `decideAttentionRoute` (`packages/runtime/src/runtime/attention-route.ts`). The

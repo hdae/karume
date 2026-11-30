@@ -146,7 +146,9 @@ const onlineAttentionOf = (
       count: counts.get(pair) ?? 0,
       runs: run,
       ...(run === "three-dispatch"
-        ? { message: attentionOnlineFallbackWarning(depth, facts) }
+        ? {
+            message: attentionOnlineFallbackWarning(depth, facts, device.features.has("subgroups")),
+          }
         : {}),
     }))
     .toSorted((a, b) => a.depth - b.depth || RUN_ORDER.indexOf(a.runs) - RUN_ORDER.indexOf(b.runs));

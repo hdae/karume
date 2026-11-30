@@ -802,7 +802,11 @@ export const buildAttention = async (
   if (decision.onlineFallback === "device") {
     face.state.gpu[RUNTIME_INTERNAL].warnOnce(
       ATTENTION_ONLINE_FALLBACK_KEY,
-      attentionOnlineFallbackWarning(depth, face.state.attentionDevice),
+      attentionOnlineFallbackWarning(
+        depth,
+        face.state.attentionDevice,
+        face.state.gpu.features.has("subgroups"),
+      ),
     );
   }
 

@@ -376,7 +376,7 @@ describe("decideAttentionRoute: why an online request runs the three dispatches 
   });
 
   it("warns with the depth, both forms' bytes, the device's limit and the ways out", () => {
-    const message = attentionOnlineFallbackWarning(128, PORTABLE_32K);
+    const message = attentionOnlineFallbackWarning(128, PORTABLE_32K, false);
     for (const part of [
       'attentionScoreStorage "none"',
       "head depth 128",
@@ -394,19 +394,30 @@ describe("decideAttentionRoute: why an online request runs the three dispatches 
 
   it("offers the subgroup form only where the device lacks subgroups and its limit holds that form", () => {
     // Subgroups present, a limit below both forms: no subgroup advice
-    const subgroups = attentionOnlineFallbackWarning(128, {
-      subgroups: true,
-      maxComputeWorkgroupStorageSize: 16384,
-    });
+    const subgroups = attentionOnlineFallbackWarning(
+      128,
+      { subgroups: true, maxComputeWorkgroupStorageSize: 16384 },
+      true,
+    );
     assert(!subgroups.includes("acquireGpu"), subgroups);
     assert(!subgroups.includes("does not have"), subgroups);
     // No subgroups at the 16 KiB core default: the subgroup form would not fit either
-    const core = attentionOnlineFallbackWarning(128, {
-      subgroups: false,
-      maxComputeWorkgroupStorageSize: 16384,
-    });
+    const core = attentionOnlineFallbackWarning(
+      128,
+      { subgroups: false, maxComputeWorkgroupStorageSize: 16384 },
+      false,
+    );
     assert(!core.includes("acquireGpu"), core);
     assert(core.includes("does not have"), core);
     assert(core.includes("set attentionScoreStorage to 'f32'"), core);
+  });
+
+  it("does not offer re-acquiring where the device enabled subgroups it cannot use for the form", () => {
+    // The feature is enabled, but the lanes are not mapped linearly (or WGSL subgroup_id is
+    // missing): the facts say no usable subgroups, and acquiring again would not change that.
+    const enabled = attentionOnlineFallbackWarning(128, PORTABLE_32K, true);
+    assert(!enabled.includes("acquireGpu"), enabled);
+    assert(enabled.includes("does not have"), enabled);
+    assert(enabled.includes("set attentionScoreStorage to 'f32'"), enabled);
   });
 });
