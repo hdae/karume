@@ -537,8 +537,9 @@ maintainer's ruling of 2026-11-06).
          memory a Session takes can exceed its estimate;
        - the warn-once key is per device, not per head depth or per set of switched keys: the first Session's text
          stays — a later `attentionCompute: "f16"` switch after a `linearCompute` one shows only in the pipeline keys,
-         the untrusted warning's `"none"` clause only when the first a8 Session asked for it, and the online fallback
-         is told for the first head depth only;
+         the untrusted warning's `"none"` clause only when the first a8 Session asked for it (its advice, and the
+         inexact notice's, is written for that first Session's score storage too), and the online fallback is told
+         for the first head depth only;
        - a refusal that depends on the online attention's route, which predates this item: a8 with
          `attentionScoreStorage: "none"` at D = 128, N above `LINEAR_I8A8_MAX_K` and N % 4 ≠ 0 is refused ("N exceeds
          the i32 reduction guard") on a device the online kernel fits, and passes on the three dispatches of a 32 KiB

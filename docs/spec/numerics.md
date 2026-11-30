@@ -137,7 +137,8 @@ reference or with identical numbers:
 - **A load of `@karume/models`.** A preset's `gpuFeatures` is a request, not a requirement. A pipeline that acquires
   its device asks for each feature the preset declares, and each its composed settings need (`shader-f16` for an
   f16 compute), as `"available"` (above), and applies the switches of its composed settings right after the
-  acquisition; a load given a shared `GpuContext` applies them at admission, before any weight part is fetched.
+  acquisition; a load given a shared `GpuContext` applies them at admission, after the admission's own
+  refusals (a load the admission refuses tells no switch) and before any weight part is fetched.
   Both go through `applyDeviceSwitches`, so a switch is told when the device is in hand and the Sessions' own
   calls are silent; the warning says how to re-acquire (`acquireGpu({ shaderF16: true })`). `@karume/models` keeps
   no table of which value switches. A preset's `requiredLimits` stay a requirement: a GPU short of one is refused
