@@ -380,7 +380,9 @@ maintainer's ruling of 2026-11-06).
          Waiting, each on that device's own grid records
          of the new set (a record with rounded GPU timestamps is no evidence: Chrome needs its WebGPU developer-features
          flag; the benchmark page's default run takes the set), then a dry run and the maintainer's go to regenerate:
-         `apple-metal-3` (the M2) and `apple-m5` (the M5); `apple-metal-3-shared` takes no field (a shared table);
+         `apple-metal-3` (the M2) and `apple-m5` (the M5); `apple-metal-3-shared` takes no field (a shared table).
+         Neither holds the next release (the maintainer, 2026-11-30): a table whose records arrive before it is
+         regenerated with it, the other after;
        - outside the rule's scope, each its own item if taken up: the i8a8 linear (keyed by M only too, not measured
          at small N), the states-shaped and row-block attention (they read the default bucket table directly), conv1d /
          conv2d / conv3d and the fused attention's fixed fields.
