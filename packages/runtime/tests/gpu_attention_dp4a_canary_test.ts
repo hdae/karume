@@ -350,9 +350,11 @@ test("memo: a decision that failed with a transient OOM is not kept, and the nex
   assertEquals(extra, 0, "a successful decision was dropped from the memo");
 });
 
-test("memo: a decision that failed with a numeric mismatch or device loss is kept and not run again", async () => {
-  // Both are properties of the device (or the device itself is unusable), so running again would
-  // only pay one submit to reach the same conclusion.
+test("memo: a decision that failed with a feature error or device loss is kept and not run again", async () => {
+  // The canary no longer fails on a numeric miss (both arms outside the band is the untrusted
+  // verdict, a value); a GpuFeatureError stands for any failure other than OOM. Both are properties
+  // of the device (or the device itself is unusable), so running again would only pay one submit to
+  // reach the same conclusion.
   for (const failure of [
     new GpuFeatureError("both arms fell outside the sanity band"),
     new GpuDeviceLostError("device was lost while verifying the canary"),
@@ -467,8 +469,8 @@ test.skipIf(!GPU_AVAILABLE)(
     const gpu = await acquireGpu();
     try {
       // The decision itself: even with a non-default geometry the fixed input fills one whole tile
-      // and lands on an in-band decision (if both arms were outside the band, decide would fail
-      // with GpuFeatureError).
+      // and lands on an in-band decision (if both arms were outside the band, the verdict would be
+      // untrusted, whose band ratio is above 1).
       const decision = await decideAttentionI8a8Dot(gpu, geometry);
       assert(
         decision.maxBandRatio <= 1,
