@@ -31,9 +31,11 @@ after this release is the `later` item "The model cards and notices across repos
 - **Regular Gemma 4 `bf16-fast`** (perf-ledger K-110; published with `karume-gemma4` on 2026-11-20): the sha256 rows
   `e2b/bf16-fast` and `e4b/bf16-fast` of an environment other than the RTX 3080 Ti's, which has them (written only on
   the maintainer's OK). E2B's speculative decode is in the first item of `later`.
-- **Irodori**: v4.1-small-mf has no self A/B band for its `i8-a8` (ADR [0150](decisions/0150-irodori-meanflow.md)), and
-  v4-Large's Playground page has not been run in a browser (ADR [0151](decisions/0151-irodori-v4-large.md)). Their
-  order is not ruled.
+- **Irodori**: v4.1-small-mf's `i8-a8` has its own self A/B check since 2026-11-30 (ADR
+  [0150](decisions/0150-irodori-meanflow.md); the third subject of `packages/e2e/tests/e2e_irodori_ab_test.ts` —
+  bands, key census and both fault injections, measured on the RTX 3080 Ti with Node + Dawn); left: a run on another
+  backend (its bands have been measured on that one machine only). v4-Large's Playground page has not been run in a browser
+  (ADR [0151](decisions/0151-irodori-v4-large.md)). Their order is not ruled.
 
 ## next — Gemma 4, in the maintainer's order (2026-11-08)
 
