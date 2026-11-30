@@ -10,6 +10,7 @@ import type { SessionSpec } from "@karume/hub";
 import {
   type DeviceFacts,
   deviceReport,
+  deviceSwitches,
   SESSION_OPTION_VALUES,
   sessionOptionsViolation,
 } from "@karume/runtime";
@@ -302,6 +303,8 @@ describe("the device report", () => {
     limits: { maxComputeWorkgroupStorageSize: 32768 },
   };
   const judgement = { receivers: RECEIVERS, declared: DECLARED };
+  /** The runtime's warning for f16 attention running as f32 on {@link BARE}. */
+  const ATTENTION_F16 = deviceSwitches({ attentionCompute: "f16" }, BARE).switches[0]?.message;
   const plain = sessionSettingChoicesOf({ model: "m", quant: "q" }, judgement);
   const reported = sessionSettingChoicesOf({ model: "m", quant: "q" }, judgement, BARE);
 
@@ -353,14 +356,24 @@ describe("the device report", () => {
     assertEquals(
       f16?.map(({ role, switches }) => ({ role, switches })),
       [
-        { role: "model", switches: [{ key: "attentionCompute", value: "f16", runs: "f32" }] },
-        { role: "skip", switches: [{ key: "attentionCompute", value: "f16", runs: "f32" }] },
+        {
+          role: "model",
+          switches: [
+            { key: "attentionCompute", value: "f16", runs: "f32", message: ATTENTION_F16 },
+          ],
+        },
+        {
+          role: "skip",
+          switches: [
+            { key: "attentionCompute", value: "f16", runs: "f32", message: ATTENTION_F16 },
+          ],
+        },
         { role: "vae", switches: [] },
       ],
     );
     // A value that keeps the declared f16 attention switches it too.
     assertEquals(verdictOf(reported, "linearCompute", "f32").device?.[0]?.switches, [
-      { key: "attentionCompute", value: "f16", runs: "f32" },
+      { key: "attentionCompute", value: "f16", runs: "f32", message: ATTENTION_F16 },
     ]);
     for (const value of ["f32", "a8"] as const) {
       const report = verdictOf(reported, "attentionCompute", value).device;

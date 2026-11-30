@@ -192,8 +192,9 @@ depends on the graph's head depths, not on the options alone; the device report 
 Session given `options` on `graph` runs on a device with the facts `device` (`DeviceFacts`), as far as the device
 decides it, from those facts and the graph's declaration alone — no GPU, no weight:
 
-- **`options` and `switches`**: the options the Session runs and the switches that made them, each with its key and
-  warning — `deviceSwitches(options, device)`.
+- **`options` and `switches`**: the options the Session runs and the switches that made them, each with its key, the
+  options it switches (`switched` — empty for the a8 emulation, which keeps the values) and its warning —
+  `deviceSwitches(options, device)`.
 - **`onlineAttention`**: per head depth, the graph's fused attentions that take the online kernel's shape at some
   binding under the options run, and what runs there: `"sg32"`, `"wg"` (identical words) or `"three-dispatch"` with the
   warning a Session gives for it — `decideAttentionRoute` on the device's facts, over the graph's static attention
@@ -374,8 +375,8 @@ each setting the graphs of one preset take: `sessionSettingChoices(ref, options)
 - **The device report.** Given `device`, each verdict also has `device`: per receiving Session of the load
   (`SessionSettingDeviceReport`), what it would run on that device with the value's composed settings — the runtime's
   device report ([above](#the-device-report)) on the settings its route hands it, the ones a load gives that Session:
-  `switches`, the settings it is given that run as another value (`key`, `value`, `runs` — `linearCompute: "f16"` runs
-  `"f32"` on a device without `shader-f16`; `attentionCompute: "a8"` keeps its value without dp4a, which runs emulated
+  `switches`, the settings it is given that run as another value (`key`, `value`, `runs`, and `message`, the warning the
+  Session gives for that switch — `linearCompute: "f16"` runs `"f32"` on a device without `shader-f16`; `attentionCompute: "a8"` keeps its value without dp4a, which runs emulated
   and shows under `features`); `onlineAttention`, how its online attentions run per head depth (`"sg32"`, `"wg"`, or
   `"three-dispatch"` with the warning a load gives); `features`, the device features its kernels use where the device has
   them, each with whether this device has it (`"subgroups"` for the online attention's subgroup form,

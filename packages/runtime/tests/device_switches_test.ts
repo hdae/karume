@@ -107,6 +107,7 @@ describe("deviceSwitches: f16 compute without shader-f16", () => {
     const both = deviceSwitches({ linearCompute: "f16", attentionCompute: "f16" }, WITHOUT_F16);
     assertEquals([both.options.linearCompute, both.options.attentionCompute], ["f32", "f32"]);
     assertEquals(both.switches.length, 1, "one switch, one warning, for one missing feature");
+    assertEquals(both.switches[0]?.switched, ["linearCompute", "attentionCompute"]);
     assert(both.switches[0]?.message.includes('linearCompute / attentionCompute: "f16"'));
   });
 
@@ -167,7 +168,7 @@ describe("deviceSwitches: a8 without dp4a", () => {
       new Set(WITHOUT_DP4A.wgslLanguageFeatures),
     );
     assert(message !== undefined);
-    assertEquals(switches, [{ key: A8_EMULATION_WARNING_KEY, message }]);
+    assertEquals(switches, [{ key: A8_EMULATION_WARNING_KEY, switched: [], message }]);
   });
 
   it("names convCompute too, and is silent on a device with dp4a", () => {

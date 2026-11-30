@@ -20,7 +20,7 @@ import { assert, assertEquals, assertRejects } from "@std/assert";
 import { afterEach, beforeEach, describe, it } from "vite-plus/test";
 import { type DistributionSource, localDirectory } from "@karume/hub";
 import { readFile } from "@karume/test-support/fs";
-import type { DeviceFacts } from "@karume/runtime";
+import { type DeviceFacts, deviceSwitches } from "@karume/runtime";
 import * as anima from "../../models/anima.ts";
 import * as gemma from "../../models/gemma.ts";
 import * as gemma4QatMobile from "../../models/gemma4-qat-mobile.ts";
@@ -357,6 +357,11 @@ describe("the device report on the mirrors", () => {
           device,
         });
       const without = verdictIn(await ask(bareDevice(32768)), "linearCompute", "f16");
+      // One switch names both f16 computes: the Session's own warning.
+      const BOTH_F16 = deviceSwitches(
+        { linearCompute: "f16", attentionCompute: "f16" },
+        bareDevice(32768),
+      ).switches[0]?.message;
       assertEquals(without.accepted, true);
       assertEquals(
         without.device?.map(({ role, switches }) => ({ role, switches })),
@@ -364,8 +369,8 @@ describe("the device report on the mirrors", () => {
           {
             role: "transformer",
             switches: [
-              { key: "linearCompute", value: "f16", runs: "f32" },
-              { key: "attentionCompute", value: "f16", runs: "f32" },
+              { key: "linearCompute", value: "f16", runs: "f32", message: BOTH_F16 },
+              { key: "attentionCompute", value: "f16", runs: "f32", message: BOTH_F16 },
             ],
           },
         ],

@@ -408,7 +408,14 @@ const deviceReportDisagreements = (
                 role: receiver.role,
                 switches: Object.keys(given)
                   .filter((name) => name !== "numerics" && given[name] !== ran[name])
-                  .map((name) => ({ key: name, value: given[name], runs: ran[name] })),
+                  .map((name) => ({
+                    key: name,
+                    value: given[name],
+                    runs: ran[name],
+                    // The warning of the runtime's switch that changes it (the Session's own).
+                    message: report.switches.find((entry) => entry.switched.some((k) => k === name))
+                      ?.message,
+                  })),
                 onlineAttention: report.onlineAttention,
                 features: report.features,
                 attentionCanary: report.attentionCanary,

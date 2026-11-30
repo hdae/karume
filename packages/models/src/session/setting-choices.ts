@@ -125,6 +125,12 @@ export type SessionSettingSwitch = {
   readonly value: string | boolean;
   /** The value it runs on the device (toward the reference — the runtime's device switches). */
   readonly runs: string | boolean;
+  /**
+   * The warning a Session on the device gives for the switch, once per device: the runtime's text
+   * (what runs instead, what it costs, and what makes it go away — the way to re-acquire the device
+   * included).
+   */
+  readonly message: string;
 };
 
 /** What one receiving Session would run on the device the query was given. */
@@ -356,7 +362,13 @@ const deviceReporter = (device: DeviceFacts): DeviceReporter => {
           const value = before[key];
           const runs = after[key];
           if (value === runs || !isSettingValue(value) || !isSettingValue(runs)) return [];
-          return [{ key, value, runs }];
+          const by = report.switches.find((entry) => entry.switched.includes(key));
+          if (by === undefined) {
+            throw new Error(
+              `${receiver.role}: ${key} runs as ${String(runs)} on the device, but no device switch names it`,
+            );
+          }
+          return [{ key, value, runs, message: by.message }];
         }),
         onlineAttention: report.onlineAttention,
         features: report.features,

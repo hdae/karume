@@ -70,6 +70,11 @@ export type DeviceSwitch = {
    * int8 activations' integer dot product runs emulated).
    */
   readonly key: "f16-without-shader-f16" | "attention-a8-untrusted" | "a8-without-dp4a";
+  /**
+   * The options whose value this switch changes, in the order the warning names them; empty for
+   * the a8 emulation, which keeps every value (the integer dot product runs another form).
+   */
+  readonly switched: readonly Extract<keyof SessionOptions, string>[];
   /** The warning: what runs instead, what it costs, and what makes it go away. */
   readonly message: string;
 };
@@ -204,13 +209,16 @@ const deriveDeviceSwitches = (
   attentionCanary: AttentionI8a8Verdict | undefined,
 ): DeviceSwitches => {
   const switches: DeviceSwitch[] = [];
-  const f16 = [
-    ...(requested.linearCompute === "f16" ? ["linearCompute"] : []),
-    ...(requested.attentionCompute === "f16" ? ["attentionCompute"] : []),
-  ];
+  const f16: Extract<keyof SessionOptions, string>[] = [];
+  if (requested.linearCompute === "f16") f16.push("linearCompute");
+  if (requested.attentionCompute === "f16") f16.push("attentionCompute");
   const switchesF16 = f16.length > 0 && !device.features.includes(SHADER_F16_FEATURE);
   if (switchesF16) {
-    switches.push({ key: F16_WITHOUT_SHADER_F16_KEY, message: f16SwitchWarning(f16) });
+    switches.push({
+      key: F16_WITHOUT_SHADER_F16_KEY,
+      switched: f16,
+      message: f16SwitchWarning(f16),
+    });
   }
   // Only the switched keys are written: a key the caller did not pass stays absent.
   const withoutF16: SessionOptions = switchesF16
@@ -225,6 +233,9 @@ const deriveDeviceSwitches = (
   if (untrusted) {
     switches.push({
       key: ATTENTION_A8_UNTRUSTED_KEY,
+      switched: scoreStorageNone
+        ? ["attentionCompute", "attentionScoreStorage"]
+        : ["attentionCompute"],
       message: untrustedAttentionWarning(attentionCanary, withoutF16.attentionScoreStorage),
     });
   }
@@ -243,7 +254,7 @@ const deriveDeviceSwitches = (
     new Set(device.wgslLanguageFeatures),
   );
   if (emulation !== undefined) {
-    switches.push({ key: A8_EMULATION_WARNING_KEY, message: emulation });
+    switches.push({ key: A8_EMULATION_WARNING_KEY, switched: [], message: emulation });
   }
   return { options, switches };
 };

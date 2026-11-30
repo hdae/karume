@@ -88,7 +88,8 @@ measurements in `docs/research/`.
 
 - `@karume/runtime`: `deviceSwitches(options, device)` says which options a Session would run on a device that lacks a
   feature a requested value needs — `linearCompute` / `attentionCompute` `"f16"` without `shader-f16` run as `"f32"`,
-  and `"a8"` without the WGSL dp4a language feature runs its integer dot product emulated — with each switch's warning.
+  and `"a8"` without the WGSL dp4a language feature runs its integer dot product emulated — with each switch's warning
+  and the options it switches (`DeviceSwitch.switched`).
   `device` is `DeviceFacts`, plain data read from a `GpuContext` with `deviceFacts(gpu)` (its feature lists are arrays
   of strings, so it goes through JSON as it is). `applyDeviceSwitches(gpu,
   options)` derives them on a `GpuContext` and warns once per device and switch.
@@ -107,8 +108,8 @@ measurements in `docs/research/`.
   the same facts.
 - `@karume/models`: every class's `sessionSettingChoices` takes `device` (`DeviceFacts` — `deviceFacts(gpu)` of
   `@karume/runtime`, or facts given by hand): each verdict then carries `device`, per receiving Session what a load
-  given that value would run on that device — the settings that switch and to what (`linearCompute: "f16"` →
-  `"f32"` without `shader-f16`), how its online attentions run, the device features its kernels use where the device
+  given that value would run on that device — the settings that switch, to what, and with the warning the Session
+  gives (`linearCompute: "f16"` → `"f32"` without `shader-f16`), how its online attentions run, the device features its kernels use where the device
   has them, and whether the attention canary decides part of it (types `SessionSettingDeviceReport`,
   `SessionSettingSwitch`). The query still requests no adapter; without `device` the answer is unchanged. A `device`
   not of the `DeviceFacts` shape is refused with a `ModelInputError` before anything is fetched.
