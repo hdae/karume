@@ -26,6 +26,7 @@ import {
 } from "../src/runtime/a8-emulation-warning.ts";
 import {
   applyDeviceSwitches,
+  applySessionDeviceSwitches,
   type DeviceFacts,
   deviceFacts,
   deviceSwitches,
@@ -121,6 +122,17 @@ describe("deviceSwitches: f16 compute without shader-f16", () => {
     assertNotStrictEquals(options, requested);
     assertEquals(options, { ...requested, linearCompute: "f32" });
     assertEquals(requested.linearCompute, "f16", "the requested object is not written");
+  });
+
+  it("returns no key the caller did not pass", () => {
+    for (const requested of [
+      { linearCompute: "f16" },
+      { attentionCompute: "f16" },
+      { linearCompute: "f16", numerics: { level: "reorder" } },
+    ] as const satisfies readonly SessionOptions[]) {
+      const { options } = deviceSwitches(requested, WITHOUT_F16);
+      assertEquals(Object.keys(options).toSorted(), Object.keys(requested).toSorted());
+    }
   });
 
   it("switches nothing on a device that enables shader-f16", () => {
@@ -301,6 +313,19 @@ describe("the attention canary's untrusted verdict", () => {
     assert(warnings[0].includes('attentionCompute "a8" runs as "f32"'), warnings[0]);
     assert(warnings[0].includes('attentionScoreStorage "none" as "f32"'), warnings[0]);
     assert(warnings[0].includes(UNTRUSTED.mismatch), warnings[0]);
+  });
+
+  it("returns no key the caller did not pass", () => {
+    captureWarnings(() => {
+      for (const requested of [
+        { attentionCompute: "a8" },
+        { attentionCompute: "a8", attentionScoreStorage: "none" },
+      ] as const satisfies readonly SessionOptions[]) {
+        const gpu = fakeGpuContext(fakeDevice());
+        const { options } = applySessionDeviceSwitches(gpu, requested, UNTRUSTED);
+        assertEquals(Object.keys(options).toSorted(), Object.keys(requested).toSorted());
+      }
+    });
   });
 
   it("keeps S stored in f16, and leaves linear a8 alone", async () => {

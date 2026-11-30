@@ -194,11 +194,12 @@ const deriveDeviceSwitches = (
   if (switchesF16) {
     switches.push({ key: F16_WITHOUT_SHADER_F16_KEY, message: f16SwitchWarning(f16) });
   }
+  // Only the switched keys are written: a key the caller did not pass stays absent.
   const withoutF16: SessionOptions = switchesF16
     ? {
         ...requested,
-        linearCompute: requested.linearCompute === "f16" ? "f32" : requested.linearCompute,
-        attentionCompute: requested.attentionCompute === "f16" ? "f32" : requested.attentionCompute,
+        ...(requested.linearCompute === "f16" ? { linearCompute: "f32" } : {}),
+        ...(requested.attentionCompute === "f16" ? { attentionCompute: "f32" } : {}),
       }
     : requested;
   const untrusted = attentionCanary?.branch === "untrusted" && withoutF16.attentionCompute === "a8";
@@ -213,7 +214,7 @@ const deriveDeviceSwitches = (
     ? {
         ...withoutF16,
         attentionCompute: "f32",
-        attentionScoreStorage: scoreStorageNone ? "f32" : withoutF16.attentionScoreStorage,
+        ...(scoreStorageNone ? { attentionScoreStorage: "f32" } : {}),
       }
     : withoutF16;
   // Read on the options that run: a switch above never turns a value into "a8".
