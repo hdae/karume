@@ -53,8 +53,11 @@ maintainer's ruling of 2026-11-06).
      local mirror (2026-11-30, the Playground's chat page, three turns, one run each): with the drafter 77 of 138 and
      142 of 273 drafted tokens were accepted in the two long turns, the tokens were the ones of the run without it,
      and under `i4-fast` the decode was 98.5 / 79.4 / 97.9 tokens per second against 88.4 / 75.8 / 94.6 without it
-     (`i4` with the drafter: 80.7 / 67.6 / 73.5; `i4` without it was not run). Left: the export's goldens and the
-     VRAM headroom. Uploaded to `karume-gemma4-qat` on 2026-11-30 on the
+     (`i4` with the drafter: 80.7 / 67.6 / 73.5; `i4` without it was not run). These runs had the other applications of that machine stopped, the system's own
+     VRAM use down to 1.0 GB: the card has 16 GB, past about 15 GB the driver spills into shared system memory and
+     the decode slows down greatly, and `i4-fast` with the drafter takes an estimated 14 GB (the maintainer's
+     observation, not a measurement of the runtime's). The maintainer's reading: about 20 GB of VRAM for practical
+     use. Left: the export's goldens. Uploaded to `karume-gemma4-qat` on 2026-11-30 on the
      maintainer's approval (the three drafter parts, with the manifest and the card files). The local mirror
      `models/karume-gemma4-qat` holds `26b/drafter` since 2026-11-28, where the mirror e2e takes its manifest and
      drafter container (no GPU); this machine checks the drafter on the 12-layer cut
