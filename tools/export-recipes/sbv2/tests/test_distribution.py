@@ -1610,7 +1610,9 @@ class TestSbv2LegalText:
         stays valid as prose, so the other gates let it through.
         """
         out_dir = self._assemble(tmp_path, monkeypatch, "sbv2", "F1")
-        assert (out_dir / "LICENSE.md").read_bytes() == CC_BY_SA_4_0_PATH.read_bytes()
+        assert (out_dir / "LICENSE.md").read_bytes() == (
+            b"```text\n" + CC_BY_SA_4_0_PATH.read_bytes() + b"```\n"
+        )
 
     def test_the_legal_text_passes_the_undeclared_file_gate(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
