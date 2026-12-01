@@ -45,8 +45,10 @@
 //
 // One pipeline (or one target + drafter pair) at a time; 12B with its drafter is about 7.2 GiB of
 // weights + 0.8 GiB of slots at the default capacity 4096 — within a 12 GB GPU. 26B A4B (13.4 GiB of
-// weights) is not held resident on a 12 GB GPU, so it takes ① and ② only: its drafter's GPU checks
-// run on the model cut after 12 layers (`e2e_gemma4_26b_cut_drafter_test.ts`).
+// weights) is not held resident on a 12 GB GPU, so it takes no part in ③ and ④, and its ⑤ is held
+// on such a GPU (`DRAFT_PARITY_HOLDS` — a stated SKIP) and runs on a GPU that holds it; on the
+// 12 GB GPU its drafter's GPU checks run on the model cut after 12 layers
+// (`e2e_gemma4_26b_cut_drafter_test.ts`).
 
 import { isNotFound, readFile, readTextFileSync, statSync } from "@karume/test-support/fs";
 import { afterAll, beforeAll, describe, it, test } from "vite-plus/test";
@@ -86,6 +88,8 @@ import {
 } from "../../models/tests/helpers/mirror.ts";
 import { GPU_AVAILABLE } from "../../models/tests/helpers/gpu.ts";
 import { allResidentBytes } from "../../models/tests/helpers/ple-budget.ts";
+import { ENVIRONMENT } from "../../runtime/tests/helpers/environment.ts";
+import type { ReferenceHolds } from "../../runtime/tests/helpers/reference.ts";
 import {
   goldenDir,
   TEST_ASSETS,
@@ -103,8 +107,32 @@ const FETCH_COMMAND = "node tools/test-assets/fetch.ts";
 
 const MODELS = ["e2b", "e4b", "12b", "26b"] as const;
 type Model = (typeof MODELS)[number];
-/** The models of the GPU cases (③ – ⑤): the ones a 12 GB GPU holds resident with their drafter. */
+/** The models of the GPU cases ③ and ④: the ones a 12 GB GPU holds resident with their drafter. */
 const RESIDENT_MODELS: readonly Model[] = ["e2b", "e4b", "12b"];
+/** The models of ⑤ (draft parity): every model, its drafter goldens in the test-asset dataset. */
+const DRAFT_PARITY_MODELS: readonly Model[] = MODELS;
+/**
+ * Models whose ⑤ cannot run on a machine's GPU because the target is not resident there (ADR 0106
+ * addendum decision 10, the rule of `e2e_gemma4_qat_reference_test.ts`'s held seats): model →
+ * environment key → reason. The case SKIPs there with the reason in its title. Remove a row when
+ * that machine can hold the model.
+ */
+const DRAFT_PARITY_HOLDS: ReferenceHolds = {
+  "26b": {
+    "node-nvidia-geforce-rtx-3080-ti":
+      "26B A4B's 13.4 GiB of text weights exceed this 12 GB GPU (the load fails with" +
+      " GpuOutOfMemoryError, observed 2026-11-08 on the held seat 26b/i4 of" +
+      " e2e_gemma4_qat_reference_test.ts); its drafter is checked here on the 12-layer cut" +
+      " (e2e_gemma4_26b_cut_drafter_test.ts)",
+  },
+};
+/** The reason ⑤ of `model` is held on this machine (`undefined` = not held). */
+const draftParityHeldReason = (model: Model): string | undefined => {
+  const key = ENVIRONMENT.key;
+  if (key === undefined || !Object.hasOwn(DRAFT_PARITY_HOLDS, model)) return undefined;
+  const byEnvironment = DRAFT_PARITY_HOLDS[model];
+  return Object.hasOwn(byEnvironment, key) ? byEnvironment[key] : undefined;
+};
 
 /** The roles of the manifest (`gemma4/distribution.py`). */
 const MODEL = "model";
@@ -196,6 +224,8 @@ const SHAPES: Record<
 /** Graph inputs of the product (`gemma4/export_product.py`). */
 const INPUT_IDS = "input_ids";
 const PER_LAYER_INPUTS = "per_layer_inputs";
+const SOFT_EMBEDS = "soft_embeds";
+const SOFT_MASK = "soft_mask";
 const LAST_ROW = "last_row";
 
 /** The gemma4 logits tolerance the margin gate is stated against (`e2e_gemma4_12b_test.ts`). */
@@ -648,18 +678,33 @@ const f32Of = (tensor: Tensor, where: string): Float32Array<ArrayBuffer> => {
   return tensor.data;
 };
 
-for (const model of RESIDENT_MODELS) {
+test("gemma4-qat ⑤ held models: every held model is one of ⑤, and every inner key has the environment-key format", () => {
+  // A misspelled model or environment key silently disables the row (ADR 0106 addendum decision 8).
+  const malformed = Object.entries(DRAFT_PARITY_HOLDS).flatMap(([model, byEnvironment]) => [
+    ...(DRAFT_PARITY_MODELS.some((name) => name === model) ? [] : [`${model} is not a model of ⑤`]),
+    ...Object.keys(byEnvironment)
+      .filter((key) => !/^(node|deno|chrome)-[a-z0-9]+(-[a-z0-9]+)*$/.test(key))
+      .map((key) => `${model} / ${key}`),
+  ]);
+  assertEquals(malformed, [], "malformed held rows");
+});
+
+for (const model of DRAFT_PARITY_MODELS) {
   const root = goldenDir(`gemma4-${model}-qat-drafter`);
   const files = DRAFTER_CASES.map(
     (name) => new URL(`${DRAFTER_GOLDEN_PREFIX}${name}${SUFFIX}`, root),
   );
   const gate = goldensGate(files);
+  const held = draftParityHeldReason(model);
+  const heldTitle = held === undefined ? "" : ` (SKIP: held on ${ENVIRONMENT.key} — ${held})`;
   test.skipIf(!UPSTREAM_PARITY || !PRESENT[model] || gate.skip)(
     `gemma4-qat ${model}: the drafter goldens are in the test-asset root${gate.title}${UPSTREAM_PARITY_OPT_IN}`,
     () => assertGoldensPresent(files),
   );
-  describe.skipIf(!UPSTREAM_PARITY || !PRESENT[model] || gate.skip || !GPU_AVAILABLE)(
-    `gemma4-qat ${model}: drafts match the torch drafter in ≥ 99% (real GPU)${gate.title}${UPSTREAM_PARITY_OPT_IN}`,
+  describe.skipIf(
+    !UPSTREAM_PARITY || !PRESENT[model] || gate.skip || !GPU_AVAILABLE || held !== undefined,
+  )(
+    `gemma4-qat ${model}: drafts match the torch drafter in ≥ 99% (real GPU)${gate.title}${heldTitle}${UPSTREAM_PARITY_OPT_IN}`,
     () => {
       const shape = SHAPES[model];
       let config: PipelineConfig;
@@ -668,6 +713,8 @@ for (const model of RESIDENT_MODELS) {
       let drafterSession: Session | undefined;
       let drafter: Gemma4Drafter | undefined;
       let targetOutputs: readonly string[] = [];
+      /** Whether the target takes the soft (image) inputs — 12B's and 26B's graphs do. */
+      let softInputs = false;
       let destroy: (() => void) | undefined;
       const counts: { perStep: number[]; total: number; cycles: number }[] = [];
 
@@ -691,6 +738,7 @@ for (const model of RESIDENT_MODELS) {
           capacitySymbol: CAPACITY_SYMBOL,
         });
         targetOutputs = targetOpened.graph.outputs;
+        softInputs = targetOpened.graph.inputs.some((input) => input.name === SOFT_EMBEDS);
         const gpu = await acquireGpu();
         destroy = () => gpu.destroy();
         // The line's one seat runs the reference summation order (session {}).
@@ -739,13 +787,13 @@ for (const model of RESIDENT_MODELS) {
         };
         if (ple !== undefined) inputs[PER_LAYER_INPUTS] = await ple.gather([...ids]);
         // A graph with soft inputs takes them on every run: these rows hold no image.
-        if (model === "12b") {
-          inputs["soft_embeds"] = {
+        if (softInputs) {
+          inputs[SOFT_EMBEDS] = {
             dtype: "f32",
             shape: [1, ids.length, shape.hidden],
             data: new Float32Array(ids.length * shape.hidden),
           };
-          inputs["soft_mask"] = {
+          inputs[SOFT_MASK] = {
             dtype: "bool",
             shape: [1, ids.length, 1],
             data: new Uint32Array(ids.length),

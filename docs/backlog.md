@@ -59,11 +59,14 @@ maintainer's ruling of 2026-11-06).
      VRAM use down to 1.0 GB: the card has 16 GB, past about 15 GB the driver spills into shared system memory and
      the decode slows down greatly, and `i4-fast` with the drafter takes an estimated 14 GB (the maintainer's
      observation, not a measurement of the runtime's). The maintainer's reading: about 20 GB of VRAM for practical
-     use. Left: the export's goldens. Uploaded to `karume-gemma4-qat` on 2026-11-30 on the
+     use. Uploaded to `karume-gemma4-qat` on 2026-11-30 on the
      maintainer's approval (the three drafter parts, with the manifest and the card files). The local mirror
      `models/karume-gemma4-qat` holds `26b/drafter` since 2026-11-28, where the mirror e2e takes its manifest and
      drafter container (no GPU); this machine checks the drafter on the 12-layer cut
-     (`e2e_gemma4_26b_cut_drafter_test.ts`), where no draft is accepted.
+     (`e2e_gemma4_26b_cut_drafter_test.ts`), where no draft is accepted. The export's three drafter goldens are in the
+     test-asset dataset since 2026-12-01 (`goldens/gemma4-26b-qat-drafter/`), read by the mirror e2e's draft parity
+     (`e2e_gemma4_qat_mirror_test.ts` ⑤, opt-in upstream parity), which is held on the 12 GB RTX 3080 Ti with its
+     reason stated. Left: a GPU run of that case on a card that holds 26B's weights.
    - 26B's vision: in the `later` item "Vision on E2B / E4B" (the maintainer's ruling of 2026-11-27);
    - the grouped `expert_linear` in a chat's decode in Chrome on the RTX 5070 Ti (its `kernel-check` identity passed
      there on 2026-11-19);
