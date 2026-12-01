@@ -62,7 +62,11 @@ const linearPlan = (m: number, n: number, k: number): NodePlan => {
     symbols: [],
     inputs: [{ name: "x", dtype: "f32", shape: [m, k] }],
     outputs: ["y"],
-    initializers: { w: {}, b: {} },
+    // `w` is declared as borrowed so that the fixture supplies no bytes for it: the program is
+    // built from the plan's shapes alone, and the case past the u32 element index declares 2³²
+    // elements — a zero-filled supply of them is a 16 GiB allocation, which fails with a
+    // RangeError before the guard on a machine that cannot reserve it.
+    initializers: { w: { shared: true }, b: {} },
     values: {
       w: { dtype: "f32", shape: [n, k] },
       b: { dtype: "f32", shape: [n] },
