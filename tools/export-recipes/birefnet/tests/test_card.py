@@ -454,6 +454,42 @@ class TestBirefnetStorageAttribution:
             render_birefnet_model_card(_with_seat(_birefnet_manifest(), "i8"), REPO, "hr")
 
 
+class TestBirefnetTrainingDataTerms:
+    """The HR card states the terms of the dataset its training data comes from as the dataset's
+    official terms word them, with the source pinned at the commit read (the maintainer's ruling
+    of 2026-12-01 — THIRD_PARTY_NOTICES.md)."""
+
+    def test_the_hr_card_quotes_dis5ks_intended_use_from_the_pinned_terms(self) -> None:
+        card = render_birefnet_model_card(_birefnet_manifest(), REPO, "hr")
+        prose = " ".join(card.split())
+
+        assert (
+            "DIS-TR, DIS-VD and DIS-TEs are the training, validation and test subsets of the DIS5K"
+            " dataset ([project page](https://xuebinqin.github.io/dis/index.html))."
+        ) in prose
+        assert (
+            "Its terms of use ([DIS5K-Dataset-Terms-of-Use.pdf](https://github.com/xuebinqin/DIS"
+            "/blob/b6764e20381f6f42a70f83fa3324181529ed1403/DIS5K-Dataset-Terms-of-Use.pdf) in"
+            " [xuebinqin/DIS](https://github.com/xuebinqin/DIS) at commit"
+            ' `b6764e20381f6f42a70f83fa3324181529ed1403`) state: "The Dataset is available for'
+            ' non-commercial use in research or educational purpose." Check them against your own'
+            " use case."
+        ) in prose
+
+    def test_it_names_no_dataset_the_upstream_card_does_not_name(self) -> None:
+        """COD10K and HRSOD are not this checkpoint's training data by its card, and their terms
+        were not read."""
+        card = render_birefnet_model_card(_birefnet_manifest(), REPO, "hr")
+
+        assert "COD10K" not in card
+        assert "HRSOD" not in card
+
+    def test_the_lucida_card_does_not_carry_the_hr_line(self) -> None:
+        card = render_birefnet_model_card(_birefnet_manifest(seats=SEATS["lucida"]), REPO, "lucida")
+
+        assert "DIS5K-Dataset-Terms-of-Use.pdf" not in card
+
+
 class TestBirefnetHouseSentence:
     def test_the_title_is_followed_by_the_house_sentence(self) -> None:
         lines = render_birefnet_model_card(_birefnet_manifest(), REPO, CHECKPOINT).splitlines()

@@ -31,12 +31,33 @@ check made on that date, and moving a pin needs the check again.
   `birefnet.py`, byte-identical in both repositories at the revisions used — checked 2026-11-26),
   whose `models/backbones/swin_v1.py` section carries its code.
 - **Paper** — BiRefNet, <https://arxiv.org/abs/2401.03407>.
-- **Training data** — the upstream cards list sets distributed for research purposes (DIS5K,
-  COD10K, HRSOD, P3M-10k) and, for `lucida`,
+- **Training data** — `BiRefNet_HR`'s card names the subsets of DIS5K it was trained and
+  validated on (DIS-TR, DIS-TEs, DIS-VD); `lucida`'s card names sets it says are distributed for
+  research purposes (P3M-10k, COD10K, DIS5K) and
   [ToonOut](https://huggingface.co/datasets/joelseytre/toonout) (CC-BY-4.0). None of it is
   redistributed, and it attaches no condition to the MIT weights; the model card quotes the
   upstream cards on it (below) and repeats the caution. Checked against the revisions used on 2026-11-26 (the lucida
   card's `datasets` and caution line, and the ToonOut dataset card's `license: cc-by-4.0`).
+  - DIS5K's terms of use, which `karume-birefnet-hr`'s card states (`card.py`,
+    `DIS5K_INTENDED_USE`), were read on 2026-12-01 in the dataset's repository
+    <https://github.com/xuebinqin/DIS> on `main` at `b6764e20381f6f42a70f83fa3324181529ed1403`
+    (2024-09-23). Its README, section "7. Term of Use", says: "Our code and evaluation metric use
+    Apache License 2.0. The Terms of use for our DIS5K dataset is provided as
+    DIS5K-Dataset-Terms-of-Use.pdf." That PDF (added in
+    `e6455bae3892b3a7d8cf59ca91011a220d1ed606`, 2022-07-17; sha256
+    `d509ad2249225d698921e1e4ce5497ca2d987cb7cc476b81c3b3094b26b9af96`) says under "2. Intended
+    use": "The Dataset is available for non-commercial use in research or educational purpose."
+    Its other sections (copyright, citation, distribution, personal information, immunity) were
+    read and are not stated on the card.
+  - That DIS-TR, DIS-VD and DIS-TE are DIS5K's subsets is from the DIS5K project page
+    <https://xuebinqin.github.io/dis/index.html> (the file `dis/index.html` of
+    `xuebinqin/xuebinqin.github.io` at `07d4be6d3af46f5f0b44530e956eccee8ad731b7`, byte-identical
+    to the page served, read 2026-12-01): "We split 5,470 images in DIS5K into three subsets:
+    DIS-TR (3,000), DIS-VD (470), and DIS-TE (2,000) for training, validation, and testing." The
+    page states no terms of use (its footer's "Terms of Use" link points nowhere, `href="#!"`).
+  - COD10K and HRSOD, which `karume-birefnet-hr`'s card named until 2026-12-01 from the BiRefNet
+    GitHub README, are not named by `BiRefNet_HR`'s card as its training data; their terms were
+    not checked here.
 - **Quoted model-card text** — `card.py` (`UPSTREAM_QUOTES`) quotes these statements of the
   upstream cards verbatim on the model card, each linked to the quoted `README.md` at its commit:
   they are the upstream's own and cannot be measured from the weights (the maintainer's ruling of

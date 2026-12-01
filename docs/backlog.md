@@ -472,10 +472,13 @@ maintainer's ruling of 2026-11-06).
     the seven patched manifests. `karume-depth-anything-v2`'s line on Base and Large now cites the `license` of the
     model cards of `Depth-Anything-V2-Base-hf` and `-Large-hf`, each pinned at the commit read (the maintainer's
     ruling of 2026-11-30; in the recipe and the local mirror, uploaded with the next release).
+    `karume-birefnet-hr`'s line on its training data now cites the terms of use of DIS5K (whose subsets the upstream
+    card names), quoting their "Intended use" sentence from the dataset's repository pinned at the commit read, in
+    place of the line on datasets distributed for research purposes (the maintainer's ruling of 2026-12-01; in the
+    recipe and the local mirror, uploaded with the next release).
   - **Needs a ruling** (left as it was; each has legal weight or rests on a fact not read):
     - Upstream statements left in the recipe's words, because their source at the pinned commit is not the Hub card:
-      `karume-birefnet-hr`'s line that several datasets the BiRefNet repository draws on are distributed for
-      research purposes (from the GitHub README, which has no pinned commit here); `karume-lucida`'s explanation that
+      `karume-lucida`'s explanation that
       the m35 variant has `Normalize` folded into its first convolution (from a table cell of the upstream card);
       `karume-anima-2.9b`'s summary of the upstream's recommended steps and guidance (numbers, not a sentence).
     - The NVIDIA notice of the Anima texts writes bare URLs; it is ruled wording (rulings 39 a / 40 a, 2026-10-29).

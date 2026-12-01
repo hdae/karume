@@ -212,6 +212,21 @@ BIREFNET_HR_TRAINING_QUOTES: tuple[UpstreamQuote, ...] = (
         ),
     ),
 )
+
+#: The DIS5K dataset, whose subsets (DIS-TR, DIS-VD, DIS-TE) are the training data the HR card
+#: names (the split is stated on the DIS5K project page), and its terms of use: the PDF the
+#: dataset's repository names in its README ("Term of Use") as "The Terms of use for our DIS5K
+#: dataset", read at the commit below on 2026-12-01 (the maintainer's ruling of 2026-12-01: a
+#: dataset's terms are stated from its official page with the source — THIRD_PARTY_NOTICES.md).
+DIS5K_PROJECT_PAGE = "https://xuebinqin.github.io/dis/index.html"
+DIS5K_REPOSITORY = "xuebinqin/DIS"
+DIS5K_REVISION = "b6764e20381f6f42a70f83fa3324181529ed1403"
+DIS5K_TERMS_FILE = "DIS5K-Dataset-Terms-of-Use.pdf"
+#: Section 2 ("Intended use") of the terms, verbatim.
+DIS5K_INTENDED_USE = (
+    "The Dataset is available for non-commercial use in research or educational purpose."
+)
+
 LUCIDA_QUOTES: tuple[UpstreamQuote, ...] = (
     UpstreamQuote(
         repo="egeorcun/lucida",
@@ -269,9 +284,12 @@ BIREFNET_CHECKPOINTS: Mapping[str, BirefnetCheckpoint] = {
             "",
             *quotation(BIREFNET_HR_TRAINING_QUOTES[1], "  The same card", indent="  "),
             "",
-            "  Several of the datasets the BiRefNet repository draws on (DIS5K, COD10K, HRSOD and",
-            "  others) are distributed for research purposes — check them against your own use",
-            "  case.",
+            "  DIS-TR, DIS-VD and DIS-TEs are the training, validation and test subsets of the",
+            f"  DIS5K dataset ([project page]({DIS5K_PROJECT_PAGE})). Its terms of use",
+            f"  ([{DIS5K_TERMS_FILE}](https://github.com/{DIS5K_REPOSITORY}/blob/{DIS5K_REVISION}"
+            f"/{DIS5K_TERMS_FILE}) in [{DIS5K_REPOSITORY}](https://github.com/{DIS5K_REPOSITORY})",
+            f'  at commit `{DIS5K_REVISION}`) state: "{DIS5K_INTENDED_USE}"',
+            "  Check them against your own use case.",
         ),
         stored_dtype="f16",
         # The total = the runtime estimate's `peakAccountedBytes` (weights + intermediate region +
