@@ -983,10 +983,12 @@ GEMM skeleton while being ×6 faster at M=8 and ×3 faster at M=32. 4 by-design 
   A decode token was measured with `nvidia-blackwell` as it was before its derivation from 82 records (QAT `i4-fast`
   E2B, E4B and 12B, the same tokens — [research](research/2026-11-18-blackwell-gemv-table-decode.md)); with the rows
   derived on 2026-11-19, `nvidia-blackwell` and `apple-metal-3` were measured end to end on E2B alone and
-  `nvidia-ampere` was not ([research](research/2026-11-19-gemv-tables-across-devices.md) §3) — measurements taken
-  before the derivation of 2026-11-21 that the three tables hold now (`apple-metal-3` with what the rule of one
-  steady record added on 2026-11-28, `nvidia-blackwell` with what it added on 2026-11-30, which no decode was
-  measured with) —, and no test runs a
+  `nvidia-ampere` was not ([research](research/2026-11-19-gemv-tables-across-devices.md) §3). With the rows derived
+  on 2026-11-21 a decode token was measured the same day on the RTX 3080 Ti, the RTX 5070 Ti and the Apple M2, each
+  table against the default profile's GEMV choices; on the two browsers the table before was measured again the same
+  day, and every ratio moved by no more than two runs of one table differ by, so that derivation changes decode on
+  neither ([perf-ledger](perf-ledger.md) K-113). No decode was measured with what the rule of one steady record added to
+  `apple-metal-3` on 2026-11-28 and to `nvidia-blackwell` on 2026-11-30, and no test runs a
   table's rows on their own shapes on the development machine — the records hold their band readings. A parallel row is reached
   only by a Session that runs linear at `reorder`: of regular (bf16) Gemma 4's presets only `bf16-fast` declares
   that level (in the recipe and the local mirror, not published yet), so only its Sessions run the bf16 rows.
