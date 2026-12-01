@@ -91,7 +91,7 @@ export const EMBEDDINGGEMMA_PIPELINE_MAJOR = 1;
 export const SOURCES = {
   "embeddinggemma-2": {
     repo: "hdae/karume-embeddinggemma-2",
-    revision: "29186fee7a5964c07fb93f505cbd85f9b1cd36ca",
+    revision: "5486e13dae1ec3ee06ce1de210b8d18880c9f359",
   },
 } as const satisfies Record<string, HubRepoRef>;
 

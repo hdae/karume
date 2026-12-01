@@ -70,15 +70,15 @@ export const ANIMA_PIPELINE_MAJOR = 1;
 export const SOURCES = {
   anima: {
     repo: "hdae/karume-anima",
-    revision: "58be43f57ffbb6f2d7965cc7f045658934a737a7",
+    revision: "2069a35d17598cf1a0853b9497dfe03a632ee370",
   },
   "anima-extra": {
     repo: "hdae/karume-anima-extra",
-    revision: "533123f9e28976c93ec2126f3301bdc6f6a61a0c",
+    revision: "c579879038578e48d379b93feae9e65a73ee6ad2",
   },
   "anima-2.9b": {
     repo: "hdae/karume-anima-2.9b",
-    revision: "94e4112e759302c60e20ba1a9113bc46d273d5c6",
+    revision: "622c16edb78f3a026da1f65aba75f242481dc719",
   },
 } as const satisfies Record<string, HubRepoRef>;
 

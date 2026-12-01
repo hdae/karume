@@ -96,19 +96,19 @@ export const IRODORI_PIPELINE_MAJOR = 1;
 export const SOURCES = {
   "irodori-v4-small": {
     repo: "hdae/karume-irodori-v4-small",
-    revision: "501239954b205be819a6d3692b4bdad6938d7c90",
+    revision: "7758d30ec637a8121665cb22d76eb64b145ab651",
   },
   "irodori-v4.1-small": {
     repo: "hdae/karume-irodori-v4.1-small",
-    revision: "925d6782b006f930daab609b41b5f3c58543acbc",
+    revision: "6f54854a93a54537a8c9e4d45f3469540db6c018",
   },
   "irodori-v4.1-small-mf": {
     repo: "hdae/karume-irodori-v4.1-small-mf",
-    revision: "564014b4832c0ab7400b8821c952e56cdfd72758",
+    revision: "6df54cb413887262fd2c72291e3e12edfb4da71d",
   },
   "irodori-v4-large": {
     repo: "hdae/karume-irodori-v4-large",
-    revision: "f3dd92f596dcad10d450a712c0872380f8b43b3c",
+    revision: "1e77fed4ae18ad62903ebb734f90978e9992ecf2",
   },
 } as const satisfies Record<string, HubRepoRef>;
 

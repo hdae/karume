@@ -114,11 +114,11 @@ export const BIREFNET_PIPELINE_MAJOR = 2;
 export const SOURCES = {
   "birefnet-hr": {
     repo: "hdae/karume-birefnet-hr",
-    revision: "df76eb2031d7ed871277a41c963cbda29306b874",
+    revision: "cae2f741e820620c5843eacc60db5cf414929d35",
   },
   lucida: {
     repo: "hdae/karume-lucida",
-    revision: "dd91b4fe28ab8ed20a6ea9b692c2067476fc4d8d",
+    revision: "566739f01392ae2ad68f4aa3a55354a667de8e3c",
   },
 } as const satisfies Record<string, HubRepoRef>;
 

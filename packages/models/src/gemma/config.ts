@@ -61,11 +61,11 @@ export const GEMMA4_PIPELINE_MAJOR = 1;
 export const SOURCES = {
   gemma4: {
     repo: "hdae/karume-gemma4",
-    revision: "e4c1690dd03869fb883023c89562185b73c239de",
+    revision: "89eaca9bca503f7e84be273d708aaaa10653f616",
   },
   "gemma4-qat": {
     repo: "hdae/karume-gemma4-qat",
-    revision: "fa62b8007ed3dfd3113ebd513606e0cd5e65f527",
+    revision: "2763e9ec0eada320750d890e082ab6f2e9cedf53",
   },
 } as const satisfies Record<string, HubRepoRef>;
 
@@ -93,7 +93,7 @@ export const SOURCES = {
 export const QAT_MOBILE_SOURCES = {
   "gemma4-qat-mobile": {
     repo: "hdae/karume-gemma4-qat-mobile",
-    revision: "4ad3cbb04de5f0af8d65d1245d7fd4d377a1ac77",
+    revision: "07f77d7be8b758bbd4980f8c176a360c907eba50",
   },
 } as const satisfies Record<string, HubRepoRef>;
 

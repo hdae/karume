@@ -87,7 +87,7 @@ export const SIGLIP2_PIPELINE_MAJOR = 1;
 export const SOURCES = {
   siglip2: {
     repo: "hdae/karume-siglip2",
-    revision: "3009c57cc697509f84e660f19cab473c55f44701",
+    revision: "4b833b0445a88ae58dfdcc15a6631cec6d8bd369",
   },
 } as const satisfies Record<string, HubRepoRef>;
 

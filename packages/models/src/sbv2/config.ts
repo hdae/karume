@@ -73,7 +73,7 @@ export const SBV2_PIPELINE_MAJOR = 1;
 export const SOURCES = {
   "sbv2-jvnv": {
     repo: "hdae/karume-sbv2-jvnv",
-    revision: "1450d5727293ac73ae23bfcc566d2fb6bce3425e",
+    revision: "e0a32c0fb34da1dd8ab0044817b3c6c900669b00",
   },
 } as const satisfies Record<string, HubRepoRef>;
 

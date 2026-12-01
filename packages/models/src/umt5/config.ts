@@ -54,7 +54,7 @@ export const UMT5_PIPELINE_MAJOR = 1;
 export const SOURCES = {
   "umt5-xxl": {
     repo: "hdae/karume-umt5-xxl",
-    revision: "e8452300ee94d82f81f2d76ac7bbfd1d0dcd0b41",
+    revision: "3751916c6d340f49b2f5237aef6c983d7e36c85b",
   },
 } as const satisfies Record<string, HubRepoRef>;
 

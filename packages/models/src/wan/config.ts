@@ -68,7 +68,7 @@ export const WAN_TI2V_PIPELINE_MAJOR = 1;
 export const SOURCES = {
   "wan2.2": {
     repo: "hdae/karume-wan2.2",
-    revision: "3e1eb7ff9528c07fd1d6468347e8a648f23191d5",
+    revision: "604083365d67c666368d1f0e7e3cf3699e411831",
   },
 } as const satisfies Record<string, HubRepoRef>;
 

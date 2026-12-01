@@ -98,7 +98,7 @@ export const DEPTH_ANYTHING_PIPELINE_MAJOR = 1;
 export const SOURCES = {
   "depth-anything-v2": {
     repo: "hdae/karume-depth-anything-v2",
-    revision: "c190dd2f915b3b591be88ebed0fc16d895c3b854",
+    revision: "a907a4354f6735a68d404281aa1eeeb25cc71049",
   },
 } as const satisfies Record<string, HubRepoRef>;
 

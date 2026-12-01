@@ -63,7 +63,7 @@ export const MOSS_PIPELINE_MAJOR = 1;
 export const SOURCES = {
   "moss-image": {
     repo: "hdae/karume-moss-image",
-    revision: "a9178c4fab12c83f93e0ced0143c11c4633d9c23",
+    revision: "1576bd2ff5af559c065d3b779d585c491363f83f",
   },
 } as const satisfies Record<string, HubRepoRef>;
 
