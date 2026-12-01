@@ -476,19 +476,23 @@ maintainer's ruling of 2026-11-06).
     card names), quoting their "Intended use" sentence from the dataset's repository pinned at the commit read, in
     place of the line on datasets distributed for research purposes (the maintainer's ruling of 2026-12-01; in the
     recipe and the local mirror, uploaded with the next release).
-  - **Needs a ruling** (left as it was; each has legal weight or rests on a fact not read):
-    - Upstream statements left in the recipe's words, because their source at the pinned commit is not the Hub card:
-      `karume-lucida`'s explanation that
-      the m35 variant has `Normalize` folded into its first convolution (from a table cell of the upstream card);
-      `karume-anima-2.9b`'s summary of the upstream's recommended steps and guidance (numbers, not a sentence).
+  - **Examined one by one on 2026-12-01 and left as they are** (none waits on a ruling):
+    - Upstream statements in the recipe's words: `karume-lucida`'s explanation that the m35 variant has `Normalize`
+      folded into its first convolution agrees with the table cell of the upstream card it comes from, and
+      `karume-anima-2.9b`'s summary of the recommended steps and guidance agrees with the upstream's numbers.
     - The NVIDIA notice of the Anima texts writes bare URLs; it is ruled wording (rulings 39 a / 40 a, 2026-10-29).
-    - The changes bullet cites no clause on the MIT, Gemma and CircleStone cards; whether to cite one is a legal call.
+    - The changes bullet cites a clause on the Apache 2.0 cards alone (§4(b), the Gemma 4 cards among them): the MIT,
+      CircleStone and NVIDIA texts have no clause on stating changes to cite.
     - `base_model_relation` is decided per family (derived in birefnet, from every stored dtype on the regular
-      Gemma 4 card, `quantized` elsewhere); unifying it needs SBV2's source dtypes, which were not read.
+      Gemma 4 card, `quantized` elsewhere). It only places a card in the Hub's model tree, and `quantized` is right
+      for a card that stores quantized presets; unifying the rule would need SBV2's source dtypes read and buys
+      nothing else.
     - `karume-wan2.2`'s `base_model` leaves out the Wan2.1 checkpoint its two text assets come from: it is not a model
       Wan2.2 derives from, and the attribution section states it.
     - The measurement notes give the GPU of the August measurements as the development machine's at the time (NVIDIA
-      GeForce RTX 3080 Ti); their records name no device, except ADR 0026's. The SBV2 notes measured on a voice of
+      GeForce RTX 3080 Ti). The records of 2026-08-12 and 2026-08-20 name no device; the research records of
+      2026-08-11, 2026-08-19 and 2026-08-21 name that GPU on the same machine, and the Intel Arc B570 first appears
+      on 2026-09-20. The SBV2 notes measured on a voice of
       another distribution name it "another Style-Bert-VITS2 JP-Extra voice". The q4_0 QAT E2B / E4B notes of
       2026-11-04 name the RTX 3080 Ti under Node with Dawn as the recipe's comment recorded the run; the records
       themselves (`outputs/diag/gemma4-lines-2026-11-04/legA/`) name no device.
