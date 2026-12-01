@@ -251,6 +251,9 @@ after changing to the repository root, so the pin applies to it too.
       [known-issues](known-issues.md)): a Metal record whose FAILs are the parts of that table does not block; a FAIL outside it does
       (provisional ruling of 2026-11-11).
       Before 0.15 the procedure was Chrome's `/check.html` (GEMV) and the RMS round-trip comparison (`tools/llm-speed/browser/README.md` of 0.14.0 — ADR 0127)
+- [ ] `deno publish --dry-run` at the repository root passes (add `--allow-dirty` on an uncommitted tree): the
+      public-API check of JSR (slow types) is not part of `vp check`, and CI's `publish-dry-run` job is otherwise the
+      first place it shows (0.25.0: an untyped arrow parameter in a table an exported type reads)
 - [ ] exporter: `uv run --no-sync pytest` + `uv run --no-sync ruff check` +
       `uv run --no-sync ruff format --check` green
       **in both tools/exporter and tools/export-recipes** (CI runs lint and format as

@@ -24,8 +24,8 @@ after this release is the `later` item "The model cards and notices across repos
     brought up to date by the commits of 2026-11-26 (the Gemma 4 rows, the stale moss, gemma4_qat and deberta-against-sbv2
     lines, the in-place notice of `deberta/patch.py` and the Swin Transformer notice in the BiRefNet generator among
     them), and the corrected cards and notices were uploaded on 2026-11-26 on the maintainer's approval: the two
-    BiRefNet repositories, the four Irodori repositories, `karume-sbv2-jvnv` and `karume-gemma4`. Left: the package
-    pins still name the revisions before these uploads, and move at the next release. The generators now write an
+    BiRefNet repositories, the four Irodori repositories, `karume-sbv2-jvnv` and `karume-gemma4`. The package
+    pins moved to these repositories' commits in 0.25.0. The generators now write an
     Irodori `NOTICE.md` per repository of the MIT line, with the rest of the wording that differed between families
     (uploaded on 2026-11-29 — the `later` item "The model cards and notices across repositories").
 - **Regular Gemma 4 `bf16-fast`** (perf-ledger K-110; published with `karume-gemma4` on 2026-11-20): the sha256 rows
@@ -468,14 +468,20 @@ maintainer's ruling of 2026-11-06).
     `outputs/misc/cards-upload-2026-11-29/`, untracked). The cards carry the usage section's line on the per-preset
     query, which names a method the released 0.24.0 packages do not have yet. `karume-gemma4-qat` followed on 2026-11-30 with 26B's drafter
     parts, which its manifest names (approved then; its tree differs in the three added parts, the four files and
-    the LFS rules of the new parts in `.gitattributes`). The package pins move at the next release, and the release's rebuild rewrites
-    the seven patched manifests. `karume-depth-anything-v2`'s line on Base and Large now cites the `license` of the
+    the LFS rules of the new parts in `.gitattributes`). The package pins moved in 0.25.0 (2026-12-01), every one of the nineteen to its repository's
+    main. That release's rebuild rewrote five of the seven patched manifests with the weight parts unchanged (the
+    three Irodori ones, `karume-gemma4` and `karume-gemma4-qat-mobile`, and `karume-irodori-v4-large`'s with them,
+    since it references `karume-irodori-v4-small`); `karume-sbv2-jvnv`'s and `karume-wan2.2`'s stay patched, their
+    `generator` naming the earlier build, because the development machine holds neither SBV2's upstream inputs and
+    series nor Wan2.2's series — rebuilding them is a re-export, filed with the next change to either recipe. The release's uploads sent
+    manifests and cards only, so no weight part moved and there is no fragmentation to record; the published smoke
+    passed on Node and on Deno (19 manifests and SBV2's `fromPretrained`). `karume-depth-anything-v2`'s line on Base and Large now cites the `license` of the
     model cards of `Depth-Anything-V2-Base-hf` and `-Large-hf`, each pinned at the commit read (the maintainer's
-    ruling of 2026-11-30; in the recipe and the local mirror, uploaded with the next release).
+    ruling of 2026-11-30; uploaded on 2026-12-01).
     `karume-birefnet-hr`'s line on its training data now cites the terms of use of DIS5K (whose subsets the upstream
     card names), quoting their "Intended use" sentence from the dataset's repository pinned at the commit read, in
-    place of the line on datasets distributed for research purposes (the maintainer's ruling of 2026-12-01; in the
-    recipe and the local mirror, uploaded with the next release).
+    place of the line on datasets distributed for research purposes (the maintainer's ruling of 2026-12-01; uploaded
+    that day).
   - **Examined one by one on 2026-12-01 and left as they are** (none waits on a ruling):
     - Upstream statements in the recipe's words: `karume-lucida`'s explanation that the m35 variant has `Normalize`
       folded into its first convolution agrees with the table cell of the upstream card it comes from, and
@@ -658,7 +664,6 @@ maintainer's ruling of 2026-11-06).
   `outputs/series/gemma4-e4b-drafter` (`google/gemma-4-E4B-it-assistant` at the pin of
   `gemma4.sources.REGULAR_DRAFTER_PINS`; its parity, two sha256 rows and
   `packages/e2e/tests/e2e_gemma4_e4b_drafter_test.ts`). Left:
-  - `karume-gemma4` was uploaded with `e4b/drafter/` on 2026-11-26; at the next release, its pin in `gemma.SOURCES`;
   - the drafter goldens into the test-asset dataset, and the e2e rooted at the mirror: extend
     `e2e_gemma4_drafter_test.ts` to E4B;
   - the stale expectation of the series case in `e2e_gemma4_fusion_counts_test.ts` (`rmsNormAdd`; it fails under
