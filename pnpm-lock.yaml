@@ -643,11 +643,11 @@ importers:
   tools/published-smoke:
     dependencies:
       '@karume/hub':
-        specifier: jsr:^0.24.0
-        version: '@jsr/karume__hub@0.24.0'
+        specifier: jsr:^0.25.0
+        version: '@jsr/karume__hub@0.25.0'
       '@karume/models':
-        specifier: jsr:^0.24.0
-        version: '@jsr/karume__models@0.24.0'
+        specifier: jsr:^0.25.0
+        version: '@jsr/karume__models@0.25.0'
       webgpu:
         specifier: 'catalog:'
         version: 0.6.2
@@ -895,20 +895,20 @@ packages:
   '@jsr/hdae__yomi@0.4.2':
     resolution: {integrity: sha512-i9AfjEKfAqQROhMAi4BI1xWgiDDJn7pR2/5KB/IRCsCr0YUp/UDW1wg0cdxP7R9Bf7leuRdZCVjs7jgFEcpWQQ==, tarball: https://npm.jsr.io/~/11/@jsr/hdae__yomi/0.4.2.tgz}
 
-  '@jsr/karume__convert@0.24.0':
-    resolution: {integrity: sha512-z/javRwxXp7FxE12UOjPEtNHPXv9nQtDTXc5lICiTmDX+L1yznWZLPT+M0QqOs7RDXN5E26JhvKcxCpF+XvYmA==, tarball: https://npm.jsr.io/~/11/@jsr/karume__convert/0.24.0.tgz}
+  '@jsr/karume__convert@0.25.0':
+    resolution: {integrity: sha512-e++IcrlwbEzj0q9Gozzd6OiCK6BM7g42D1ryfY7r5IpL/cy9UVRQMg7c/6rZ+6wDY3nOTCh/N54NXHGHZ6n8OA==, tarball: https://npm.jsr.io/~/11/@jsr/karume__convert/0.25.0.tgz}
 
-  '@jsr/karume__hub@0.24.0':
-    resolution: {integrity: sha512-KtCZ8ftZlS8omncks4g6+NOuM+p6i+8nZNQPS8WK+QKTrlJJK0qlqFMtOlAvWTidrc227dIyEMaVPMh92XRakA==, tarball: https://npm.jsr.io/~/11/@jsr/karume__hub/0.24.0.tgz}
+  '@jsr/karume__hub@0.25.0':
+    resolution: {integrity: sha512-+Ou5AHligZScIi+M8qN9nLoJ+xnlFscdjlmPqTVyWWdWhbK7M4oosbFJCFexycoEWdPG474/Obdf7TpEwQCbvg==, tarball: https://npm.jsr.io/~/11/@jsr/karume__hub/0.25.0.tgz}
 
-  '@jsr/karume__models@0.24.0':
-    resolution: {integrity: sha512-IZqd5/IdlrQRF0YNFKBdbhRdawGbspEIm5UpXgzg4LdjvjcWmK99xImc7acrzbN8HhUgbv4KjmY0GytYvQu2Aw==, tarball: https://npm.jsr.io/~/11/@jsr/karume__models/0.24.0.tgz}
+  '@jsr/karume__models@0.25.0':
+    resolution: {integrity: sha512-A5x0TvbQJY/msuXTQ2vuQWT8Gm+/q9wrH2IV7CA1nijl0bBU2x/v9yu71OfBJqWA6tYje1SB9G4psJWZ11VRbQ==, tarball: https://npm.jsr.io/~/11/@jsr/karume__models/0.25.0.tgz}
 
-  '@jsr/karume__runtime@0.24.0':
-    resolution: {integrity: sha512-kKfA7EwFNg5dFkQPBBgLu3rSjzlzRkau0H3sqe31P7VvKdC5LetjAEOHMybgJhLA8N1RCAdF8VU7dyHqqSmdTQ==, tarball: https://npm.jsr.io/~/11/@jsr/karume__runtime/0.24.0.tgz}
+  '@jsr/karume__runtime@0.25.0':
+    resolution: {integrity: sha512-FtRWNa3o9CQFWzTgkWXeBxwcbh5YPty5kYhk5GuXMDxPUiBGipdc+QyBBG1OXD+VczB6w2HZHpDyUWAMU4H4Mw==, tarball: https://npm.jsr.io/~/11/@jsr/karume__runtime/0.25.0.tgz}
 
-  '@jsr/karume__safetensors@0.24.0':
-    resolution: {integrity: sha512-BROHvWUa0mRXX30Vyvq6bHMdr6tIgx+znumQ6x4nhiLt+EgtCTNXXcQcGwMusWPQNfoH1/2+Xajy0EZE/U01jQ==, tarball: https://npm.jsr.io/~/11/@jsr/karume__safetensors/0.24.0.tgz}
+  '@jsr/karume__safetensors@0.25.0':
+    resolution: {integrity: sha512-n+lTB+BXBNBAxNUqeHSDfFE2ty1pJ/TbWC6VsaMdJ/f2wbmHnHBrlBBLNj68Gro+7r0iq4foMUochY1zIzrtpg==, tarball: https://npm.jsr.io/~/11/@jsr/karume__safetensors/0.25.0.tgz}
 
   '@jsr/std__assert@1.0.19':
     resolution: {integrity: sha512-pEj6RPkGbqlgRmyKwATp4cUs6+ijxtdrv3bq8v1d2I2CEcMEyPaO8cVKro61wGRDH4cNg8Zx6haztvK/9m7gkA==, tarball: https://npm.jsr.io/~/11/@jsr/std__assert/1.0.19.tgz}
@@ -3746,24 +3746,24 @@ snapshots:
     dependencies:
       '@jsr/hdae__fetch-cache': 0.3.1
 
-  '@jsr/karume__convert@0.24.0':
+  '@jsr/karume__convert@0.25.0':
     dependencies:
-      '@jsr/karume__runtime': 0.24.0
+      '@jsr/karume__runtime': 0.25.0
 
-  '@jsr/karume__hub@0.24.0':
+  '@jsr/karume__hub@0.25.0':
     dependencies:
       '@jsr/hdae__fetch-cache': 0.8.0
 
-  '@jsr/karume__models@0.24.0':
+  '@jsr/karume__models@0.25.0':
     dependencies:
-      '@jsr/karume__convert': 0.24.0
-      '@jsr/karume__hub': 0.24.0
-      '@jsr/karume__runtime': 0.24.0
-      '@jsr/karume__safetensors': 0.24.0
+      '@jsr/karume__convert': 0.25.0
+      '@jsr/karume__hub': 0.25.0
+      '@jsr/karume__runtime': 0.25.0
+      '@jsr/karume__safetensors': 0.25.0
 
-  '@jsr/karume__runtime@0.24.0': {}
+  '@jsr/karume__runtime@0.25.0': {}
 
-  '@jsr/karume__safetensors@0.24.0': {}
+  '@jsr/karume__safetensors@0.25.0': {}
 
   '@jsr/std__assert@1.0.19':
     dependencies:
