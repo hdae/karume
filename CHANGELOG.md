@@ -15,6 +15,8 @@ measurements in `docs/research/`.
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-01
+
 ### Breaking
 
 - `@karume/runtime`: a Session given `linearCompute` or `attentionCompute` `"f16"` on a device without `shader-f16`
@@ -182,8 +184,9 @@ measurements in `docs/research/`.
   case with `explore` unless `idleSeconds` is given (10 s with the other sets, and in `geometry-sweep`): on an RTX
   3080 Ti two explore runs without idle time took a third less time, and the derivation from them differed from that of
   two runs with 10 s on 28 of 216 decisions, where two pairs each mixing one run of either kind differed on 30.
-- `karume-gemma4-qat` (Gemma 4 26B A4B, recipe only — the repository on Hugging Face carries it from the next
-  upload): 26B ships Google's QAT MTP drafter (`google/gemma-4-26B-A4B-it-qat-q4_0-unquantized-assistant`, its
+- `karume-gemma4` (regular Gemma 4 E4B): E4B ships Google's MTP drafter (`google/gemma-4-E4B-it-assistant`, stored
+  int8) as its `drafter` role, so `speculative` works on E4B as it does on E2B; the output is the plain decode's.
+- `karume-gemma4-qat` (Gemma 4 26B A4B): 26B ships Google's QAT MTP drafter (`google/gemma-4-26B-A4B-it-qat-q4_0-unquantized-assistant`, its
   weights on their own int4 grid, borrowing 26B's key/value states and embedding table) as its `drafter` role, so
   `speculative` works with every expert resident; `expertCache` still refuses `speculative`. The speed sentence of
   26B's `i4-fast` now says it is of the decode without the drafter.
@@ -377,6 +380,14 @@ measurements in `docs/research/`.
   odd static depth) at admission, before any weight part is fetched, with a `ModelInputError` naming the quant and the
   component (`gemma.Pipeline.fromPretrained: quant 'i4': fullStateStorage "f16" cannot run on 'model': …`); it failed at
   Session construction, after the upload.
+- `@karume/models`: every `SOURCES` entry pins its repository's commit of this release (nineteen repositories). All
+  nineteen carry the model cards and notices rewritten since 0.24.0 (a common order of sections, each upstream
+  statement cited at a pinned commit, dated measurement notes in place of measured preset descriptions, and how to
+  query a preset's session settings); `karume-depth-anything-v2`'s card cites the upstream cards for the licence of
+  Base and Large, and `karume-birefnet-hr`'s cites the terms of use of DIS5K. `karume-gemma4` holds E4B's drafter and
+  `karume-gemma4-qat` 26B's. The manifests of the four Irodori repositories, `karume-gemma4` and
+  `karume-gemma4-qat-mobile` were rebuilt by this version's exporter with every weight part unchanged; those of
+  `karume-sbv2-jvnv` and `karume-wan2.2` keep their earlier build, with the presets' labels and descriptions replaced.
 
 ## [0.24.0] - 2026-11-25
 
@@ -3427,7 +3438,8 @@ Four distribution repositories were re-uploaded for this release.
   `fetch` injection for `fromPretrained`, and `Symbol.dispose` support on `AnimaPipeline`.
 - Model cards are generated from the manifest when a distribution is assembled.
 
-[Unreleased]: https://github.com/hdae/karume/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/hdae/karume/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/hdae/karume/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/hdae/karume/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/hdae/karume/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/hdae/karume/compare/v0.21.0...v0.22.0
