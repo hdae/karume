@@ -206,9 +206,9 @@ export type SessionFusionFacts<Name extends string> = {
    * a caller without a device passes the default profile's — the value an embedded table without
    * the field resolves to). The fusion pass reads the parallel rows: which shapes have one, and a
    * row's packed-activation flag. Every embedded table has rows on more shapes than the default
-   * (`nvidia-ampere` 1, `nvidia-blackwell` 25, `apple-metal-3` 13), so a plan made with the default's
-   * choices is that adapter's plan only where no linear of those shapes feeds a `static_quantize`
-   * (the NOTE of `estimateFusionFacts`).
+   * (`nvidia-ampere` 11, `nvidia-blackwell` 25, `apple-metal-3` 13, `apple-m5` 17), so a plan made
+   * with the default's choices is that adapter's plan only where no linear of those shapes feeds a
+   * `static_quantize` (the NOTE of `estimateFusionFacts`).
    */
   readonly linearGemv: LinearGemvChoices;
   readonly residentWeights: ReadonlyMap<string, ResidentWeightStorage>;
