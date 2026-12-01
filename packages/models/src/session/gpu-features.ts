@@ -61,7 +61,9 @@ type GpuFeatureEntry = {
 
 const FEATURES = {
   shaderF16: {
-    wanted: (spec) => spec.shaderF16 === true,
+    // Annotated in place: the exported `GpuFeatureName` reads this table's type, so JSR's
+    // public-API check needs every symbol of it explicitly typed.
+    wanted: (spec: GpuFeaturesSpec): boolean => spec.shaderF16 === true,
     acquire: { shaderF16: "available" },
     label: "shader-f16",
     declare: { shaderF16: true },
