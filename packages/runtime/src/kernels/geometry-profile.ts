@@ -401,7 +401,7 @@ const DEFAULT_LINEAR_GEMV: LinearGemvChoices = {
     // more — ×1.17 to ×1.89 per dispatch in three to five records each, perf-ledger K-112) and
     // that no measured device is slower with: the RTX 5070 Ti in Chrome reads them ×1.015 to ×1.495
     // over the general variant (2026-11-18). The Apple M2's records, taken since, time the general
-    // variant against 12 of them and read it ×1.01 to ×1.26 faster on 11; `apple-metal-3` runs
+    // variant against 13 of them and read it ×1.01 to ×1.26 faster on 11; `apple-metal-3` runs
     // another variant on 17 of the 22 (docs/limitations.md, the linear GEMV family).
     // A row a measured device is slower with is not added to the default; it lives in the table of
     // the device that gains from it (`nvidia-ampere` carries 50 rows of its own — int4 37, int8 11
