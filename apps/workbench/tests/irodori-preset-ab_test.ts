@@ -15,6 +15,7 @@ import {
 import {
   type AcquireObservationDevice,
   captureThenAbort,
+  type ObservationDevice,
   type Step1Observation,
 } from "../src/irodori-preset-ab/observe.ts";
 import {
@@ -269,7 +270,10 @@ describe("a case's verdict", () => {
       },
       verdict: "pass",
     });
-    expect(result.relRms).toBeCloseTo(relRms(PRACTICAL_LATENT, REFERENCE_LATENT), 12);
+    // The latents differ in two values as stored in f32: |f32(−1.01) + 1| = 41943·2⁻²² and
+    // f32(3.02) − 3 = 2·41943·2⁻²², so ‖p − r‖ = √5·41943·2⁻²²; ‖r‖² = 0.25 + 1 + 4 + 0.0625 + 9 +
+    // 16 = 485/16. relRMS = √5·41943·2⁻²² / √(485/16) = 41943 / (2²⁰·√97).
+    expect(result.relRms).toBeCloseTo(0.004061380787296, 12);
     expect(result.maxAbs).toBeCloseTo(0.02, 6);
   });
 
@@ -408,10 +412,14 @@ describe("the result", () => {
 });
 
 describe("the entry's run", () => {
-  /** An Irodori-shaped mirror: f32, i8, i8-a8 (the default) and i8+dit4. */
+  /**
+   * An Irodori-shaped mirror: f32, i8, i8-a8 and i8+dit4, whose default is `defaultPreset` (i8-a8
+   * when it has one, as the v4.1-small mirror; the MF mirror's is i8).
+   */
   const manifestOf = (
     model: string,
     presets: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+    defaultPreset = Object.hasOwn(presets, "i8-a8") ? "i8-a8" : "i8",
   ): string =>
     manifestText({
       pipeline: "irodori/1",
@@ -419,7 +427,7 @@ describe("the entry's run", () => {
       component: "dit",
       presets,
       weights: { f32: { dit: "f32" }, "i8+dit4": { dit: "i4" } },
-      defaultPreset: Object.hasOwn(presets, "i8-a8") ? "i8-a8" : "i8",
+      defaultPreset,
     });
   const PRESETS = { f32: {}, i8: {}, "i8-a8": { linearCompute: "a8" }, "i8+dit4": {} };
 
@@ -491,7 +499,7 @@ describe("the entry's run", () => {
     given: Readonly<Record<string, string>> = {},
     manifests: Readonly<Record<string, string>> = {
       "irodori-v4.1": manifestOf("v4.1-small", PRESETS),
-      "irodori-v4.1-mf": manifestOf("v4.1-small-mf", PRESETS),
+      "irodori-v4.1-mf": manifestOf("v4.1-small-mf", PRESETS, "i8"),
     },
     opened: string[] = [],
     progressLines: string[] = [],
@@ -587,6 +595,19 @@ describe("the entry's run", () => {
     });
   });
 
+  it("takes i8-a8 against i8 on the MF mirror, whose default preset is i8", async () => {
+    const result = await runIrodoriPresetAb(
+      contextOf({ model: "v4.1-small-mf", case: "no-ref" }),
+      fakeDevices([], LATENTS),
+    );
+    expect(result.data).toMatchObject({
+      request: { mount: "irodori-v4.1-mf", practical: "i8-a8", reference: "i8" },
+    });
+    expect(result.summary[0]).toBe(
+      "v4.1-small-mf: i8-a8 against i8 at the step-1 latent [3, 2], seed 1235, 3 s",
+    );
+  });
+
   it("fails a run whose practical latent is the reference latent", async () => {
     const result = await runIrodoriPresetAb(
       contextOf(),
@@ -640,6 +661,74 @@ describe("the entry's run", () => {
     await expect(runIrodoriPresetAb(contextOf(), failing)).rejects.toThrow("the GPU was lost");
     expect(log.slice(-3)).toEqual(["build v4.1-small/i8-a8", "dispose i8-a8", "destroy"]);
     expect(log.filter((line) => line === "acquire")).toHaveLength(2);
+  });
+
+  /** `devices` whose pipelines are built by `pipeline` from the fake's own builder. */
+  const replacingPipeline =
+    (
+      devices: AcquireObservationDevice,
+      pipeline: (built: ObservationDevice["pipeline"]) => ObservationDevice["pipeline"],
+    ): AcquireObservationDevice =>
+    async (options) => {
+      const device = await devices(options);
+      return { ...device, pipeline: pipeline(device.pipeline) };
+    };
+
+  /** The log of the reference observation of `no-ref` that ends in an error after generating. */
+  const failedReferenceLog = [
+    "acquire",
+    "build v4.1-small/i8",
+    "generate no-ref seed 1235 3 s",
+    "dispose i8",
+    "destroy",
+  ];
+
+  it("refuses a generation that ends without a first denoise step, and releases the pipeline and the device", async () => {
+    const log: string[] = [];
+    const devices = replacingPipeline(
+      fakeDevices(log, LATENTS),
+      (build) => async (ref, options) => {
+        const pipeline = await build(ref, options);
+        // A generation that runs to its end without reporting a step.
+        return {
+          ...pipeline,
+          generateLatent: ({ onEvent: _dropped, ...request }) => pipeline.generateLatent(request),
+        };
+      },
+    );
+    await expect(runIrodoriPresetAb(contextOf({ case: "no-ref" }), devices)).rejects.toThrow(
+      "v4.1-small/i8, case no-ref: the generation ended without completing a first denoise step",
+    );
+    expect(log).toEqual(failedReferenceLog);
+  });
+
+  it("refuses a first denoise step that no dit run reported its diagnostics before, and releases the device", async () => {
+    const log: string[] = [];
+    const devices = replacingPipeline(
+      fakeDevices(log, LATENTS),
+      (build) => (ref, options) => build(ref, { ...options, onRunDiagnostics: () => {} }),
+    );
+    await expect(runIrodoriPresetAb(contextOf({ case: "no-ref" }), devices)).rejects.toThrow(
+      "v4.1-small/i8, case no-ref: no dit run reported its diagnostics before the first step",
+    );
+    expect(log).toEqual(failedReferenceLog);
+  });
+
+  it("refuses a dit run whose diagnostics list no planned dispatch, and releases the device", async () => {
+    const log: string[] = [];
+    const devices = replacingPipeline(
+      fakeDevices(log, LATENTS),
+      (build) => (ref, options) =>
+        build(ref, {
+          ...options,
+          onRunDiagnostics: (component) =>
+            options.onRunDiagnostics(component, { lastRunPipelines: [] }),
+        }),
+    );
+    await expect(runIrodoriPresetAb(contextOf({ case: "no-ref" }), devices)).rejects.toThrow(
+      "v4.1-small/i8, case no-ref: dit run 1: the run's diagnostics list no planned dispatch",
+    );
+    expect(log).toEqual(failedReferenceLog);
   });
 
   it("stops at the abort and releases what it holds", async () => {
