@@ -191,6 +191,22 @@ The level-2 sections come in this order:
   | `karume-sbv2-jvnv` | `litagin/style_bert_vits2_jvnv` | that the corpus's license carries over to the voices (in Japanese, followed by an English translation labeled as Karume's) |
 
   Unless the table says otherwise, the quotation stands in the attribution section.
+- A statement the card rests on whose source is not the body of a redistributed upstream's card is cited in the
+  sentence that makes it, at the commit read, and is not a blockquote (a blockquote is always one of the quotations
+  above):
+  - **A repository the distribution does not store.** It is named and pinned like an upstream
+    (`karume.modelcard.pinned`): `karume-depth-anything-v2` says why Base and Large are not converted by citing
+    `Depth-Anything-V2-Base-hf` and `-Large-hf`, each at the commit read (`depth_anything.card` holds the two
+    commits beside the value).
+  - **A field of a card's front matter.** The card gives the field's value and names the field — "the `license` of
+    their model cards" for `cc-by-nc-4.0` on the same line — instead of quoting YAML.
+  - **The terms of a dataset, or another document outside the Hub.** One sentence of the document is quoted inline,
+    in quotation marks and verbatim, after a link to the file at a pinned commit of the repository that holds it,
+    which the card names with that commit: `karume-birefnet-hr` quotes the sentence on intended use of DIS5K's
+    terms of use (`DIS5K-Dataset-Terms-of-Use.pdf` in `xuebinqin/DIS`), because the upstream card names DIS5K's
+    subsets as its training data. The card states that link between the upstream's words and the cited document,
+    and cites only documents of what the upstream card names (`birefnet.card` holds the commit, the file and the
+    sentence; its tests hold the card to them).
 - Each family lists its quotations in `UPSTREAM_QUOTES` of its `card.py`. The driver's test checks each against the
   upstream card at its commit wherever a copy is on the machine (the HF cache, or an input directory whose download
   record or `REVISION.txt` names the commit), and checks that every blockquote of a card is one of them.
