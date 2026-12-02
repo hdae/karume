@@ -17,10 +17,10 @@ measurements in `docs/research/`.
 
 ### Added
 
-- The workbench (private) has an `irodori-preset-ab` entry: the observation of Irodori's self A/B check — the step-1
-  latent of the practical preset `i8-a8` against its reference partner with the same weights and an empty session
-  (`i8`), on the two cases of the check — taken through the public pipeline on the host's device, so it runs in a
-  browser on another backend (Chrome on Metal or D3D12) as well as under Node + Dawn. Its record holds relRMS and max
+- The workbench's `irodori-preset-ab` entry takes the observation of Irodori's self A/B check — the step-1 latent of
+  the practical preset `i8-a8` against its reference partner with the same weights and an empty session (`i8`), on the
+  two cases of the check — through the public pipeline on the host's device, so it runs in a browser on another
+  backend (Chrome on Metal or D3D12) as well as under Node + Dawn. Its record holds relRMS and max
   abs per case, measured with no band, and the verdict is `pass` when `i8-a8` repeats itself bit for bit, differs from
   the reference, stays finite and its `dit` runs take the integer dot-product route while the reference's do not.
   Parameters: `model` (`v4.1-small`, `v4-large` or `v4.1-small-mf`) and `case`.
