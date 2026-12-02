@@ -141,6 +141,11 @@ export const ALLOW_LIST: readonly Allowance[] = [
     why: "a Japanese sample chat message (checks multi-byte streaming detokenization by eye)",
     maxLines: 1,
   },
+  {
+    path: "apps/workbench/src/irodori-preset-ab/cases.ts",
+    why: "the Japanese TTS inputs of the Irodori preset A/B entry (the self A/B check's two texts and its caption)",
+    maxLines: 3,
+  },
   { path: "tools/lang/scan-japanese.ts", why: "the JAPANESE character class", maxLines: 1 },
   { path: "tools/lang/py_skeleton.py", why: "the JAPANESE character class", maxLines: 1 },
   {
