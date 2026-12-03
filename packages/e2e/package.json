@@ -11,6 +11,7 @@
   "devDependencies": {
     "@hdae/yomi": "catalog:",
     "@karume/candidate-rules": "workspace:*",
+    "@karume/gemma4-drafter-check": "workspace:*",
     "@karume/hub": "workspace:*",
     "@karume/models": "workspace:*",
     "@karume/runtime": "workspace:*",

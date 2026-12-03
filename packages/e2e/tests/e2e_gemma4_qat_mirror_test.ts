@@ -29,7 +29,9 @@
 //    continuation of the drafter series (3 cases × 200 cycles × 3 steps), match the torch drafter's
 //    in at least 99% of the positions (`e2e_gemma4_drafter_test.ts`'s floor — MUST NOT be moved to
 //    the measurement), and the drafts are not stuck (at least 32 distinct ids per case, or the torch
-//    drafter's own count where its golden repeats itself — 12B's short-en)
+//    drafter's own count where its golden repeats itself — 12B's short-en). The golden's checks, the
+//    pair, the loop and the floors are `@karume/gemma4-drafter-check`'s, which the workbench's
+//    `gemma4-draft-parity` entry runs too (26B A4B on a GPU that holds it)
 //
 // ## Assets
 //
@@ -54,14 +56,19 @@ import { isNotFound, readFile, readTextFileSync, statSync } from "@karume/test-s
 import { afterAll, beforeAll, describe, it, test } from "vite-plus/test";
 import { assert, assertEquals } from "@std/assert";
 import { type Manifest, MANIFEST_FILENAME, parseManifest } from "@karume/hub";
+import { acquireGpu, parseSafetensors, type SafetensorsFile } from "@karume/runtime";
 import {
-  acquireGpu,
-  type GenerationContext,
-  parseSafetensors,
-  type SafetensorsFile,
-  type Session,
-  type Tensor,
-} from "@karume/runtime";
+  DRAFTER_CASES,
+  type DraftCaseCounts,
+  distinctHolds,
+  type DraftPair,
+  drafterGoldenPath,
+  judgeDraftParity,
+  MATCH_FLOOR,
+  openDraftPair,
+  parseDrafterGolden,
+  runDraftCase,
+} from "@karume/gemma4-drafter-check";
 import {
   type ChatMessage,
   type GenerationSequence,
@@ -69,16 +76,8 @@ import {
   parsePipelineConfig,
   type PipelineConfig,
 } from "../../models/gemma.ts";
-import { createGemma4Ple, type Gemma4Ple } from "../../models/src/gemma/ple.ts";
-import { gemma4RopeInputNames, ropeInputs } from "../../models/src/gemma/rope.ts";
-import {
-  admitGemma4Drafter,
-  draftOnce,
-  GEMMA4_DRAFT_STEPS,
-  type Gemma4Drafter,
-  openDrafterContext,
-} from "../../models/src/gemma/speculative.ts";
-import { planPrefillChunks } from "../../models/src/generation/greedy.ts";
+import { gemma4RopeInputNames } from "../../models/src/gemma/rope.ts";
+import { admitGemma4Drafter, GEMMA4_DRAFT_STEPS } from "../../models/src/gemma/speculative.ts";
 import { openGemma4Ple } from "../../models/tests/helpers/gemma-mirror.ts";
 import {
   mirrorDirectory,
@@ -221,21 +220,9 @@ const SHAPES: Record<
   },
 };
 
-/** Graph inputs of the product (`gemma4/export_product.py`). */
-const INPUT_IDS = "input_ids";
-const PER_LAYER_INPUTS = "per_layer_inputs";
-const SOFT_EMBEDS = "soft_embeds";
-const SOFT_MASK = "soft_mask";
-const LAST_ROW = "last_row";
-
 /** The gemma4 logits tolerance the margin gate is stated against (`e2e_gemma4_12b_test.ts`). */
 const ATOL = 1e-2;
-/** The draft-match floor (`e2e_gemma4_drafter_test.ts` — the denominator is cases × cycles × k). */
-const MATCH_FLOOR = 0.99;
-/** The drafter golden cases (`gemma4/export_drafter.py` GOLDEN_CASES). */
-const DRAFTER_CASES = ["short-en", "readme-recipes", "readme-exporter"] as const;
 const GREEDY_PREFIX = "greedy.";
-const DRAFTER_GOLDEN_PREFIX = "drafter-golden.";
 const SUFFIX = ".safetensors";
 const REFERENCE_FILE = "reference.json";
 
@@ -648,36 +635,6 @@ for (const model of RESIDENT_MODELS) {
 // ⑤ draft parity (real GPU, implementation-time)
 // ---------------------------------------------------------------------------
 
-/** One drafter golden (`prompt [T]` / `tokens [N + k]` / `draft [N, k]`). */
-type DrafterGolden = {
-  readonly prompt: Int32Array<ArrayBuffer>;
-  readonly tokens: Int32Array<ArrayBuffer>;
-  readonly draft: Int32Array<ArrayBuffer>;
-  readonly cycles: number;
-};
-
-const readDrafterGolden = async (root: URL, name: string): Promise<DrafterGolden> => {
-  const file = parseSafetensors(
-    bufferOf(await readFile(new URL(`${DRAFTER_GOLDEN_PREFIX}${name}${SUFFIX}`, root))),
-  );
-  const draft = file.tensors.get("draft");
-  assert(draft !== undefined, `${name}: no 'draft'`);
-  assertEquals(draft.shape[1], GEMMA4_DRAFT_STEPS, `${name}: draft steps`);
-  const tokens = i32Of(file, "tokens");
-  assertEquals(draft.shape[0] + GEMMA4_DRAFT_STEPS, tokens.length, `${name}: cycles`);
-  return {
-    prompt: i32Of(file, "prompt"),
-    tokens,
-    draft: i32Of(file, "draft"),
-    cycles: draft.shape[0],
-  };
-};
-
-const f32Of = (tensor: Tensor, where: string): Float32Array<ArrayBuffer> => {
-  assert(tensor.data instanceof Float32Array, `${where}: not f32`);
-  return tensor.data;
-};
-
 test("gemma4-qat ⑤ held models: every held model is one of ⑤, and every inner key has the environment-key format", () => {
   // A misspelled model or environment key silently disables the row (ADR 0106 addendum decision 8).
   const malformed = Object.entries(DRAFT_PARITY_HOLDS).flatMap(([model, byEnvironment]) => [
@@ -690,9 +647,8 @@ test("gemma4-qat ⑤ held models: every held model is one of ⑤, and every inne
 });
 
 for (const model of DRAFT_PARITY_MODELS) {
-  const root = goldenDir(`gemma4-${model}-qat-drafter`);
   const files = DRAFTER_CASES.map(
-    (name) => new URL(`${DRAFTER_GOLDEN_PREFIX}${name}${SUFFIX}`, root),
+    (name) => new URL(drafterGoldenPath(model, name), TEST_ASSETS_ROOT),
   );
   const gate = goldensGate(files);
   const held = draftParityHeldReason(model);
@@ -707,184 +663,85 @@ for (const model of DRAFT_PARITY_MODELS) {
     `gemma4-qat ${model}: drafts match the torch drafter in ≥ 99% (real GPU)${gate.title}${heldTitle}${UPSTREAM_PARITY_OPT_IN}`,
     () => {
       const shape = SHAPES[model];
-      let config: PipelineConfig;
-      let ple: Gemma4Ple | undefined;
-      let target: Session | undefined;
-      let drafterSession: Session | undefined;
-      let drafter: Gemma4Drafter | undefined;
-      let targetOutputs: readonly string[] = [];
-      /** Whether the target takes the soft (image) inputs — 12B's and 26B's graphs do. */
-      let softInputs = false;
+      let pair: DraftPair | undefined;
       let destroy: (() => void) | undefined;
-      const counts: { perStep: number[]; total: number; cycles: number }[] = [];
+      const counts: DraftCaseCounts[] = [];
 
+      // The pair, the loop and the floors are `@karume/gemma4-drafter-check`'s, which the
+      // workbench's `gemma4-draft-parity` entry runs too.
       beforeAll(async () => {
-        config = configOf(model);
-        if (shape.ple) {
-          const { index, openBlock } = await openGemma4Ple(MIRROR, { model });
-          ple = createGemma4Ple({
-            index,
-            openBlock,
-            vocabSize: VOCAB,
-            maxResidentBytes: allResidentBytes(index),
-          });
-        }
         const targetOpened = await openMirrorComponent(MIRROR, MODEL, { model });
         const drafterOpened = await openMirrorComponent(MIRROR, DRAFTER, { model });
-        const admitted = admitGemma4Drafter("test", drafterOpened.graph, {
-          graph: targetOpened.graph,
-          rope: config.rope,
-          hiddenSize: shape.hidden,
-          capacitySymbol: CAPACITY_SYMBOL,
-        });
-        targetOutputs = targetOpened.graph.outputs;
-        softInputs = targetOpened.graph.inputs.some((input) => input.name === SOFT_EMBEDS);
         const gpu = await acquireGpu();
         destroy = () => gpu.destroy();
-        // The line's one seat runs the reference summation order (session {}).
-        const lender = await targetOpened.createSession(gpu, {});
-        target = lender;
-        drafterSession = await drafterOpened.createSession(gpu, {
-          sharedWeights: Object.fromEntries(
-            Object.keys(admitted.sharedWeights).map((borrower) => [
-              borrower,
-              lender.exportWeight(admitted.sharedWeights[borrower]),
-            ]),
-          ),
+        pair = await openDraftPair({
+          gpu,
+          target: {
+            graph: targetOpened.graph,
+            createContainerSession: targetOpened.createSession,
+            container: targetOpened.opened,
+          },
+          drafter: {
+            graph: drafterOpened.graph,
+            createContainerSession: drafterOpened.createSession,
+          },
+          config: configOf(model),
+          // The line's one seat runs the reference summation order (session {}).
+          session: {},
+          where: "test",
         });
-        drafter = {
-          session: drafterSession,
-          graph: drafterOpened.graph,
-          outputs: admitted.outputs,
-          rope: config.rope,
-          hiddenSize: admitted.hiddenSize,
-        };
+        // The pair reads these from the graphs; the model's known shape pins them.
+        assertEquals(pair.hiddenSize, shape.hidden, "the hidden width the drafter takes");
+        assertEquals(pair.capacitySymbol, CAPACITY_SYMBOL, "the capacity symbol");
+        assertEquals(pair.ple !== undefined, shape.ple, "per-layer inputs");
+        if (shape.ple)
+          assertEquals(pair.vocabSize, VOCAB, "the vocabulary the PLE is checked against");
       });
 
       afterAll(async () => {
         try {
-          // MUST: the borrower first (the lender refuses while its table is lent out).
-          await drafterSession?.dispose();
-          await target?.dispose();
-          destroy?.();
+          // The drafter Session first (the target refuses while its table is lent out), then the
+          // target and the PLE's resident blocks.
+          await pair?.dispose();
         } finally {
-          ple?.dispose();
+          destroy?.();
         }
       });
 
-      /** One target run; returns the selected row's hidden. */
-      const runTarget = async (
-        context: GenerationContext,
-        ids: Int32Array<ArrayBuffer>,
-        positions: Int32Array<ArrayBuffer>,
-        queryLength: number,
-      ): Promise<Float32Array<ArrayBuffer>> => {
-        assert(target !== undefined, "the target is not open");
-        const inputs: Record<string, Tensor> = {
-          [INPUT_IDS]: { dtype: "i32", shape: [1, ids.length], data: ids },
-          ...ropeInputs(config.rope, positions),
-          [LAST_ROW]: { dtype: "i32", shape: [1], data: Int32Array.of(queryLength - 1) },
-        };
-        if (ple !== undefined) inputs[PER_LAYER_INPUTS] = await ple.gather([...ids]);
-        // A graph with soft inputs takes them on every run: these rows hold no image.
-        if (softInputs) {
-          inputs[SOFT_EMBEDS] = {
-            dtype: "f32",
-            shape: [1, ids.length, shape.hidden],
-            data: new Float32Array(ids.length * shape.hidden),
-          };
-          inputs[SOFT_MASK] = {
-            dtype: "bool",
-            shape: [1, ids.length, 1],
-            data: new Uint32Array(ids.length),
-          };
-        }
-        const outputs = await target.run(inputs, undefined, { context, queryLength });
-        return f32Of(outputs[targetOutputs[1]], "hidden");
-      };
-
       for (const name of DRAFTER_CASES) {
         it(`⑤ ${name}: 200 cycles × 3 steps against the golden`, async () => {
-          assert(target !== undefined && drafter !== undefined, "the pair is not open");
-          const golden = await readDrafterGolden(root, name);
-          const chunkLength = config.chunkLength;
-          const capacity = Math.max(chunkLength, golden.prompt.length + golden.cycles);
-          const started = performance.now();
-          const context = await target.createGenerationContext({
-            bindings: { [CAPACITY_SYMBOL]: capacity },
-            chunkLength,
-          });
-          const borrowed = await openDrafterContext(drafter, context);
-          const perStep = Array.from({ length: GEMMA4_DRAFT_STEPS }, () => 0);
-          const distinct = new Set<number>();
-          // The floor of distinct drafts (a stuck drafter exit emits a handful of ids and could
-          // still match a degenerate continuation): 32, or the torch drafter's own count when its
-          // golden repeats itself — 12B's short-en continuation cycles through 14 ids and its
-          // torch drafts hold 21, so 32 would reject the reference itself.
-          const distinctFloor = Math.min(32, new Set(golden.draft).size);
-          try {
-            let hidden!: Float32Array<ArrayBuffer>;
-            for (const chunk of planPrefillChunks(golden.prompt.length, chunkLength)) {
-              const ids = new Int32Array(new ArrayBuffer(chunkLength * 4));
-              const positions = new Int32Array(new ArrayBuffer(chunkLength * 4));
-              for (let row = 0; row < chunk.queryLength; row += 1) {
-                ids[row] = golden.prompt[chunk.position + row];
-                positions[row] = chunk.position + row;
-              }
-              hidden = await runTarget(context, ids, positions, chunk.queryLength);
-            }
-            for (let cycle = 0; cycle < golden.cycles; cycle += 1) {
-              const position = golden.prompt.length + cycle;
-              if (cycle > 0) {
-                hidden = await runTarget(
-                  context,
-                  Int32Array.of(golden.tokens[cycle - 1]),
-                  Int32Array.of(position - 1),
-                  1,
-                );
-              }
-              const draft = await draftOnce(drafter, borrowed, {
-                token: golden.tokens[cycle],
-                hidden,
-                position,
-              });
-              for (let step = 0; step < GEMMA4_DRAFT_STEPS; step += 1) {
-                distinct.add(draft[step]);
-                if (draft[step] === golden.draft[cycle * GEMMA4_DRAFT_STEPS + step]) {
-                  perStep[step] += 1;
-                }
-              }
-            }
-          } finally {
-            await borrowed.dispose();
-            await context.dispose();
-          }
-          assert(
-            distinct.size >= distinctFloor,
-            `${name}: only ${distinct.size} distinct draft tokens (floor ${distinctFloor})`,
+          assert(pair !== undefined, "the pair is not open");
+          const golden = parseDrafterGolden(
+            await readFile(new URL(drafterGoldenPath(model, name), TEST_ASSETS_ROOT)),
+            name,
           );
-          const total = perStep.reduce((sum, value) => sum + value, 0);
-          counts.push({ perStep, total, cycles: golden.cycles });
+          const result = await runDraftCase(pair, golden);
+          // A stuck drafter exit emits a handful of ids and could still match a degenerate
+          // continuation: 32 distinct drafts, or the torch drafter's own count where its golden
+          // repeats itself (12B's short-en).
+          assert(
+            distinctHolds(result),
+            `${name}: only ${result.distinct} distinct draft tokens (floor ${result.distinctFloor})`,
+          );
+          counts.push(result);
           console.log(
-            `[e2e] gemma4-qat ${model} drafter ${name}: T=${golden.prompt.length} /` +
-              ` match ${total}/${golden.cycles * GEMMA4_DRAFT_STEPS} (per step ${perStep
-                .map((hit) => `${((hit / golden.cycles) * 100).toFixed(1)}%`)
-                .join(" / ")}) / ${(performance.now() - started).toFixed(0)} ms`,
+            `[e2e] gemma4-qat ${model} drafter ${name}: T=${result.promptLength} /` +
+              ` match ${result.total}/${result.drafts} (per step ${result.perStep
+                .map((hit) => `${((hit / result.cycles) * 100).toFixed(1)}%`)
+                .join(" / ")}) / ${result.milliseconds.toFixed(0)} ms`,
           );
         });
       }
 
       it("⑤ the three cases together reach the floor", () => {
         assertEquals(counts.length, DRAFTER_CASES.length, "cases matched");
-        const matched = counts.reduce((sum, entry) => sum + entry.total, 0);
-        const drafts = counts.reduce((sum, entry) => sum + entry.cycles * GEMMA4_DRAFT_STEPS, 0);
-        const rate = matched / drafts;
+        const { matched, drafts, rate, rateHolds } = judgeDraftParity(counts);
         console.log(
           `[e2e] gemma4-qat ${model} drafter total: ${matched}/${drafts} =` +
             ` ${(rate * 100).toFixed(2)}%`,
         );
         assert(
-          rate >= MATCH_FLOOR,
+          rateHolds,
           `${model}: draft match ${(rate * 100).toFixed(2)}% under the ${MATCH_FLOOR * 100}% floor` +
             ` (per case ${counts
               .map((entry, index) => `${DRAFTER_CASES[index]} ${entry.perStep.join(",")}`)

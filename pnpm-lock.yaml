@@ -467,6 +467,9 @@ importers:
       '@karume/candidate-rules':
         specifier: workspace:*
         version: link:../candidate-rules
+      '@karume/gemma4-drafter-check':
+        specifier: workspace:*
+        version: link:../gemma4-drafter-check
       '@karume/hub':
         specifier: workspace:*
         version: link:../hub
