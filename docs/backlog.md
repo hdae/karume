@@ -501,8 +501,11 @@ maintainer's ruling of 2026-11-06).
     and the text embeddings come out different). SBV2's containers differ from the published ones in part 1 alone
     (the descriptor gained `provenance.upstreamRevision`), Wan2.2's in nothing but the manifest's `generator` and
     the revision of `karume-umt5-xxl` it references; Wan2.2 keeps the published `text_embeds.safetensors` (a
-    rebuilt file has the same tensors and other metadata, and its sha256 is tied to the torch references). The local
-    mirror `models/karume-sbv2-jvnv` holds the rebuild; neither is uploaded (the maintainer's approval). The release's uploads sent
+    rebuilt file has the same tensors and other metadata, and its sha256 is tied to the torch references). Both were
+    uploaded on 2026-12-03 on the maintainer's approval (`karume-sbv2-jvnv` main `a15d90af…`: the 26 first parts,
+    the card and the manifest; `karume-wan2.2` main `ae022e53…`: the card and the manifest; each main equals its
+    local mirror file for file). Left: the two entries of the packages' pins, which still name the commits of
+    0.25.0 (the bytes a preset loads are the same but for the descriptors' added provenance field). The release's uploads sent
     manifests and cards only, so no weight part moved and there is no fragmentation to record; the published smoke
     passed on Node and on Deno (19 manifests and SBV2's `fromPretrained`). `karume-depth-anything-v2`'s line on Base and Large now cites the `license` of the
     model cards of `Depth-Anything-V2-Base-hf` and `-Large-hf`, each pinned at the commit read (the maintainer's
