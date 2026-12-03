@@ -75,8 +75,14 @@ maintainer's ruling of 2026-11-06).
      states. With f16 states on the RTX 3080 Ti (Node), 12B matched 1798 of 1800 and E2B 1800 of 1800, so f16
      states alone move drafts, by less than 26B's 21. 12B with f16 states in Chrome on the RTX 5070 Ti matched the
      same 1798 of 1800, case for case (600 / 598 / 600), so the other backend (D3D12, the Blackwell table) moves
-     no draft of 12B, and 26B's gap reads as f16 states on that model. Not ruled out: a difference on the paths
-     only 26B runs (the grouped `expert_linear`). Left: 26B with f32 states on a card that holds it.
+     no draft of 12B. 26B then ran there with f32 states, the e2e's configuration (2026-12-03, 288 s, at the edge
+     of the card's memory): 1780 of 1800, 98.89%, under the floor as well (600 / 584 / 596; per step 98.5% / 97.0%
+     / 96.5% on `readme-recipes`), so the gap is not the f16 states — it is 26B's own, and **open**: the first
+     draft step already misses, which points at the hidden state the target hands over or at the drafter's first
+     step rather than at drift between steps. Not separated: the paths only 26B runs (the experts' routing and the
+     grouped `expert_linear`), the backend on those paths, and how the golden's target was run. The record holds
+     counts only; the next step is the misses themselves (cycle, step, both tokens), which the entry does not
+     record yet.
    - 26B's vision: in the `later` item "Vision on E2B / E4B" (the maintainer's ruling of 2026-11-27);
    - the grouped `expert_linear` in a chat's decode in Chrome on the RTX 5070 Ti (its `kernel-check` identity passed
      there on 2026-11-19);
