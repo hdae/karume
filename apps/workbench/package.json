@@ -16,6 +16,7 @@
     "@karume/candidate-rules": "workspace:*",
     "@karume/convert": "workspace:*",
     "@karume/gemma4-app-support": "workspace:*",
+    "@karume/gemma4-drafter-check": "workspace:*",
     "@karume/hub": "workspace:*",
     "@karume/kernel-checks": "workspace:*",
     "@karume/local-distributions": "workspace:*",

@@ -1,0 +1,183 @@
+/**
+ * The request, the reference quant, the `data` and the summary of the Gemma 4 draft-parity check
+ * (`gemma4-draft-parity`): the q4_0 QAT line's MTP drafter, teacher-forced along the torch drafter's
+ * golden continuation, against the torch drafter's drafts — the counts, the floors and the verdict
+ * of `@karume/gemma4-drafter-check`, the code case ⑤ of the QAT mirror e2e runs. Pure, so `vp test`
+ * covers it.
+ *
+ * SPEC: docs/spec/workbench.md#the-gemma-4-draft-paritys-record
+ */
+
+import type { Manifest } from "@karume/hub";
+import {
+  DRAFTER_CASES,
+  type DraftCaseCounts,
+  type DrafterCase,
+  distinctHolds,
+  judgeDraftParity,
+  MATCH_FLOOR,
+} from "@karume/gemma4-drafter-check";
+import type { MountName } from "@karume/local-distributions/mounts";
+import type { SessionOptions } from "@karume/runtime";
+import type { EntryResult } from "@karume/sweep-app-support/record";
+
+import type { DistributionFacts, TestAssetFacts } from "../entry.ts";
+import { MODELS_VERSION } from "../session-ab/data.ts";
+
+/** The format of the entry's `data`. */
+export const DRAFT_PARITY_FORMAT = "karume-gemma4-draft-parity/1";
+
+/** The mount of the q4_0 QAT line, whose models carry the MTP drafters. */
+export const MOUNT = "gemma4-qat" satisfies MountName;
+
+/** The models the entry reads, the default first (26B A4B: the one a 12 GB GPU cannot hold). */
+export const MODELS = ["26b", "12b", "e4b", "e2b"] as const;
+export type DraftParityModel = (typeof MODELS)[number];
+
+/** How the target's full state slots are stored: f32 (the e2e's) or f16 (a 16 GB card may need it). */
+export const FULL_STATE_STORAGES = ["f32", "f16"] as const;
+export type FullStateStorage = (typeof FULL_STATE_STORAGES)[number];
+
+/** The manifest's roles of the two containers the check opens. */
+export const TARGET_ROLE = "model";
+export const DRAFTER_ROLE = "drafter";
+
+/**
+ * The model's reference quant: the manifest's default quant, which must declare an empty session
+ * (the reference summation order the e2e runs) and both roles. Anything else is an error that names
+ * the manifest (`manifestPath`).
+ */
+export const referenceQuant = (manifest: Manifest, model: string, manifestPath: string): string => {
+  const entry = Object.hasOwn(manifest.models, model) ? manifest.models[model] : undefined;
+  if (entry === undefined) throw new Error(`${manifestPath} has no model '${model}'`);
+  const name = entry.defaultQuant;
+  const quant = Object.hasOwn(entry.quants, name) ? entry.quants[name] : undefined;
+  if (quant === undefined) {
+    throw new Error(`${manifestPath}: ${model}'s default quant '${name}' is not declared`);
+  }
+  if (Object.keys(quant.session).length > 0) {
+    throw new Error(
+      `${manifestPath}: ${model}'s default quant '${name}' declares the session ${JSON.stringify(quant.session)} — the draft-parity check runs the reference quant, whose session is empty`,
+    );
+  }
+  for (const role of [TARGET_ROLE, DRAFTER_ROLE]) {
+    if (!Object.hasOwn(quant.weights, role)) {
+      throw new Error(
+        `${manifestPath}: ${model}'s default quant '${name}' names no '${role}' weights`,
+      );
+    }
+  }
+  return name;
+};
+
+/** The options both Sessions are built with (the drafter's add the borrowed table). */
+export const sessionOptionsOf = (storage: FullStateStorage): SessionOptions =>
+  storage === "f16" ? { fullStateStorage: "f16" } : {};
+
+/** What one run checks. */
+export type DraftParityRequest = {
+  readonly mount: typeof MOUNT;
+  readonly model: DraftParityModel;
+  /** The reference quant (the manifest's default). */
+  readonly quant: string;
+  /** The cases, in the order they ran. */
+  readonly cases: readonly DrafterCase[];
+  readonly fullStateStorage: FullStateStorage;
+  /** The target Session's options (the drafter's add the borrowed table). */
+  readonly session: SessionOptions;
+};
+
+/** Whether a request is the e2e's configuration: all three cases, f32 full states. */
+export const isE2eConfiguration = (request: DraftParityRequest): boolean =>
+  request.fullStateStorage === "f32" && DRAFTER_CASES.every((name) => request.cases.includes(name));
+
+/** A golden as the record carries it: the test-asset file's facts and the sha256 of its bytes. */
+export type GoldenFacts = TestAssetFacts & { readonly sha256: string };
+
+/** One case in the data. */
+export type DraftParityCase = DraftCaseCounts & {
+  readonly name: DrafterCase;
+  readonly golden: GoldenFacts;
+  /** Whether the drafts reach the case's distinct floor. */
+  readonly distinctHolds: boolean;
+};
+
+/** The `data` of a run. */
+export type DraftParityData = {
+  readonly format: typeof DRAFT_PARITY_FORMAT;
+  readonly request: DraftParityRequest;
+  /** Whether the run is the e2e's configuration (all three cases, f32 full states). */
+  readonly e2eConfiguration: boolean;
+  readonly distribution: DistributionFacts;
+  /** The sha256 of each container's part 0 (its two documents name every block's sha256). */
+  readonly containers: { readonly model: string; readonly drafter: string };
+  readonly modelsVersion: string;
+  readonly cases: readonly DraftParityCase[];
+  /** The cases together. */
+  readonly total: {
+    readonly matched: number;
+    readonly drafts: number;
+    readonly rate: number;
+    readonly floor: number;
+  };
+};
+
+/** The data of a finished run. */
+export const draftParityData = (input: {
+  readonly request: DraftParityRequest;
+  readonly distribution: DistributionFacts;
+  readonly containers: DraftParityData["containers"];
+  readonly cases: readonly (DraftCaseCounts & {
+    readonly name: DrafterCase;
+    readonly golden: GoldenFacts;
+  })[];
+}): DraftParityData => {
+  const { matched, drafts, rate } = judgeDraftParity(input.cases);
+  return {
+    format: DRAFT_PARITY_FORMAT,
+    request: input.request,
+    e2eConfiguration: isE2eConfiguration(input.request),
+    distribution: input.distribution,
+    containers: input.containers,
+    modelsVersion: MODELS_VERSION,
+    cases: input.cases.map((counts) => ({ ...counts, distinctHolds: distinctHolds(counts) })),
+    total: { matched, drafts, rate, floor: MATCH_FLOOR },
+  };
+};
+
+const percent = (value: number, digits: number): string => `${(value * 100).toFixed(digits)}%`;
+
+const firstLine = (data: DraftParityData): string => {
+  const { request } = data;
+  const what = `${request.model} / ${request.quant}`;
+  const shape = `${request.cases.length} of ${DRAFTER_CASES.length} cases, ${request.fullStateStorage} full states`;
+  const which = data.e2eConfiguration ? "the e2e's configuration" : "not the e2e's configuration";
+  return `${what}: ${which} (${shape}) — drafts against the torch drafter's goldens, floor ${percent(MATCH_FLOOR, 0)}`;
+};
+
+const caseLine = (result: DraftParityCase): string =>
+  `${result.name}: T=${result.promptLength} · capacity ${result.capacity} · match ${result.total}/${result.drafts}` +
+  ` (per step ${result.perStep.map((hits) => percent(hits / result.cycles, 1)).join(" / ")})` +
+  ` · distinct ${result.distinct} (floor ${result.distinctFloor}${result.distinctHolds ? "" : ", under it"})` +
+  ` · ${result.milliseconds.toFixed(0)} ms`;
+
+/** The result of a run: `pass` when the judgement holds over the cases that ran. */
+export const draftParityResult = (data: DraftParityData): EntryResult => {
+  const judgement = judgeDraftParity(data.cases);
+  const { matched, drafts, rate } = data.total;
+  const reasons = [
+    ...(judgement.rateHolds ? [] : [`under the ${percent(MATCH_FLOOR, 0)} floor`]),
+    ...judgement.distinctShort.map(
+      (index) => `${data.cases[index]?.name ?? index} under its distinct floor`,
+    ),
+  ];
+  return {
+    verdict: judgement.holds ? "pass" : "fail",
+    summary: [
+      firstLine(data),
+      ...data.cases.map(caseLine),
+      `total: ${matched}/${drafts} = ${percent(rate, 2)} · ${judgement.holds ? "pass" : `fail (${reasons.join("; ")})`}`,
+    ],
+    data,
+  };
+};

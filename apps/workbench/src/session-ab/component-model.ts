@@ -4,7 +4,7 @@
  * `fromPretrained` takes for its components (manifest → selection → part 0 → `openContainer` →
  * `prepareContainer`, then the weight parts into the hub's cache before a Session reads them), so
  * every arm builds its Sessions from one prepared model. Opening builds no Session and holds no GPU
- * memory.
+ * memory. The draft-parity entry opens the Gemma 4 target and drafter the same way.
  */
 
 import {
@@ -14,13 +14,20 @@ import {
   prefetchAssets,
   resolveSelection,
 } from "@karume/hub";
-import { openContainer, type PreparedModel, prepareContainer } from "@karume/runtime";
+import {
+  type OpenedContainer,
+  openContainer,
+  type PreparedModel,
+  prepareContainer,
+} from "@karume/runtime";
 
 import { sha256Hex } from "../sha256.ts";
 
 /** The prepared component every arm builds its Sessions from, and its container's identity. */
 export type ComponentModel = {
   readonly prepared: PreparedModel;
+  /** The opened container (its assets: the Gemma 4 target's PLE). */
+  readonly opened: OpenedContainer;
   /** sha256 of the container's part 0 (its two documents name every block's sha256). */
   readonly part0Sha256: string;
 };
@@ -60,5 +67,5 @@ export const openComponentModel = async (
   const parts = weights.filter((part) => part.size > 0);
   if (parts.length > 0) await prefetchAssets(loaded, parts, { signal, onProgress });
   signal.throwIfAborted();
-  return { prepared, part0Sha256 };
+  return { prepared, opened, part0Sha256 };
 };

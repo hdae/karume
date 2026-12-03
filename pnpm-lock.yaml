@@ -409,6 +409,9 @@ importers:
       '@karume/gemma4-app-support':
         specifier: workspace:*
         version: link:../../packages/gemma4-app-support
+      '@karume/gemma4-drafter-check':
+        specifier: workspace:*
+        version: link:../../packages/gemma4-drafter-check
       '@karume/hub':
         specifier: workspace:*
         version: link:../../packages/hub

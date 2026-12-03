@@ -24,6 +24,14 @@ measurements in `docs/research/`.
   abs per case, measured with no band, and the verdict is `pass` when `i8-a8` repeats itself bit for bit, differs from
   the reference, stays finite and its `dit` runs take the integer dot-product route while the reference's do not.
   Parameters: `model` (`v4.1-small`, `v4-large` or `v4.1-small-mf`) and `case`.
+- The workbench's `gemma4-draft-parity` entry runs the draft-parity check of the q4_0 QAT line's MTP drafter — its
+  drafts, teacher-forced along the golden continuation, against the torch drafter's goldens — on the host's device,
+  so 26B A4B, which the development machine's 12 GB GPU cannot hold, can be checked in Chrome on a GPU that holds it.
+  The check is one implementation, the private package `@karume/gemma4-drafter-check`, which the QAT mirror e2e runs
+  too. The verdict is `pass` when the drafts of the cases together match in at least 99% of the positions and no
+  case's drafts are stuck. Parameters: `model` (`26b`, `12b`, `e4b` or `e2b`), `cases`, `fullStateStorage` (`f32`,
+  the e2e's, or `f16`) and `source`. The goldens are read from the fetched test-asset root, which a local entry can
+  now read as it reads `inputs/` (the dev server's `/test-assets/` route in a browser).
 
 ## [0.25.0] - 2026-12-01
 
