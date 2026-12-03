@@ -68,7 +68,14 @@ maintainer's ruling of 2026-11-06).
      (`e2e_gemma4_qat_mirror_test.ts` ⑤, opt-in upstream parity), which is held on the 12 GB RTX 3080 Ti with its
      reason stated. The same check is the workbench entry `gemma4-draft-parity` since 2026-12-03
      (`@karume/gemma4-drafter-check`, shared with that e2e case; its Node runs of 12B and E2B on the RTX 3080 Ti
-     matched 1800 of 1800 drafts). Left: that entry for 26B in Chrome on the RTX 5070 Ti.
+     matched 1800 of 1800 drafts). 26B ran in Chrome on the RTX 5070 Ti on 2026-12-03 with f16 full states, the
+     only form that fits its 16 GB (the f32 run was cancelled): 1779 of 1800 drafts, 98.83%, under the 99% floor,
+     the same count in two runs (600 / 586 / 593 per case, the misses growing with the draft step: 2 / 5 / 7 and
+     0 / 3 / 4), every distinct floor held. This is not the e2e's configuration, whose floor was set with f32
+     states. With f16 states on the RTX 3080 Ti (Node), 12B matched 1798 of 1800 and E2B 1800 of 1800, so f16
+     states alone move drafts, by less than 26B's 21. Not separated: how much of 26B's gap is f16 states on that
+     model and how much the other backend (D3D12, the Blackwell table). Left: 12B with f16 states in Chrome on the
+     RTX 5070 Ti (the backend's share), and 26B with f32 states on a card that holds it.
    - 26B's vision: in the `later` item "Vision on E2B / E4B" (the maintainer's ruling of 2026-11-27);
    - the grouped `expert_linear` in a chat's decode in Chrome on the RTX 5070 Ti (its `kernel-check` identity passed
      there on 2026-11-19);
