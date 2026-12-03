@@ -203,6 +203,40 @@ class TestExportProvenance:
         )
         assert record["sym_max"] == 256
 
+    def test_it_records_the_cpu_kernel_pin(self, tmp_path):
+        """The record carries the CPU kernel pin the run computed with (`_shared.cpu_pin`)."""
+        from _shared import cpu_pin
+
+        export_deberta._write_export_provenance(
+            "sbv2-22layer", export_deberta.SYM_MAX, tmp_path, cpu_kernels=cpu_pin.pin_record()
+        )
+
+        record = json.loads(
+            (tmp_path / export_deberta.EXPORT_PROVENANCE_FILE).read_text(encoding="utf-8")
+        )
+        assert record["cpu_pin"] == cpu_pin.pin_record()
+
+    def test_the_distribution_still_accepts_a_record_with_the_pin(self, tmp_path):
+        """The reader compares only `target` / `sym_max` — the added field does not reject the
+        series."""
+        from _shared import cpu_pin
+        from sbv2.distribution import (
+            SBV2_SYM_EXPECTATIONS,
+            SBV2_TEXT_ENCODER_VARIANT,
+            assert_sym_provenance,
+        )
+
+        role, expectation = next(
+            (role, expectation)
+            for role, expectation in SBV2_SYM_EXPECTATIONS.items()
+            if expectation.target == SBV2_TEXT_ENCODER_VARIANT
+        )
+        export_deberta._write_export_provenance(
+            expectation.target, expectation.sym_max, tmp_path, cpu_kernels=cpu_pin.pin_record()
+        )
+
+        assert_sym_provenance(role, tmp_path / export_deberta.MODEL_FILE, expectation)
+
     def test_the_default_symbolic_maximum_agrees_with_the_distribution_declaration(self):
         """The script's default and the distribution's `maxTokens` are the same number (the premise
         for the record to be able to claim the default)."""
@@ -243,6 +277,28 @@ class TestActQuantCli:
 
         assert [call["dtype"] for call in calls] == ["i8"]
         assert calls[0]["act_quant"] is True
+
+
+class TestCpuKernelPin:
+    def test_a_run_without_the_pin_fails_before_loading_the_model(self, monkeypatch, tmp_path):
+        """The written values depend on the CPU kernels — every `--dtype` refuses to run off the
+        pin, and nothing is loaded or written."""
+        from _shared import cpu_pin
+
+        for name in cpu_pin.PIN_ENVIRONMENT:
+            monkeypatch.delenv(name, raising=False)
+
+        def load(*_args, **_kwargs):
+            raise AssertionError("the model was loaded without the pin")
+
+        monkeypatch.setattr(export_deberta, "load_model", load)
+
+        for dtype in export_deberta.WEIGHT_DTYPES:
+            with pytest.raises(cpu_pin.CpuPinError, match="ATEN_CPU_CAPABILITY"):
+                export_deberta.export_variant(
+                    export_deberta.MODEL_ID, 2, tmp_path / dtype, dtype=dtype
+                )
+        assert list(tmp_path.iterdir()) == []
 
 
 class TestMirrorIoPrefix:

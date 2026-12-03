@@ -55,6 +55,15 @@ work (small).
     uv run --group wan --inexact python -m wan.text_embeds --fetch   # fetch umT5 and the tokenizer
     uv run --group wan --inexact python -m wan.text_embeds           # write the asset
 
+## The CPU kernel pin (`_shared.cpu_pin`)
+
+The bf16 values depend on the CPU kernels torch picks (the AVX2 and AVX-512 `avx512_bf16` kernels
+differ). Writing the asset therefore computes on the AVX2 kernels with 6 threads (the conditions of
+the published asset): `python -m wan.text_embeds` re-executes itself with the pin in its
+environment, a write without it fails before loading umT5, and the metadata records it (`cpu_pin`).
+This rests on torch's implementation behaviour, so a torch upgrade must re-check that a rebuild
+reproduces the published values.
+
 MUST: diffusers / transformers / ftfy are imported inside functions (the `wan` group is not part of
 the default sync — `tests/test_optional_group_imports.py`).
 """
@@ -75,6 +84,7 @@ import torch
 from safetensors import safe_open
 from safetensors.torch import save_file
 
+from _shared import cpu_pin
 from _shared.paths import SERIES_ROOT
 from wan.pipeline_ref import MAX_SEQUENCE_LENGTH, TEXT_DIM
 from wan.prompts import FIXED_PROMPTS, FixedPrompt
@@ -222,7 +232,11 @@ def asset_metadata(
     model: str,
     versions: Mapping[str, str],
 ) -> dict[str, Any]:
-    """The asset's metadata (the shape before it is dumped to JSON)."""
+    """The asset's metadata (the shape before it is dumped to JSON).
+
+    `cpu_pin` is the CPU kernel pin {@link generate} computes under (it asserts the pin before
+    loading umT5).
+    """
     source = SOURCES[model]
     return {
         "source": {"repo": source.repo, "revision": source.revision},
@@ -235,6 +249,7 @@ def asset_metadata(
         "tokenizer": {"max_length": MAX_SEQUENCE_LENGTH, "padding": "max_length"},
         "normalizer": "diffusers.pipelines.wan.pipeline_wan.prompt_clean (ftfy.fix_text applied)",
         "versions": dict(versions),
+        "cpu_pin": cpu_pin.pin_record(),
         "prompts": [
             {
                 "name": prompt.name,
@@ -305,7 +320,12 @@ def _peak_rss_gib() -> float:
 
 
 def generate(model: str, out: Path) -> dict[str, Any]:
-    """Embed all the fixed prompts, write the asset, and return a summary."""
+    """Embed all the fixed prompts, write the asset, and return a summary.
+
+    MUST: the CPU kernel pin is in effect before umT5 is loaded ({@link _shared.cpu_pin} — the bf16
+    values depend on the CPU kernels).
+    """
+    cpu_pin.assert_pin("wan.text_embeds")
     started = time.perf_counter()
     tokenizer, encoder = load_text_encoder(model)
     loaded = time.perf_counter()
@@ -365,4 +385,5 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    cpu_pin.reexec_with_pin()
     sys.exit(main())

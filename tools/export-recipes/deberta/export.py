@@ -54,6 +54,16 @@ hooks** MUST — writing `io.<case>` with the hooks attached contaminates the ex
 w8 (f32 compute) E2E with activation quantization, and only the detection power disappears while
 everything stays green. The prefix is separate so that the enumeration on the Deno side
 (startsWith `io.`) does not mistake the mirror for a plain case.
+
+## The CPU kernel pin (`_shared.cpu_pin`)
+
+The values written depend on the CPU kernels torch picks: GPTQ amplifies last-bit f32 differences
+of the calibration forward, so about a quarter of the i4 codes change between AVX2 and AVX-512 and
+with the thread count. Every run therefore computes on the AVX2 kernels with 6 threads (the
+conditions of the published series): `python -m deberta.export` re-executes itself with the pin in
+its environment, a run without it fails before writing, and `export_provenance.json` records it.
+This rests on torch's implementation behaviour, so a torch upgrade must re-check that a rebuild
+reproduces the published values.
 """
 
 from __future__ import annotations
@@ -70,6 +80,7 @@ from safetensors.torch import save_file
 from torch import nn
 from torch.export import Dim
 
+from _shared import cpu_pin
 from _shared.paths import SERIES_ROOT
 from karume.act_quant import attach_act_quant, detach_act_quant
 from karume.artifacts import staged_publication
@@ -634,7 +645,9 @@ def _fake_quant(
     return {**int8.scales, **int4_scales}, dict.fromkeys(int4_scales, "i4")
 
 
-def _write_export_provenance(target: str, sym_max: int, out_dir: Path) -> None:
+def _write_export_provenance(
+    target: str, sym_max: int, out_dir: Path, *, cpu_kernels: Mapping[str, Any] | None = None
+) -> None:
     """Record in the series **which symbolic-dimension bound** this variant was baked with.
 
     `--sym-max` is a research knob that accepts any value, and the value given becomes the `Dim`
@@ -658,8 +671,14 @@ def _write_export_provenance(target: str, sym_max: int, out_dir: Path) -> None:
     `staged_publication`) — the swap into place happens once, so a pair of a new container and an
     old record cannot arise (the same discipline as `_staged_target` in `sbv2/export.py`;
     `tests/test_staged_publication.py` enforces mechanically via the AST that it stays inside).
+
+    `cpu_kernels` is the CPU kernel pin the run computed with ({@link _shared.cpu_pin.pin_record}
+    — {@link export_variant} always passes it); it is recorded under `cpu_pin`. The distribution
+    side does not compare it.
     """
-    record = {"target": target, "sym_max": sym_max}
+    record: dict[str, Any] = {"target": target, "sym_max": sym_max}
+    if cpu_kernels is not None:
+        record["cpu_pin"] = dict(cpu_kernels)
     (out_dir / EXPORT_PROVENANCE_FILE).write_text(
         json.dumps(record, indent=1, ensure_ascii=False) + "\n", encoding="utf-8"
     )
@@ -691,7 +710,12 @@ def export_variant(
     {@link karume.artifacts.staged_publication}). The provenance record
     ({@link _write_export_provenance}) is written into the same staging directory just before
     leaving it.
+
+    MUST: the CPU kernel pin is in effect before anything is computed ({@link _shared.cpu_pin} —
+    the written values depend on the CPU kernels); without it the run fails before loading the
+    model.
     """
+    cpu_pin.assert_pin("deberta.export")
     from transformers import AutoTokenizer
 
     # MUST: the replacement comes before the goldens are taken (the docstring of `deberta.patch`)
@@ -749,7 +773,7 @@ def export_variant(
         attached = 0
         if act_quant:
             mirror, attached = _write_mirror_io(wrapper, graph, cases, staged)
-        _write_export_provenance(out_dir.name, sym_max, staged)
+        _write_export_provenance(out_dir.name, sym_max, staged, cpu_kernels=cpu_pin.pin_record())
 
     model_bytes = sum(p.stat().st_size for p in container_parts(out_dir / MODEL_FILE))
     return {
@@ -834,4 +858,5 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
+    cpu_pin.reexec_with_pin()
     main()

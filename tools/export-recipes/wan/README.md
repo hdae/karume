@@ -347,11 +347,18 @@ uv run --group wan --inexact python -m wan.text_embeds           # → outputs/s
 
 One tensor per prompt (`F32 [L_valid, 4096]`). The metadata is a **single key**
 (`karume.wan.text_embeds`) holding sorted-key JSON: source repo / revision, encoder dtype, library
-versions, and per prompt the original text, the normalized text, the token count and the source URL
+versions, the CPU kernel pin (`cpu_pin`), and per prompt the original text, the normalized text, the token count and the source URL
 (pinned to a commit). A single key keeps the file byte-identical across runs: safetensors writes the
 metadata map in a per-process order, so several keys give a different header each run. ftfy turns
 the full-width commas of the negative prompt into ASCII commas, which is why the normalized text is
 recorded.
+
+The bf16 values depend on the CPU kernels torch picks (the AVX2 and AVX-512 bf16 kernels differ), so
+writing the asset always computes on the AVX2 kernels with 6 threads, the conditions of the
+published asset (`_shared/cpu_pin.py`): `python -m wan.text_embeds` re-executes itself with
+`ATEN_CPU_CAPABILITY=avx2`, `MKL_ENABLE_INSTRUCTIONS=AVX2` and `ONEDNN_MAX_CPU_ISA=AVX2`, and a write
+without them fails. This rests on torch's implementation behaviour, so a torch upgrade must re-check
+that a rebuild reproduces the published bytes.
 
 Measured on 2026-10-02 (6-core desktop CPU): about 2.2–2.5 minutes per prompt, 9–10 minutes in all,
 5,280,288 bytes, and the second run wrote the same bytes. Peak anonymous memory is 11.4 GiB; with

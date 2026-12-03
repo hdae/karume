@@ -165,6 +165,46 @@ class TestAssetFormat:
             text_embeds.write_asset(tmp_path / text_embeds.ASSET_NAME, embeds, metadata)
         assert not (tmp_path / text_embeds.ASSET_NAME).exists()
 
+    def test_the_metadata_records_the_cpu_kernel_pin(self, tmp_path: Path):
+        """The bf16 values depend on the CPU kernels — the asset carries the pin it was made
+        under."""
+        from _shared import cpu_pin
+
+        embeds, metadata = _fake_asset(FAKE_ROWS)
+        path = tmp_path / text_embeds.ASSET_NAME
+
+        text_embeds.write_asset(path, embeds, metadata)
+        _, meta = text_embeds.read_asset(path)
+
+        assert meta["cpu_pin"] == cpu_pin.pin_record()
+
+    def test_a_write_without_the_pin_fails_before_loading_umt5(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        from _shared import cpu_pin
+
+        for name in cpu_pin.PIN_ENVIRONMENT:
+            monkeypatch.delenv(name, raising=False)
+
+        def load(*_args, **_kwargs):
+            raise AssertionError("umT5 was loaded without the pin")
+
+        monkeypatch.setattr(text_embeds, "load_text_encoder", load)
+
+        with pytest.raises(cpu_pin.CpuPinError, match="ATEN_CPU_CAPABILITY"):
+            text_embeds.generate(DEFAULT_MODEL, tmp_path)
+        assert list(tmp_path.iterdir()) == []
+
+    def test_fetching_does_not_need_the_pin(self, monkeypatch: pytest.MonkeyPatch):
+        """`--fetch` computes nothing, so it runs off the pin."""
+        from _shared import cpu_pin
+
+        for name in cpu_pin.PIN_ENVIRONMENT:
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(text_embeds, "text_snapshot", lambda *_args, **_kwargs: "snapshot")
+
+        assert text_embeds.main(["--fetch"]) == 0
+
     def test_a_file_with_other_metadata_keys_is_rejected(self, tmp_path: Path):
         from safetensors.torch import save_file
 

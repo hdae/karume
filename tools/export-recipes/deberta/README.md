@@ -52,6 +52,13 @@ vp test --project models:deberta
   `deberta/calib_texts.py` pushed through the same input-building path as the goldens; the word
   embedding table (outside the encoder stages) keeps the plain RTN rounding and is rounded **first**,
   so the encoder is calibrated on the activations it will actually see when shipped.
+- **Every run computes on the AVX2 CPU kernels with 6 threads** (`_shared/cpu_pin.py`) — the values
+  depend on the kernels torch picks (GPTQ amplifies last-bit differences, so about a quarter of the
+  i4 codes change between AVX2 and AVX-512 or with the thread count), and the published series were
+  made under these conditions. `python -m deberta.export` re-executes itself with
+  `ATEN_CPU_CAPABILITY=avx2`, `MKL_ENABLE_INSTRUCTIONS=AVX2` and `ONEDNN_MAX_CPU_ISA=AVX2`, a run
+  without them fails, and `export_provenance.json` records the pin. This rests on torch's
+  implementation behaviour, so a torch upgrade must re-check that a rebuild reproduces the series.
 - **`sbv2-22layer` is what the SBV2 distribution ships.** SBV2 only ever reads
   `hidden_states[-3]` (= index 22 = the output of layer 21), so the last two layers are dead weight;
   the truncated model's final output is **bit-identical** to the 24-layer model's `hidden_states[-3]`
@@ -82,6 +89,7 @@ outputs/series/deberta-i4/sbv2-22layer/io.<case>.safetensors    goldens taken af
 
 outputs/series/<series>/<variant>/export_provenance.json        the symbolic-dimension ceiling this
                                                                 variant was baked at (--sym-max)
+                                                                and the CPU kernel pin
 ```
 
 Each container is one component written as a numbered part sequence — `model-00001-of-00003.krm`
