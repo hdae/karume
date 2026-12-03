@@ -39,6 +39,18 @@ export type DraftCaseProgress = {
   readonly cycles: number;
 };
 
+/** One compared draft that differs from the torch drafter's. */
+export type DraftMismatch = {
+  /** The cycle, 0-based. */
+  readonly cycle: number;
+  /** The step within the cycle's draft, 0-based. */
+  readonly step: number;
+  /** The torch drafter's token id. */
+  readonly golden: number;
+  /** This run's token id. */
+  readonly drafted: number;
+};
+
 /** What one case counted. */
 export type DraftCaseCounts = {
   /** The prompt's length T. */
@@ -52,6 +64,8 @@ export type DraftCaseCounts = {
   readonly total: number;
   /** The drafts compared: cycles × steps. */
   readonly drafts: number;
+  /** Every compared draft that differs, in (cycle, step) order: `drafts - total` of them. */
+  readonly mismatches: readonly DraftMismatch[];
   /** The distinct ids among the drafts. */
   readonly distinct: number;
   /** The least distinct count the case must reach ({@link distinctFloorOf}). */
@@ -113,6 +127,7 @@ export const runDraftCase = async (
   const capacity = Math.max(chunkLength, golden.prompt.length + golden.cycles);
   const perStep = Array.from({ length: GEMMA4_DRAFT_STEPS }, () => 0);
   const distinct = new Set<number>();
+  const mismatches: DraftMismatch[] = [];
   signal?.throwIfAborted();
   const started = performance.now();
   const context = await pair.target.createGenerationContext({
@@ -154,8 +169,11 @@ export const runDraftCase = async (
         });
         for (let step = 0; step < GEMMA4_DRAFT_STEPS; step += 1) {
           distinct.add(draft[step]);
-          if (draft[step] === golden.draft[cycle * GEMMA4_DRAFT_STEPS + step]) {
+          const expected = golden.draft[cycle * GEMMA4_DRAFT_STEPS + step];
+          if (draft[step] === expected) {
             perStep[step] += 1;
+          } else {
+            mismatches.push({ cycle, step, golden: expected, drafted: draft[step] });
           }
         }
         onProgress?.({ cycle: cycle + 1, cycles: golden.cycles });
@@ -174,6 +192,7 @@ export const runDraftCase = async (
     perStep,
     total: perStep.reduce((sum, hits) => sum + hits, 0),
     drafts: golden.cycles * GEMMA4_DRAFT_STEPS,
+    mismatches,
     distinct: distinct.size,
     distinctFloor: distinctFloorOf(golden),
     milliseconds: performance.now() - started,

@@ -25,7 +25,7 @@ import type { DistributionFacts, TestAssetFacts } from "../entry.ts";
 import { MODELS_VERSION } from "../session-ab/data.ts";
 
 /** The format of the entry's `data`. */
-export const DRAFT_PARITY_FORMAT = "karume-gemma4-draft-parity/1";
+export const DRAFT_PARITY_FORMAT = "karume-gemma4-draft-parity/2";
 
 /** The mount of the q4_0 QAT line, whose models carry the MTP drafters. */
 export const MOUNT = "gemma4-qat" satisfies MountName;
@@ -161,6 +161,23 @@ const caseLine = (result: DraftParityCase): string =>
   ` · distinct ${result.distinct} (floor ${result.distinctFloor}${result.distinctHolds ? "" : ", under it"})` +
   ` · ${result.milliseconds.toFixed(0)} ms`;
 
+/** The mismatches the summary lists of a case. */
+const LISTED_MISMATCHES = 8;
+
+/** A case's mismatches, when it has any: the cycles they fall in and the first few. */
+const mismatchLines = (result: DraftParityCase): readonly string[] => {
+  const { mismatches } = result;
+  if (mismatches.length === 0) return [];
+  const cycles = [...new Set(mismatches.map(({ cycle }) => cycle))];
+  const listed = mismatches
+    .slice(0, LISTED_MISMATCHES)
+    .map(({ cycle, step, golden, drafted }) => `${cycle}.${step} ${golden}→${drafted}`);
+  return [
+    `${result.name}: mismatches in ${cycles.length} of ${result.cycles} cycles` +
+      ` (first ${cycles[0]}, last ${cycles.at(-1)}) · ${listed.join(", ")}`,
+  ];
+};
+
 /** The result of a run: `pass` when the judgement holds over the cases that ran. */
 export const draftParityResult = (data: DraftParityData): EntryResult => {
   const judgement = judgeDraftParity(data.cases);
@@ -175,7 +192,7 @@ export const draftParityResult = (data: DraftParityData): EntryResult => {
     verdict: judgement.holds ? "pass" : "fail",
     summary: [
       firstLine(data),
-      ...data.cases.map(caseLine),
+      ...data.cases.flatMap((result) => [caseLine(result), ...mismatchLines(result)]),
       `total: ${matched}/${drafts} = ${percent(rate, 2)} · ${judgement.holds ? "pass" : `fail (${reasons.join("; ")})`}`,
     ],
     data,

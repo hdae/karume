@@ -226,6 +226,7 @@ describe("one case", () => {
       perStep: [5, 5, 5],
       total: 15,
       drafts: 15,
+      mismatches: [],
       distinct: 15,
       distinctFloor: 15,
       milliseconds: counts.milliseconds,
@@ -303,6 +304,39 @@ describe("one case", () => {
     const counts = await runDraftCase(pair, read);
     assertEquals(counts.perStep, [4, 2, 4]);
     assertEquals(counts.total, 10);
+  });
+
+  it("records each draft that differs from the golden's, in cycle and step order", async () => {
+    const read = golden(4, 4);
+    const matching = goldenDrafts(read);
+    const { pair } = await openFake({
+      log: [],
+      draftFor: (input) => {
+        const tokens = [...matching(input)];
+        // Cycle 1 (position 5) differs at steps 2 and 0, cycle 3 (position 7) at step 1.
+        if (input.position === 5) {
+          tokens[2] = 50;
+          tokens[0] = 51;
+        }
+        if (input.position === 7) tokens[1] = 52;
+        return tokens;
+      },
+    });
+    const counts = await runDraftCase(pair, read);
+    assertEquals(counts.mismatches, [
+      { cycle: 1, step: 0, golden: 203, drafted: 51 },
+      { cycle: 1, step: 2, golden: 205, drafted: 50 },
+      { cycle: 3, step: 1, golden: 210, drafted: 52 },
+    ]);
+    assertEquals(counts.mismatches.length, counts.drafts - counts.total);
+  });
+
+  it("records no mismatch when every draft matches the golden's", async () => {
+    const read = golden(4, 4);
+    const { pair } = await openFake({ log: [], golden: read });
+    const counts = await runDraftCase(pair, read);
+    assertEquals(counts.total, counts.drafts);
+    assertEquals(counts.mismatches, []);
   });
 
   it("stops at the next cycle once the signal is aborted, releasing the borrowing context before the lender's", async () => {

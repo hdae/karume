@@ -290,6 +290,66 @@ describe("the gemma4-draft-parity entry", () => {
     expect(result.summary?.at(-1)).toBe("total: 330/360 = 91.67% · fail (under the 99% floor)");
   });
 
+  it("records each mismatching draft per case, and the summary lists a case's mismatches only when it has some", async () => {
+    const golden = parseDrafterGolden(GOLDEN, "golden");
+    const matching = goldenDrafts(golden);
+    // The second case (drafts 40..79) differs at step 0 of eight cycles and at step 2 of cycle 5.
+    const differing = new Set([2, 5, 9, 14, 20, 27, 33, 38]);
+    let drafted = 0;
+    const run = harness({
+      pair: {
+        draftFor: (input) => {
+          const tokens = [...matching(input)];
+          const cycle = input.position - 5;
+          if (Math.floor(drafted / 40) === 1 && differing.has(cycle)) {
+            tokens[0] = 7;
+            if (cycle === 5) tokens[2] = 7;
+          }
+          drafted += 1;
+          return tokens;
+        },
+      },
+    });
+    const result = await runGemma4DraftParity(run.context, run.host);
+    const at = (cycle: number, step: number) => ({
+      cycle,
+      step,
+      golden: 200 + 3 * cycle + step,
+      drafted: 7,
+    });
+    expect(
+      (result.data as { cases: { mismatches: unknown[] }[] }).cases.map(
+        ({ mismatches }) => mismatches,
+      ),
+    ).toEqual([
+      [],
+      [
+        at(2, 0),
+        at(5, 0),
+        at(5, 2),
+        at(9, 0),
+        at(14, 0),
+        at(20, 0),
+        at(27, 0),
+        at(33, 0),
+        at(38, 0),
+      ],
+      [],
+    ]);
+    const summary = result.summary ?? [];
+    expect(summary.map((line) => line.split(":")[0])).toEqual([
+      "26b / i4",
+      "short-en",
+      "readme-recipes",
+      "readme-recipes",
+      "readme-exporter",
+      "total",
+    ]);
+    expect(summary[3]).toBe(
+      "readme-recipes: mismatches in 8 of 40 cycles (first 2, last 38) · 2.0 206→7, 5.0 215→7, 5.2 217→7, 9.0 227→7, 14.0 242→7, 20.0 260→7, 27.0 281→7, 33.0 299→7",
+    );
+  });
+
   it("fails a case whose drafts are stuck under the distinct floor, though the rate holds", async () => {
     // 1,100 cycles of id 0 with 32 other ids among them: a drafter that emits 0 throughout matches
     // 3,268 of 3,300 (99.03%) and holds one distinct id, under the floor of 32.

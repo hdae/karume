@@ -593,17 +593,17 @@ The `grid` set of `geometry-sweep` times the ladder of the grid-fill rule of the
 
 ### The Gemma 4 draft parity's record
 
-`karume-gemma4-draft-parity/1`, the `data` of a `gemma4-draft-parity` run:
+`karume-gemma4-draft-parity/2`, the `data` of a `gemma4-draft-parity` run:
 
 | Field | Content |
 | --- | --- |
-| `format` | `karume-gemma4-draft-parity/1` |
+| `format` | `karume-gemma4-draft-parity/2` |
 | `request` | `mount` (`gemma4-qat`), `model`, `quant` (the reference quant, read from the manifest), `cases` (in the order they ran), `fullStateStorage`, `session` (the target Session's options; the drafter's add the borrowed table) |
 | `e2eConfiguration` | Whether the run is the e2e's configuration: all three cases and f32 full states |
 | `distribution` | The mount's facts (directory, the sha256 of its manifest, how it was read) |
 | `containers` | The sha256 of the `model` and of the `drafter` container's part 0 (its two documents name every block's sha256) |
 | `modelsVersion` | The version of `@karume/models` |
-| `cases` | Per case, in the order they ran: `name`; `golden` (the [test-asset file](#test-asset-files)'s facts — its path, size, how it was read and `datasetRevision` when the host read one — and the sha256 of its bytes); the package's counts: `promptLength`, `capacity`, `cycles`, `perStep` (per draft step, the cycles whose draft equals the torch drafter's), `total`, `drafts` (cycles × 3), `distinct` (the distinct ids among the drafts), `distinctFloor` (32, or the golden's own distinct count where that is smaller), `distinctHolds` and `milliseconds` (from creating the generation context to releasing it) |
+| `cases` | Per case, in the order they ran: `name`; `golden` (the [test-asset file](#test-asset-files)'s facts — its path, size, how it was read and `datasetRevision` when the host read one — and the sha256 of its bytes); the package's counts: `promptLength`, `capacity`, `cycles`, `perStep` (per draft step, the cycles whose draft equals the torch drafter's), `total`, `drafts` (cycles × 3), `mismatches` (every compared draft that differs from the torch drafter's, in cycle and step order — `cycle` and `step` 0-based, `golden` the torch drafter's id, `drafted` this run's — so `drafts` − `total` of them), `distinct` (the distinct ids among the drafts), `distinctFloor` (32, or the golden's own distinct count where that is smaller), `distinctHolds` and `milliseconds` (from creating the generation context to releasing it) |
 | `total` | `matched`, `drafts`, `rate` (matched ÷ drafts) and `floor` (0.99) over the cases that ran |
 
 - The verdict is the package's judgement over the cases that ran: `pass` when they reach the floor together (rate ≥
@@ -617,7 +617,10 @@ The `grid` set of `geometry-sweep` times the ladder of the grid-fill rule of the
 - The summary's first line names the model and the quant and says whether the run is the e2e's configuration
   (`26b / i4: the e2e's configuration (3 of 3 cases, f32 full states) — …`, or `not the e2e's configuration`); one line
   per case gives the prompt length, the capacity, the matches with the share of each draft step, the distinct drafts
-  against their floor and the time; the last line gives the total, the rate and the verdict, with the reasons of a
+  against their floor and the time. A case with mismatches has one more line after its own: the cycles that hold a
+  mismatch out of the case's cycles, the first and the last of them, and the first mismatches (at most eight) as
+  `cycle.step golden→drafted` (`readme-recipes: mismatches in 8 of 200 cycles (first 2, last 38) · 2.0 206→7, …`); a
+  case without one has no such line. The last line gives the total, the rate and the verdict, with the reasons of a
   `fail` (`under the 99% floor`, `<case> under its distinct floor`).
 
 ## The record
