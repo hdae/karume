@@ -1,0 +1,387 @@
+// The draft-parity check on fakes (no GPU, no asset): the golden's shape checks, the pair's admission
+// and release order, the per-case loop's teacher forcing, capacity, soft and per-layer inputs and
+// abort, and the judgement's floors. The check against the torch drafter's goldens on real weights is
+// case ⑤ of packages/e2e/tests/e2e_gemma4_qat_mirror_test.ts and the workbench's gemma4-draft-parity.
+
+import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
+import type { OpenedContainer } from "@karume/runtime";
+import { describe, it } from "vite-plus/test";
+
+import { pleComponentOf, pleFixture } from "../../models/tests/helpers/ple-fixture.ts";
+import {
+  DISTINCT_FLOOR,
+  distinctFloorOf,
+  drafterGoldenPath,
+  judgeDraftParity,
+  MATCH_FLOOR,
+  openDraftPair,
+  parseDrafterGolden,
+  runDraftCase,
+} from "../mod.ts";
+import {
+  FAKE_GPU,
+  FAKE_HIDDEN,
+  FAKE_VOCAB,
+  fakeConfig,
+  fakeDrafterGraph,
+  fakePair,
+  type FakePairSpec,
+  fakeTargetGraph,
+  goldenDrafts,
+  goldenFile,
+  SHARED_TABLE,
+} from "./helpers/fake-pair.ts";
+
+const golden = (promptLength: number, cycles: number) =>
+  parseDrafterGolden(goldenFile({ promptLength, cycles }), "case");
+
+const openFake = async (spec: FakePairSpec, chunkLength = 4) => {
+  const fake = fakePair(spec);
+  const pair = await openDraftPair({
+    gpu: FAKE_GPU,
+    target: fake.target,
+    drafter: fake.drafter,
+    config: fakeConfig(chunkLength),
+    session: {},
+    where: "test",
+  });
+  return { fake, pair };
+};
+
+describe("a drafter golden", () => {
+  it("lies under the test-asset root by model and case", () => {
+    assertEquals(
+      drafterGoldenPath("26b", "readme-recipes"),
+      "goldens/gemma4-26b-qat-drafter/drafter-golden.readme-recipes.safetensors",
+    );
+  });
+
+  it("reads into the prompt, the continuation, the drafts and the cycle count", () => {
+    const read = golden(5, 7);
+    assertEquals([...read.prompt], [1, 2, 3, 4, 5]);
+    assertEquals(read.tokens.length, 10);
+    assertEquals(read.cycles, 7);
+    assertEquals([...read.draft.subarray(3, 6)], [203, 204, 205]);
+  });
+
+  const malformed: readonly [string, Parameters<typeof goldenFile>[1], string][] = [
+    ["no draft", { draft: undefined }, "the golden has no 'draft'"],
+    [
+      "two draft steps",
+      { draft: { shape: [4, 2], data: new Int32Array(8) } },
+      "2 steps per cycle (the drafter takes 3)",
+    ],
+    ["a flat draft", { draft: { shape: [12], data: new Int32Array(12) } }, "not [cycles, steps]"],
+    ["no cycle", { draft: { shape: [0, 3], data: new Int32Array(0) } }, "has no cycle"],
+    [
+      "a continuation of the wrong length",
+      { tokens: { shape: [6], data: new Int32Array(6) } },
+      "holds 6 ids, not cycles + steps = 7",
+    ],
+    ["an empty prompt", { prompt: { shape: [0], data: new Int32Array(0) } }, "'prompt' is empty"],
+  ];
+  it.each(malformed)("refuses %s, naming the case", (_, patch, message) => {
+    const error = assertThrows(
+      () => parseDrafterGolden(goldenFile({ promptLength: 3, cycles: 4 }, patch), "short-en"),
+      Error,
+      message,
+    );
+    assert(error.message.startsWith("short-en: "), error.message);
+  });
+});
+
+describe("the pair", () => {
+  it("builds the target with the given options and the drafter with them plus the borrowed table", async () => {
+    const log: string[] = [];
+    const { fake, pair } = await openFake({ log });
+    assertEquals(log, ["target session", `export ${SHARED_TABLE}`, "drafter session"]);
+    assertEquals(fake.sessionOptions[0], {});
+    assertEquals(Object.keys(fake.sessionOptions[1]?.sharedWeights ?? {}), [SHARED_TABLE]);
+    assertEquals(
+      {
+        capacitySymbol: pair.capacitySymbol,
+        vocabSize: pair.vocabSize,
+        hiddenSize: pair.hiddenSize,
+        hiddenOutput: pair.hiddenOutput,
+        softInputs: pair.softInputs,
+        ple: pair.ple,
+      },
+      {
+        capacitySymbol: "C",
+        vocabSize: FAKE_VOCAB,
+        hiddenSize: FAKE_HIDDEN,
+        hiddenOutput: "hidden",
+        softInputs: false,
+        ple: undefined,
+      },
+    );
+    await pair.dispose();
+    assertEquals(log.slice(3), ["dispose drafter session", "dispose target session"]);
+  });
+
+  it("refuses a drafter baked against another target width before any Session is built", async () => {
+    const log: string[] = [];
+    const fake = fakePair({ log });
+    const narrow = fakeDrafterGraph();
+    const drafter = {
+      ...fake.drafter,
+      graph: {
+        ...narrow,
+        inputs: narrow.inputs.map((input) =>
+          input.name === "hidden" ? { ...input, shape: [1, FAKE_HIDDEN / 2] } : input,
+        ),
+      },
+    };
+    await assertRejects(
+      () =>
+        openDraftPair({
+          gpu: FAKE_GPU,
+          target: fake.target,
+          drafter,
+          config: fakeConfig(),
+          session: {},
+          where: "test",
+        }),
+      Error,
+      "drafter input 'hidden'",
+    );
+    assertEquals(log, []);
+  });
+
+  it("releases the target Session when the drafter Session cannot be built", async () => {
+    const log: string[] = [];
+    await assertRejects(
+      () => openFake({ log, failDrafterSession: true }),
+      Error,
+      "the drafter Session cannot be built",
+    );
+    assertEquals(log, [
+      "target session",
+      `export ${SHARED_TABLE}`,
+      "drafter session",
+      "dispose target session",
+    ]);
+  });
+
+  it("gathers the per-layer inputs of every run from the target container, every block resident, and releases them with the pair", async () => {
+    const layers = 2;
+    const dim = 4;
+    const fixture = pleFixture({ tokens: FAKE_VOCAB, layers, dim, embedScale: 1, valueRows: 4 });
+    const source = pleComponentOf(fixture);
+    const container = {
+      model: { assets: source.assets } as unknown as OpenedContainer["model"],
+      asset: source.asset,
+    };
+    const log: string[] = [];
+    // Ids inside the fixture's vocabulary of 16.
+    const read = parseDrafterGolden(
+      goldenFile(
+        { promptLength: 6, cycles: 3 },
+        { tokens: { shape: [6], data: Int32Array.of(7, 8, 9, 10, 11, 12) } },
+      ),
+      "case",
+    );
+    const { fake, pair } = await openFake({
+      log,
+      golden: read,
+      targetGraph: fakeTargetGraph({ ple: { layers, dim } }),
+      container,
+    });
+    const { ple } = pair;
+    assert(ple !== undefined, "no PLE for a graph with per-layer inputs");
+    const counts = await runDraftCase(pair, read);
+    assertEquals(counts.total, 9);
+    assertEquals(
+      fake.targetRuns.map((run) => run.perLayerShape),
+      [
+        [1, 4, layers, dim],
+        [1, 4, layers, dim],
+        [1, 1, layers, dim],
+        [1, 1, layers, dim],
+      ],
+    );
+    await pair.dispose();
+    await assertRejects(async () => {
+      await ple.gather([1]);
+    }, Error);
+  });
+});
+
+describe("one case", () => {
+  it("prefills the prompt in chunks, then teacher-forces one golden token per cycle, and every draft matches the golden's", async () => {
+    const log: string[] = [];
+    const read = golden(6, 5);
+    const progress: number[] = [];
+    const { fake, pair } = await openFake({ log, golden: read });
+    const counts = await runDraftCase(pair, read, {
+      onProgress: ({ cycle, cycles }) => {
+        assertEquals(cycles, 5);
+        progress.push(cycle);
+      },
+    });
+    assertEquals(counts, {
+      promptLength: 6,
+      capacity: 11,
+      cycles: 5,
+      perStep: [5, 5, 5],
+      total: 15,
+      drafts: 15,
+      distinct: 15,
+      distinctFloor: 15,
+      milliseconds: counts.milliseconds,
+    });
+    assert(counts.milliseconds >= 0);
+    // Two chunks of four rows (the second padded), then one row per cycle after the first.
+    assertEquals(
+      fake.targetRuns.map(({ queryLength, rows }) => [queryLength, rows]),
+      [
+        [4, 4],
+        [2, 4],
+        [1, 1],
+        [1, 1],
+        [1, 1],
+        [1, 1],
+      ],
+    );
+    assertEquals(
+      fake.drafts.map(({ position, token, hiddenRow }) => [position, token, hiddenRow]),
+      [
+        [6, 100, 5],
+        [7, 101, 6],
+        [8, 102, 7],
+        [9, 103, 8],
+        [10, 104, 9],
+      ],
+    );
+    assertEquals(progress, [0, 1, 2, 3, 4, 5]);
+    assertEquals(log.slice(3), [
+      "target context C=11 chunk=4",
+      "drafter context chunk=1",
+      "dispose drafter context",
+      "dispose target context",
+    ]);
+  });
+
+  it("creates the context with the chunk length as capacity when the prompt and cycles are shorter", async () => {
+    const log: string[] = [];
+    const read = golden(3, 2);
+    const { pair } = await openFake({ log, golden: read }, 8);
+    assertEquals((await runDraftCase(pair, read)).capacity, 8);
+    assertEquals(log[3], "target context C=8 chunk=8");
+  });
+
+  it("feeds zero soft inputs on every run of a target that declares them", async () => {
+    const read = golden(5, 2);
+    const { fake, pair } = await openFake({
+      log: [],
+      golden: read,
+      targetGraph: fakeTargetGraph({ soft: true }),
+    });
+    assertEquals(pair.softInputs, true);
+    await runDraftCase(pair, read);
+    assertEquals(
+      fake.targetRuns.map((run) => run.softShape),
+      [
+        [1, 4, FAKE_HIDDEN],
+        [1, 4, FAKE_HIDDEN],
+        [1, 1, FAKE_HIDDEN],
+      ],
+    );
+  });
+
+  it("counts a draft that differs from the golden's at its step", async () => {
+    const read = golden(4, 4);
+    const matching = goldenDrafts(read);
+    const { pair } = await openFake({
+      log: [],
+      draftFor: (input) => {
+        const tokens = [...matching(input)];
+        if (input.position % 2 === 0) tokens[1] = 999;
+        return tokens;
+      },
+    });
+    const counts = await runDraftCase(pair, read);
+    assertEquals(counts.perStep, [4, 2, 4]);
+    assertEquals(counts.total, 10);
+  });
+
+  it("stops at the next cycle once the signal is aborted, releasing the borrowing context before the lender's", async () => {
+    const log: string[] = [];
+    const read = golden(4, 10);
+    const { fake, pair } = await openFake({ log, golden: read });
+    const controller = new AbortController();
+    const reason = new Error("cancelled");
+    await assertRejects(
+      () =>
+        runDraftCase(pair, read, {
+          signal: controller.signal,
+          onProgress: ({ cycle }) => {
+            if (cycle === 3) controller.abort(reason);
+          },
+        }),
+      Error,
+      "cancelled",
+    );
+    assertEquals(fake.drafts.length, 3);
+    assertEquals(log.slice(-2), ["dispose drafter context", "dispose target context"]);
+    await pair.dispose();
+    assertEquals(log.slice(-2), ["dispose drafter session", "dispose target session"]);
+  });
+
+  it("creates no context when the signal is already aborted", async () => {
+    const log: string[] = [];
+    const read = golden(4, 2);
+    const { pair } = await openFake({ log, golden: read });
+    const controller = new AbortController();
+    controller.abort(new Error("before the start"));
+    await assertRejects(() => runDraftCase(pair, read, { signal: controller.signal }));
+    assertEquals(log.length, 3);
+  });
+});
+
+describe("the judgement", () => {
+  const counts = (total: number, drafts: number, distinct = 40, distinctFloor = 32) => ({
+    total,
+    drafts,
+    distinct,
+    distinctFloor,
+  });
+
+  it("passes at the floor over the cases together", () => {
+    const judgement = judgeDraftParity([counts(600, 600), counts(588, 600), counts(594, 600)]);
+    assertEquals(judgement.matched, 1782);
+    assertEquals(judgement.drafts, 1800);
+    assertEquals(judgement.rate, MATCH_FLOOR);
+    assertEquals(judgement.holds, true);
+  });
+
+  it("fails a rate under the floor, though every case is varied", () => {
+    const judgement = judgeDraftParity([counts(600, 600), counts(587, 600), counts(594, 600)]);
+    assertEquals(judgement.rateHolds, false);
+    assertEquals(judgement.holds, false);
+  });
+
+  it("fails a case under its distinct floor, though every draft matches", () => {
+    const judgement = judgeDraftParity([counts(600, 600), counts(600, 600, 31, 32)]);
+    assertEquals(judgement.rateHolds, true);
+    assertEquals(judgement.distinctShort, [1]);
+    assertEquals(judgement.holds, false);
+  });
+
+  it("does not pass without a case", () => {
+    assertEquals(judgeDraftParity([]), {
+      matched: 0,
+      drafts: 0,
+      rate: 0,
+      rateHolds: false,
+      distinctShort: [],
+      holds: false,
+    });
+  });
+
+  it("takes 32 distinct drafts, or the golden's own count where it repeats itself", () => {
+    assertEquals(DISTINCT_FLOOR, 32);
+    assertEquals(distinctFloorOf({ draft: Int32Array.from({ length: 90 }, (_, i) => i) }), 32);
+    assertEquals(distinctFloorOf({ draft: Int32Array.from({ length: 90 }, (_, i) => i % 21) }), 21);
+  });
+});

@@ -1,0 +1,15 @@
+{
+  "name": "@karume/gemma4-drafter-check",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The draft-parity check of the Gemma 4 MTP drafter (its drafts against the torch drafter's goldens) shared by the QAT mirror e2e and the workbench.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./mod.ts"
+  },
+  "dependencies": {
+    "@karume/models": "workspace:*",
+    "@karume/runtime": "workspace:*"
+  }
+}
