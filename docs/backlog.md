@@ -81,8 +81,14 @@ maintainer's ruling of 2026-11-06).
      draft step already misses, which points at the hidden state the target hands over or at the drafter's first
      step rather than at drift between steps. Not separated: the paths only 26B runs (the experts' routing and the
      grouped `expert_linear`), the backend on those paths, and how the golden's target was run. The record holds
-     counts only; the next step is the misses themselves (cycle, step, both tokens), which the entry does not
-     record yet.
+     counts only; the next step is the misses themselves (cycle, step, both tokens). The entry records them since
+     2026-12-03 (`karume-gemma4-draft-parity/2`), and the f16 run repeated with it (the same 1779): the 21 misses
+     fall in 12 cycles spread over the continuations (`readme-recipes` cycles 13, 87, 135, 138, 148, 150, 154,
+     168; `readme-exporter` 5, 23, 48, 138), and in each of them every step after the first miss misses too (12
+     first misses — 2 at the first step, 5 at the second, 5 at the third — and 9 that follow one). So a miss is
+     one draft that leaves the torch drafter's and stays off it, not a region of the input going wrong. Whether
+     each first miss is a near tie between two tokens is not known: the drafter's graph returns token ids, not
+     logits.
    - 26B's vision: in the `later` item "Vision on E2B / E4B" (the maintainer's ruling of 2026-11-27);
    - the grouped `expert_linear` in a chat's decode in Chrome on the RTX 5070 Ti (its `kernel-check` identity passed
      there on 2026-11-19);
