@@ -6,7 +6,14 @@ import {
   type WorkbenchRecord,
 } from "@karume/sweep-app-support/record";
 
-import type { Entry, GpuOptions, OpenDistribution, OpenInput, RunContext } from "../src/entry.ts";
+import type {
+  Entry,
+  GpuOptions,
+  OpenDistribution,
+  OpenInput,
+  OpenTestAsset,
+  RunContext,
+} from "../src/entry.ts";
 import { type RunHost, runEntry } from "../src/execute.ts";
 
 const ENVIRONMENT: RecordEnvironment = {
@@ -27,6 +34,8 @@ const OPEN_DISTRIBUTION: OpenDistribution = () =>
   Promise.reject(new Error("the entry reads no distribution"));
 
 const OPEN_INPUT: OpenInput = () => Promise.reject(new Error("the entry reads no input file"));
+const OPEN_TEST_ASSET: OpenTestAsset = () =>
+  Promise.reject(new Error("the entry reads no test-asset file"));
 
 const entryOf = (run: Entry["run"]): Entry => ({
   id: "probe",
@@ -42,6 +51,7 @@ const hostOf = (save: RunHost<string>["save"]): RunHost<string> => ({
   gpuOptions: GPU_OPTIONS,
   openDistribution: OPEN_DISTRIBUTION,
   openInput: OPEN_INPUT,
+  openTestAsset: OPEN_TEST_ASSET,
   save,
 });
 
@@ -71,6 +81,7 @@ describe("runEntry", () => {
     expect(contexts[0]?.gpuOptions).toBe(GPU_OPTIONS);
     expect(contexts[0]?.openDistribution).toBe(OPEN_DISTRIBUTION);
     expect(contexts[0]?.openInput).toBe(OPEN_INPUT);
+    expect(contexts[0]?.openTestAsset).toBe(OPEN_TEST_ASSET);
     expect(progress).toEqual(["half way"]);
     expect(run.record).toMatchObject({
       outcome: "done",

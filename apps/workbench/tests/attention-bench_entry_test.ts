@@ -98,6 +98,7 @@ describe("the attention-bench entry", () => {
       progress: () => undefined,
       openDistribution: () => Promise.reject(new Error("the entry reads no distribution")),
       openInput: () => Promise.reject(new Error("the entry reads no input file")),
+      openTestAsset: () => Promise.reject(new Error("the entry reads no test-asset file")),
     });
     await expect(run).rejects.toThrow(ParameterError);
   });

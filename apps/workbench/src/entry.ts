@@ -89,6 +89,34 @@ export type OpenedInput = {
  */
 export type OpenInput = (path: string) => Promise<OpenedInput>;
 
+/** What a record carries about a test-asset file a run read. */
+export type TestAssetFacts = {
+  /** Relative to the repository root (`outputs/test-assets/goldens/…`). */
+  readonly path: string;
+  readonly size: number;
+  readonly read: InputRead;
+  /**
+   * The dataset revision the root's last complete fetch recorded (`outputs/test-assets/.revision`,
+   * which the fetch writes only after a complete download of the pinned revision). Absent when the
+   * host cannot read it: no complete fetch is there.
+   */
+  readonly datasetRevision?: string;
+};
+
+export type OpenedTestAsset = {
+  readonly file: RangedFile;
+  readonly facts: TestAssetFacts;
+};
+
+/**
+ * Opens a file of the fetched test-asset root `outputs/test-assets/` (outside git; the pin is
+ * `packages/test-support`'s): `path` is relative to the root, with `openInput`'s path rules. Under
+ * Node the file is read from disk; in a browser by ranged requests to the dev server's
+ * `/test-assets/` route. A missing file throws naming the path and the command that fetches the
+ * assets.
+ */
+export type OpenTestAsset = (path: string) => Promise<OpenedTestAsset>;
+
 export type RunContext = {
   readonly parameters: ParameterValues;
   /** Spread into `acquireGpu`. The entry acquires and releases its own GPU context. */
@@ -110,6 +138,8 @@ export type RunContext = {
   readonly openDistribution: OpenDistribution;
   /** For a local entry that reads a file under `inputs/` (a user's weights file). */
   readonly openInput: OpenInput;
+  /** For a local entry that reads a file of the fetched test-asset root (a golden). */
+  readonly openTestAsset: OpenTestAsset;
   /**
    * The backend's name as the host knows it — what the record's `environment.backend` holds — for
    * an entry whose own record names the backend. Absent when a browser run declared none.

@@ -178,6 +178,7 @@ describe("the session-ab entry", () => {
           progress: () => undefined,
           openDistribution: memoryDistributions({ wan22: WAN_MANIFEST }, opened),
           openInput: () => Promise.reject(new Error("the entry reads no input file")),
+          openTestAsset: () => Promise.reject(new Error("the entry reads no test-asset file")),
         }),
       ).rejects.toThrow(ParameterError);
       expect(opened).toEqual(["wan22:direct"]);

@@ -17,7 +17,14 @@ import {
   type WorkbenchRecord,
 } from "@karume/sweep-app-support/record";
 
-import type { Entry, GpuOptions, OpenDistribution, OpenInput, RunContext } from "./entry.ts";
+import type {
+  Entry,
+  GpuOptions,
+  OpenDistribution,
+  OpenInput,
+  OpenTestAsset,
+  RunContext,
+} from "./entry.ts";
 
 /** The run context as the host gives it; the backend comes from the record's environment. */
 export type HostContext = Omit<RunContext, "backend">;
@@ -54,6 +61,7 @@ export type RunHost<Saved> = {
   readonly gpuOptions: GpuOptions;
   readonly openDistribution: OpenDistribution;
   readonly openInput: OpenInput;
+  readonly openTestAsset: OpenTestAsset;
   /** Saves a record's text; a host that cannot save says so in `Saved` or throws. */
   readonly save: (record: WorkbenchRecord, text: string) => Promise<Saved>;
 };
@@ -91,6 +99,7 @@ export const runEntry = async <Saved>(
       progress: run.progress,
       openDistribution: host.openDistribution,
       openInput: host.openInput,
+      openTestAsset: host.openTestAsset,
     },
     environment,
     checkout,

@@ -16,9 +16,11 @@
  * 404 for that prefix, and `/models/index.json` reports it as unavailable so the page can show a
  * disabled state that names the directory.
  *
- * An app may also serve one directory of the repository read-only under `/inputs/` (the
- * workbench serves `inputs/`: a user's weights file a local entry reads by ranges). The same file
- * rules apply — GET and HEAD with `Range`, nothing outside the directory, no listing.
+ * An app may also serve directories of the repository read-only, each under a route of its own
+ * (the workbench serves `inputs/` under `/inputs/` — a user's weights file a local entry reads by
+ * ranges — and `outputs/test-assets/` under `/test-assets/` — the fetched test assets, such as the
+ * goldens a check compares against). The same file rules apply — GET and HEAD with `Range`, nothing
+ * outside the directory, no listing.
  *
  * ## The HF-compatible route (`/hf/`)
  *
@@ -133,9 +135,14 @@ const RESOURCE_HEADERS: Readonly<Record<string, string>> = {
 
 const PREFIX = "/models/";
 export const INDEX_PATH = "/models/index.json";
-/** `/inputs/<path>` → a file under the served inputs directory ({@link DistributionsPluginOptions.inputs}). */
-export const INPUTS_PREFIX = "/inputs/";
 export const HF_PREFIX = "/hf/";
+/**
+ * The route names a served directory cannot take ({@link DistributionsPluginOptions.directories}):
+ * the plugin's own routes and the workbench's endpoints.
+ */
+const RESERVED_ROUTES: readonly string[] = ["models", "hf", "workbench"];
+/** A served directory's route name: kebab-case. */
+const ROUTE_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 /** `{hubUrl}/api/models/{repo}/revision/{ref}` (`resolveHfRevision`). */
 const HF_REVISION_ROUTE = /^\/hf\/api\/models\/(.+)\/revision\/([^/]+)$/;
 /** `{hubUrl}/{repo}/resolve/{revision}/{path}` (`hfResolveUrl`). */
@@ -503,21 +510,22 @@ const distributionIndex = async (
 };
 
 /**
- * `/inputs/<path>`: a file below `inputs` (an absolute directory, possibly a symlink), served as a
- * mount's file is. A missing directory answers 404 naming it.
+ * `/<route>/<path>`: a file below `directory` (an absolute directory, possibly a symlink), served as
+ * a mount's file is. A missing directory answers 404 naming the route.
  */
-const handleInputRequest = async (
+const handleDirectoryRequest = async (
   path: string,
   request: DistributionRequest,
-  inputs: string,
+  route: string,
+  directory: string,
 ): Promise<DistributionResponse> => {
-  const segments = safeSegments(path.slice(INPUTS_PREFIX.length));
-  if (segments === undefined) return notFound("Invalid input path");
+  const segments = safeSegments(path.slice(route.length + 2));
+  if (segments === undefined) return notFound(`Invalid ${route} path`);
   let root: string;
   try {
-    root = await realpath(inputs);
+    root = await realpath(directory);
   } catch (error) {
-    if (isMissing(error)) return notFound("The inputs directory is missing");
+    if (isMissing(error)) return notFound(`The ${route} directory is missing`);
     throw error;
   }
   return await serveFile(root, segments, request, "no-cache");
@@ -526,25 +534,30 @@ const handleInputRequest = async (
 /**
  * The whole request policy. `/models/index.json` lists the mounts; `/models/<name>/<path>` serves a
  * file of that mount (GET / HEAD, with `Range`); `/hf/…` is the HF-compatible route
- * ({@link handleHfRequest}); `/inputs/<path>` serves a file of `inputs` when it is given
- * ({@link handleInputRequest}); everything else passes to Vite with the isolation headers.
+ * ({@link handleHfRequest}); `/<route>/<path>` serves a file of the directory `directories` names
+ * for that route ({@link handleDirectoryRequest}); everything else passes to Vite with the isolation
+ * headers.
  */
 export const handleDistributionRequest = async (
   request: DistributionRequest,
   mounts: readonly DistributionMount[],
-  inputs?: string,
+  /** Route name → absolute directory ({@link DistributionsPluginOptions.directories}, resolved). */
+  directories: Readonly<Record<string, string>> = {},
 ): Promise<DistributionResponse> => {
   const path = request.url.split(/[?#]/, 1)[0] ?? "";
   const hf = path.startsWith(HF_PREFIX);
-  const input = inputs !== undefined && path.startsWith(INPUTS_PREFIX);
-  if (!hf && !input && !path.startsWith(PREFIX)) {
+  const served = Object.keys(directories).find((route) => path.startsWith(`/${route}/`));
+  if (!hf && served === undefined && !path.startsWith(PREFIX)) {
     return { kind: "pass", headers: ISOLATION_HEADERS };
   }
   if (request.method !== "GET" && request.method !== "HEAD") {
     return respond(405, { Allow: "GET, HEAD" });
   }
   if (hf) return await handleHfRequest(path, request, mounts);
-  if (input) return await handleInputRequest(path, request, inputs);
+  const directory = served === undefined ? undefined : directories[served];
+  if (served !== undefined && directory !== undefined) {
+    return await handleDirectoryRequest(path, request, served, directory);
+  }
 
   if (path === INDEX_PATH) {
     const text = JSON.stringify(await distributionIndex(mounts));
@@ -601,11 +614,31 @@ export type DistributionsPluginOptions = {
     >
   >;
   /**
-   * A directory relative to the repository root served read-only under `/inputs/` (module doc).
-   * Absent: no `/inputs/` route.
+   * Route name → a directory relative to the repository root, served read-only under
+   * `/<route>/` (module doc). A route name is kebab-case and none of `models`, `hf` and `workbench`.
+   * Absent: no such route.
    */
-  readonly inputs?: string;
+  readonly directories?: Readonly<Record<string, string>>;
 };
+
+/**
+ * The served directories of `directories`, resolved against `repositoryRoot`. A route name that is
+ * not kebab-case or is one of the reserved routes throws.
+ */
+export const servedDirectories = (
+  repositoryRoot: string,
+  directories: DistributionsPluginOptions["directories"] = {},
+): Readonly<Record<string, string>> =>
+  Object.fromEntries(
+    Object.entries(directories).map(([route, directory]) => {
+      if (!ROUTE_NAME.test(route) || RESERVED_ROUTES.includes(route)) {
+        throw new Error(
+          `The served directory route '${route}' is not a kebab-case name other than ${RESERVED_ROUTES.join(", ")}`,
+        );
+      }
+      return [route, resolve(repositoryRoot, directory)];
+    }),
+  );
 
 /** The mounts of `distributions`, their directories resolved against `repositoryRoot`. */
 export const distributionMounts = (
@@ -628,7 +661,7 @@ export const distributionMounts = (
 /** Serves {@link DistributionsPluginOptions.distributions} on the dev and preview servers. */
 export const distributionsPlugin = (options: DistributionsPluginOptions): Plugin => {
   let mounts: readonly DistributionMount[] = [];
-  let inputs: string | undefined;
+  let directories: Readonly<Record<string, string>> = {};
 
   const middleware = (
     req: IncomingMessage,
@@ -642,7 +675,7 @@ export const distributionsPlugin = (options: DistributionsPluginOptions): Plugin
     handleDistributionRequest(
       { method: req.method ?? "GET", url: req.url ?? "/", headers },
       mounts,
-      inputs,
+      directories,
     ).then(
       (response) => {
         for (const [key, value] of Object.entries(response.headers)) res.setHeader(key, value);
@@ -672,7 +705,7 @@ export const distributionsPlugin = (options: DistributionsPluginOptions): Plugin
   ): Promise<void> => {
     const repositoryRoot = await findRepoRoot(appRoot);
     mounts = distributionMounts(repositoryRoot, options.distributions);
-    inputs = options.inputs === undefined ? undefined : resolve(repositoryRoot, options.inputs);
+    directories = servedDirectories(repositoryRoot, options.directories);
     for (const mount of mounts) {
       if ((await realRoot(mount)) === undefined) {
         log(

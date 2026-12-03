@@ -24,7 +24,7 @@ The workbench is private (not published) and is not part of the lanes: its tests
   its default; a name the entry does not declare and a value that does not fit are errors that name the parameter.
 - `run` receives the typed parameters, the GPU options of the host (`{}` in a browser, Dawn's `GPU` under Node), an
   abort signal, a function that reports one status line, a function that opens a local distribution, a function that
-  opens a [file under `inputs/`](#input-files) and the backend's name as the host knows it (what the record's `environment.backend` holds, absent when a browser run
+  opens a [file under `inputs/`](#input-files), a function that opens a [file of the fetched test-asset root](#test-asset-files) and the backend's name as the host knows it (what the record's `environment.backend` holds, absent when a browser run
   declared none). An entry acquires and releases its own GPU context.
 - `run` resolves to an optional `verdict`, a `summary` (the lines a person reads first) and `data` (the entry's own
   record body). A check concludes `pass` or `fail`; `incomplete` says the run did not cover what was asked (a check
@@ -61,6 +61,23 @@ The workbench is private (not published) and is not part of the lanes: its tests
   its real path must stay inside `inputs/`, which may itself be a link. In a browser it is read by ranged requests to the
   dev server's `/inputs/` route (`direct`): its size from a `HEAD`, each range a `GET` that must answer `206` with
   exactly the bytes asked for. A production build serves no input file.
+
+### Test-asset files
+
+- A local entry may read a file of the fetched test-asset root `outputs/test-assets/` (outside git — the pinned
+  private dataset of recipe outputs such as the goldens a check compares against, fetched by
+  `node tools/test-assets/fetch.ts`; the pin is `packages/test-support/src/test-assets.pin.json`) through a second
+  function the host gives it, naming the file by its path relative to the root with the rules of an
+  [input file](#input-files).
+- It works as an input file does: the same ranged reader; under Node the file read from disk, its real path confined to
+  the root; in a browser ranged requests to the dev server's `/test-assets/` route. A production build serves no
+  test-asset file.
+- What it gets back carries the facts of an input file (the repository path `outputs/test-assets/…`, the size, how it
+  was read) and `datasetRevision`: the revision the root's last complete fetch recorded in
+  `outputs/test-assets/.revision` (the fetch writes it only after a complete download of the pinned revision), absent
+  when the host cannot read it.
+- A missing file is an error that names its repository path and the command that fetches the assets; in a browser the
+  dev server's `404` is reported with the same command.
 
 ### The entries
 
@@ -622,8 +639,9 @@ Every run leaves one record, format `karume-workbench/1`:
 
 `vp dev` in `apps/workbench` listens on `127.0.0.1:8791` only. Besides the endpoints below it serves the local
 distributions as the Playground's dev server does (`/models/index.json`, `/models/<mount>/…` and `/hf/…`, read only),
-and the files under the repository's `inputs/` at `/inputs/<path>` (GET and HEAD with `Range`, read only, nothing
-outside `inputs/`, no listing — the Playground's dev server does not serve it).
+and the files under the repository's `inputs/` at `/inputs/<path>` and of the fetched test-asset root
+`outputs/test-assets/` at `/test-assets/<path>` (GET and HEAD with `Range`, read only, nothing outside the directory, no
+listing — the Playground's dev server serves neither).
 
 | Request | Answer |
 | --- | --- |
@@ -633,8 +651,8 @@ outside `inputs/`, no listing — the Playground's dev server does not serve it)
 
 - Nothing the client sends becomes part of a path except through the two rules above (the kebab-case entry id and the
   adapter directory); the request for the batches names no path.
-- The preview server and a production build have none of these endpoints. The preview server serves the distributions
-  and `/inputs/`.
+- The preview server and a production build have none of these endpoints. The preview server serves the distributions,
+  `/inputs/` and `/test-assets/`.
 - Every response of the dev and preview servers carries `Cross-Origin-Opener-Policy: same-origin` and
   `Cross-Origin-Embedder-Policy: require-corp`, so the page is cross-origin isolated.
 
@@ -762,6 +780,7 @@ run in order on one click or one command.
 ## What it does not do
 
 - It collects nobody else's results: a record stays where it was written.
-- It downloads no model: an entry reads a local mirror, a file under `inputs/`, or nothing.
+- It downloads no model and no test asset: an entry reads a local mirror, a file under `inputs/` or of the fetched
+  test-asset root, or nothing.
 - It keeps no history and compares no two records.
 - A batch decides nothing from a result: it is a list of runs, and it leaves no record of its own.

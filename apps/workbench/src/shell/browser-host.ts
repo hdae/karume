@@ -1,8 +1,8 @@
 /**
  * The browser's host of a run, shared by the entry panel and the batch panel: the environment from
  * an adapter of `navigator.gpu` (with the backend the person declared), the checkout of the dev
- * server (or the build), the distributions and the input files of the dev server, and the save through
- * `POST /workbench/results`.
+ * server (or the build), the distributions, the input files and the test-asset files of the dev
+ * server, and the save through `POST /workbench/results`.
  *
  * SPEC: docs/spec/workbench.md#the-shell
  */
@@ -14,7 +14,7 @@ import type { WorkbenchRecord } from "@karume/sweep-app-support/record";
 import type { RunHost } from "../execute.ts";
 import { currentCheckout } from "./checkout.ts";
 import { browserDistributions } from "./distributions.ts";
-import { browserInputs } from "./inputs.ts";
+import { browserInputs, browserTestAssets } from "./inputs.ts";
 import { type SaveResult, saveRecord } from "./save.ts";
 
 /**
@@ -39,6 +39,7 @@ export const browserHost = (
   gpuOptions: {},
   openDistribution: browserDistributions(document.baseURI),
   openInput: browserInputs(document.baseURI),
+  openTestAsset: browserTestAssets(document.baseURI),
   // A record the dev server does not take is "not saved" with a reason; the page carries on.
   save: (record, text) => {
     onEnded(record);

@@ -513,6 +513,7 @@ describe("the entry's run", () => {
     },
     openDistribution: memoryDistributions(manifests, opened),
     openInput: () => Promise.reject(new Error("the entry reads no input file")),
+    openTestAsset: () => Promise.reject(new Error("the entry reads no test-asset file")),
   });
 
   const LATENTS = {

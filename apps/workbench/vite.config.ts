@@ -6,10 +6,14 @@ import { resultsPlugin } from "./vite-plugin-results.ts";
 
 export default defineConfig(({ command }) => ({
   plugins: [
-    // `/models/` and `/hf/` from the mount table the playground also serves, `/inputs/` (the
-    // files a local entry reads by ranges — the playground does not serve it), and COOP / COEP on
-    // every dev and preview response (first, so the results plugin's answers carry them too).
-    distributionsPlugin({ distributions: MOUNTS, inputs: "inputs" }),
+    // `/models/` and `/hf/` from the mount table the playground also serves, `/inputs/` and
+    // `/test-assets/` (the files a local entry reads by ranges: `inputs/` and the fetched test-asset
+    // root — the playground serves neither), and COOP / COEP on every dev and preview response
+    // (first, so the results plugin's answers carry them too).
+    distributionsPlugin({
+      distributions: MOUNTS,
+      directories: { inputs: "inputs", "test-assets": "outputs/test-assets" },
+    }),
     // The write-back and the checkout endpoint (dev server only), the baked-in checkout
     // (production build).
     resultsPlugin(),

@@ -847,6 +847,7 @@ describe("the entry's run", () => {
     },
     openDistribution: memoryDistributions({ "embeddinggemma-2": MANIFEST_TEXT }, opened),
     openInput: () => Promise.reject(new Error("the entry reads no input file")),
+    openTestAsset: () => Promise.reject(new Error("the entry reads no test-asset file")),
     backend: "test",
   });
 

@@ -8,6 +8,7 @@ import {
   type DistributionRequest,
   type DistributionResponse,
   handleDistributionRequest,
+  servedDirectories,
 } from "../plugin.ts";
 
 const BYTES = Uint8Array.from({ length: 64 }, (_, index) => index);
@@ -160,7 +161,11 @@ describe("handleDistributionRequest", () => {
 
   describe("the inputs route", () => {
     const input = (url: string, inputs: string | undefined, headers: Record<string, string> = {}) =>
-      handleDistributionRequest({ method: "GET", url, headers }, mounts, inputs);
+      handleDistributionRequest(
+        { method: "GET", url, headers },
+        mounts,
+        inputs === undefined ? {} : { inputs },
+      );
 
     it("serves a file of the inputs directory by ranges, as a mount's file", async () => {
       const response = responded(
@@ -187,10 +192,48 @@ describe("handleDistributionRequest", () => {
       const write = await handleDistributionRequest(
         { method: "PUT", url: "/inputs/sub/blob.krm", headers: {} },
         mounts,
-        join(dir, "dist-a"),
+        { inputs: join(dir, "dist-a") },
       );
       expect(responded(write).status).toBe(405);
       expect((await input("/inputs/sub/blob.krm", undefined)).kind).toBe("pass");
+    });
+  });
+
+  describe("several served directories", () => {
+    const directories = (): Readonly<Record<string, string>> => ({
+      inputs: join(dir, "nope"),
+      "test-assets": join(dir, "dist-a"),
+    });
+    const request = (url: string, headers: Record<string, string> = {}) =>
+      handleDistributionRequest({ method: "GET", url, headers }, mounts, directories());
+
+    it("serves each directory under its own route, by ranges", async () => {
+      const response = responded(
+        await request("/test-assets/sub/blob.krm", { range: "bytes=0-3" }),
+      );
+      expect(response.status).toBe(206);
+      expect(await bodyBytes(response)).toEqual(BYTES.slice(0, 4));
+      expect(responded(await request("/inputs/sub/blob.krm")).body).toEqual({
+        kind: "text",
+        text: "The inputs directory is missing",
+      });
+    });
+
+    it("answers 404 for a path that leaves a directory or a symlink out of it", async () => {
+      for (const url of ["/test-assets/../secret.txt", "/test-assets/escape.txt"]) {
+        expect(responded(await request(url)).status).toBe(404);
+      }
+    });
+
+    it("resolves the routes against the repository root and refuses a reserved or malformed route name", () => {
+      expect(servedDirectories("/repo", { "test-assets": "outputs/test-assets" })).toEqual({
+        "test-assets": "/repo/outputs/test-assets",
+      });
+      for (const route of ["models", "hf", "workbench", "Test", "a/b", ""]) {
+        expect(() => servedDirectories("/repo", { [route]: "x" })).toThrow(
+          `The served directory route '${route}'`,
+        );
+      }
     });
   });
 
