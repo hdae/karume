@@ -358,7 +358,7 @@ writing the asset always computes on the AVX2 kernels with 6 threads, the condit
 published asset (`_shared/cpu_pin.py`): `python -m wan.text_embeds` re-executes itself with
 `ATEN_CPU_CAPABILITY=avx2`, `MKL_ENABLE_INSTRUCTIONS=AVX2` and `ONEDNN_MAX_CPU_ISA=AVX2`, and a write
 without them fails. This rests on torch's implementation behaviour, so a torch upgrade must re-check
-that a rebuild reproduces the published bytes.
+that a rebuild reproduces the published tensors (the file's bytes differ where its metadata does).
 
 Measured on 2026-10-02 (6-core desktop CPU): about 2.2–2.5 minutes per prompt, 9–10 minutes in all,
 5,280,288 bytes, and the second run wrote the same bytes. Peak anonymous memory is 11.4 GiB; with

@@ -1,5 +1,6 @@
-"""Pin the CPU kernels torch computes a recipe's values with, so that a rebuild on any x86-64
-machine with AVX2 reproduces the published artifact bit for bit.
+"""Pin the CPU kernels torch computes a recipe's values with, so that a rebuild reproduces the
+tensor values of the published artifact bit for bit (measured on two machines: the AVX2-only CPU
+the artifacts were made on and an AVX-512 CPU; x86-64 with AVX2 only).
 
 Some recipes write values that depend on which CPU kernels torch picks: the GPTQ calibration of
 `deberta.export --dtype i4` amplifies last-bit f32 differences of the calibration forward (about a
@@ -8,8 +9,9 @@ changes), and `wan.text_embeds` runs umT5 in bf16, whose AVX2 and AVX-512 (avx51
 give different values. The published artifacts were made on an AVX2-only CPU with 6 threads, so
 those recipes always compute on the AVX2 kernels with {@link PIN_THREADS} intra-op threads.
 
-ATen, MKL and oneDNN read their instruction-set limits from the environment when torch is first
-imported, so setting `os.environ` inside a process that has already imported torch has no effect.
+ATen reads its instruction-set limit from the environment at its first operation (measured), and
+MKL and oneDNN at their own first use, so setting `os.environ` inside a process that has already
+computed with torch has no effect.
 A recipe's command-line entry therefore re-executes itself with {@link PIN_ENVIRONMENT} merged into
 the environment ({@link reexec_with_pin}), and the path that writes the artifact refuses to run
 without the pin ({@link assert_pin}).
@@ -27,7 +29,7 @@ from collections.abc import Mapping
 from typing import Any
 
 #: The environment that limits ATen, MKL and oneDNN to the AVX2 kernels. MUST be in the process
-#: environment before torch is imported (the module doc).
+#: environment before torch computes anything (the module doc).
 PIN_ENVIRONMENT: Mapping[str, str] = {
     "ATEN_CPU_CAPABILITY": "avx2",
     "MKL_ENABLE_INSTRUCTIONS": "AVX2",
