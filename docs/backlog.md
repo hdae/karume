@@ -88,7 +88,15 @@ maintainer's ruling of 2026-11-06).
      first misses — 2 at the first step, 5 at the second, 5 at the third — and 9 that follow one). So a miss is
      one draft that leaves the torch drafter's and stays off it, not a region of the input going wrong. Whether
      each first miss is a near tie between two tokens is not known: the drafter's graph returns token ids, not
-     logits.
+     logits. Measured in torch the same day (the goldens' own procedure re-run on the CPU with the head's logits
+     kept; files in `outputs/misc/drafter-margins-26b/`, outside git): the re-run reproduces the three goldens
+     exactly (no draft and no token differs), and at each of the 12 first misses the runtime's token is the torch
+     drafter's second choice, the two logits 0.013 to 1.036 apart (logits near 23 to 40; each within the lowest
+     4.5% of its case's 600 margins). Of the 1800 drafts, 93 have a margin of at most 1.036: the runtime matches 79
+     of them, and no first miss lies above it. So the misses are swaps of two close candidates, not wrong drafts;
+     what stays open is their size — a swap across a margin of 1.036 means the runtime's logits differ from
+     torch's by that order at some drafts, which 12B (2 misses) does not show — and whether the floor of 99% fits
+     26B is the maintainer's call.
    - 26B's vision: in the `later` item "Vision on E2B / E4B" (the maintainer's ruling of 2026-11-27);
    - the grouped `expert_linear` in a chat's decode in Chrome on the RTX 5070 Ti (its `kernel-check` identity passed
      there on 2026-11-19);
