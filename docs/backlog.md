@@ -66,7 +66,9 @@ maintainer's ruling of 2026-11-06).
      (`e2e_gemma4_26b_cut_drafter_test.ts`), where no draft is accepted. The export's three drafter goldens are in the
      test-asset dataset since 2026-12-01 (`goldens/gemma4-26b-qat-drafter/`), read by the mirror e2e's draft parity
      (`e2e_gemma4_qat_mirror_test.ts` ⑤, opt-in upstream parity), which is held on the 12 GB RTX 3080 Ti with its
-     reason stated. Left: a GPU run of that case on a card that holds 26B's weights.
+     reason stated. The same check is the workbench entry `gemma4-draft-parity` since 2026-12-03
+     (`@karume/gemma4-drafter-check`, shared with that e2e case; its Node runs of 12B and E2B on the RTX 3080 Ti
+     matched 1800 of 1800 drafts). Left: that entry for 26B in Chrome on the RTX 5070 Ti.
    - 26B's vision: in the `later` item "Vision on E2B / E4B" (the maintainer's ruling of 2026-11-27);
    - the grouped `expert_linear` in a chat's decode in Chrome on the RTX 5070 Ti (its `kernel-check` identity passed
      there on 2026-11-19);
@@ -88,6 +90,24 @@ maintainer's ruling of 2026-11-06).
     perf-ledger K-110. Left: the Playground's gemma4-bench page still fixes `speculative` off, and whether E2B's
     measurement notes on the card ("without the drafter" — `GEMMA4_MEASUREMENTS` in
     `tools/export-recipes/gemma4/card.py`) gain a measurement with the drafter is the maintainer's decision.
+  - **A 4-bit rounding of SBV2's text encoder that is deterministic and nearer to f32 (filed 2026-12-03, the
+    maintainer: pin the kernels now, try to improve later)**: the int4 encoder of `karume-sbv2-jvnv` (DeBERTa,
+    GPTQ, the default preset's `i8+bert4`) has a relative L2 error of about 0.29 against f32 on its last hidden
+    state, 6.5 times the int8 encoder's 0.044, and sequential GPTQ amplifies last-bit differences of the
+    calibration forward until about a quarter of the 4-bit codes differ between two builds (another CPU's kernels,
+    another thread count). Two such builds are as far from each other (0.34 to 0.38) as each is from f32, and the
+    maintainer heard a different emotional rendering from a build on the AVX-512 kernels, with no collapse. The
+    published values are held by the CPU kernel pin (`_shared/cpu_pin.py`), which rests on torch's implementation
+    behaviour (a torch upgrade must re-check reproduction; a guarantee across CPU vendors, MKL's conditional
+    numerical reproducibility, is not set). Candidates, none measured: a calibration computed in f64 or with a
+    fixed summation order, a rounding without sequential error feedback, more bits on the layers that carry the
+    error, int8 for the encoder where the size allows.
+  - **Wan2.2's fixed-prompt embeddings depend on the bf16 compute path (filed 2026-12-03)**: umT5 runs in bf16 on
+    the CPU, as the upstream does, and the AVX2 and AVX-512 kernels give embeddings that differ by as much as bf16
+    itself costs against f32 (relative RMS 3e-2 to 7e-2; in the published asset the row of one token of
+    `cat-dog-baking` is collapsed, 1.3e-1 for that prompt against 3.4e-2 on the AVX-512 kernels). The published
+    tensors are held by the same pin. Computing them in f32 would be stable to about 1e-6 across kernels; it changes
+    the asset, so the torch references and the sha256 rows of the fixed-prompt videos are made again with it.
   - **Small checks found while preparing 0.23.0 (filed 2026-11-19; none approved yet)**:
     - The Wan recipe has no build from published containers pinned by digest, which Anima's and Irodori's have: a
       rebuild needs the series, or series folders laid out from a mirror by hand (0.23.0 did the latter). Filed
@@ -473,7 +493,16 @@ maintainer's ruling of 2026-11-06).
     three Irodori ones, `karume-gemma4` and `karume-gemma4-qat-mobile`, and `karume-irodori-v4-large`'s with them,
     since it references `karume-irodori-v4-small`); `karume-sbv2-jvnv`'s and `karume-wan2.2`'s stay patched, their
     `generator` naming the earlier build, because the development machine holds neither SBV2's upstream inputs and
-    series nor Wan2.2's series — rebuilding them is a re-export, filed with the next change to either recipe. The release's uploads sent
+    series nor Wan2.2's series — rebuilding them is a re-export, filed with the next change to either recipe. Both were
+    re-exported on 2026-12-03 from the pinned upstream snapshots and assembled with `generator` `karume/0.25.0`:
+    every weight and tensor equals the published one once the two recipes whose values depend on the CPU kernels
+    (`deberta.export`, `wan.text_embeds`) compute on the AVX2 kernels with 6 threads (`_shared/cpu_pin.py` — the
+    development machine's CPU changed from AVX2 to AVX-512 on 2026-10-05, and without the pin the int4 text encoder
+    and the text embeddings come out different). SBV2's containers differ from the published ones in part 1 alone
+    (the descriptor gained `provenance.upstreamRevision`), Wan2.2's in nothing but the manifest's `generator` and
+    the revision of `karume-umt5-xxl` it references; Wan2.2 keeps the published `text_embeds.safetensors` (a
+    rebuilt file has the same tensors and other metadata, and its sha256 is tied to the torch references). The local
+    mirror `models/karume-sbv2-jvnv` holds the rebuild; neither is uploaded (the maintainer's approval). The release's uploads sent
     manifests and cards only, so no weight part moved and there is no fragmentation to record; the published smoke
     passed on Node and on Deno (19 manifests and SBV2's `fromPretrained`). `karume-depth-anything-v2`'s line on Base and Large now cites the `license` of the
     model cards of `Depth-Anything-V2-Base-hf` and `-Large-hf`, each pinned at the commit read (the maintainer's
