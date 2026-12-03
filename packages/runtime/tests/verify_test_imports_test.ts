@@ -9,16 +9,20 @@
 //   and the workbench (`apps/workbench`) reach `@karume/kernel-checks`.** The kernel identity
 //   checks drive runtime internals; ADR 0129 names exactly two consumers: the runtime GPU tests
 //   and the browser app that runs the checks.
+// - **Only the e2e tests (`packages/e2e/tests/*_test.ts`, through their helpers) and the
+//   workbench reach `@karume/gemma4-drafter-check`.** The draft-parity check of the Gemma 4 MTP
+//   drafter drives `@karume/models` internals the same way; its two consumers are the QAT mirror
+//   e2e and the workbench entry that runs it in a browser.
 //
-// `dependency_graph_test.ts` cannot see either rule: it walks the published entry points only, and
+// `dependency_graph_test.ts` cannot see these rules: it walks the published entry points only, and
 // tests are not entry points. This gate walks the static module graph
 // (`@karume/test-support/module-graph`) from every root of the workspace — every `*_test.ts` and
 // every source file outside a `tests/` directory (a file under `tests/` that is not a test is a
 // helper or a fixture, reached through the tests that import it) — and fails on a root that
 // reaches a forbidden file through any chain of imports, naming the chain. Roots are the tracked
 // and the untracked-but-not-ignored files (`git ls-files --cached --others --exclude-standard`),
-// so a new test file is checked before it is added. The workbench and `packages/kernel-checks`
-// themselves are not roots of the kernel-checks rule (they are its allowed side).
+// so a new test file is checked before it is added. The workbench and the restricted package
+// itself are not roots of a private package's rule (they are its allowed side).
 //
 // MUST: an unresolvable `@karume/*` specifier throws, like the dependency graph gate — a chain
 // that the walk cannot follow would otherwise read as "reaches nothing".
@@ -59,6 +63,39 @@ type Verdict = {
   readonly kernelChecks: readonly string[];
   /** Allowed roots that reach `@karume/kernel-checks` (a control: zero means the walk saw nothing). */
   readonly kernelChecksConsumers: number;
+  /** One sentence per root that breaks the gemma4-drafter-check rule. */
+  readonly drafterCheck: readonly string[];
+  /** e2e tests that reach `@karume/gemma4-drafter-check` (the same control). */
+  readonly drafterCheckConsumers: number;
+};
+
+/** A private package only its allowed side and one kind of test may reach. */
+type RestrictedPackage = {
+  readonly name: string;
+  /** Repository-relative, with the trailing slash. */
+  readonly directory: string;
+  /** Roots that are not judged (the package itself and the app that runs it). */
+  readonly allowedSide: RegExp;
+  /** Roots that may reach it and are counted as its consumers. */
+  readonly consumer: RegExp;
+  /** The end of a violation's sentence. */
+  readonly rule: string;
+};
+
+const KERNEL_CHECKS: RestrictedPackage = {
+  name: "@karume/kernel-checks",
+  directory: "packages/kernel-checks/",
+  allowedSide: /^(apps\/workbench|packages\/kernel-checks)\//,
+  consumer: /^packages\/runtime\/tests\/gpu_[^/]*_test\.ts$/,
+  rule: "only the runtime GPU tests and the workbench may reach @karume/kernel-checks",
+};
+
+const DRAFTER_CHECK: RestrictedPackage = {
+  name: "@karume/gemma4-drafter-check",
+  directory: "packages/gemma4-drafter-check/",
+  allowedSide: /^(apps\/workbench|packages\/gemma4-drafter-check)\//,
+  consumer: /^packages\/e2e\/tests\/[^/]*_test\.ts$/,
+  rule: "only the e2e tests and the workbench may reach @karume/gemma4-drafter-check",
 };
 
 const TYPESCRIPT = /\.(ts|tsx|mts|cts)$/;
@@ -171,29 +208,38 @@ const judgeTestImports = async (workspace: Workspace): Promise<Verdict> => {
     ).values(),
   ].map((chain) => `${describeChain(chain)} — a published package's test reaches packages/e2e`);
 
-  const kernelChecksDirectory = href("packages/kernel-checks/");
-  const allowedSide = /^(apps\/workbench|packages\/kernel-checks)\//;
-  const gpuTest = /^packages\/runtime\/tests\/gpu_[^/]*_test\.ts$/;
-  const kernelRoots = roots.filter((path) => !allowedSide.test(path));
-  const kernelChains = reachingRoots(
-    edges,
-    kernelRoots.map(href),
-    (edge) =>
-      edge.resolved.startsWith(kernelChecksDirectory) ||
-      packageNameOf(edge.written) === "@karume/kernel-checks",
-  );
-  const kernelChecks: string[] = [];
-  let kernelChecksConsumers = 0;
-  for (const [rootUrl, chain] of kernelChains) {
-    if (gpuTest.test(relative(rootUrl))) {
-      kernelChecksConsumers += 1;
-      continue;
-    }
-    kernelChecks.push(
-      `${describeChain(chain)} — only the runtime GPU tests and the workbench may reach @karume/kernel-checks`,
+  /** The violations of a restricted package's rule, and its consumers counted. */
+  const judgeRestricted = (
+    restricted: RestrictedPackage,
+  ): { readonly violations: string[]; readonly consumers: number } => {
+    const directory = href(restricted.directory);
+    const chains = reachingRoots(
+      edges,
+      roots.filter((path) => !restricted.allowedSide.test(path)).map(href),
+      (edge) =>
+        edge.resolved.startsWith(directory) || packageNameOf(edge.written) === restricted.name,
     );
-  }
-  return { e2e, kernelChecks, kernelChecksConsumers };
+    const violations: string[] = [];
+    let consumers = 0;
+    for (const [rootUrl, chain] of chains) {
+      if (restricted.consumer.test(relative(rootUrl))) {
+        consumers += 1;
+        continue;
+      }
+      violations.push(`${describeChain(chain)} — ${restricted.rule}`);
+    }
+    return { violations, consumers };
+  };
+
+  const kernel = judgeRestricted(KERNEL_CHECKS);
+  const drafter = judgeRestricted(DRAFTER_CHECK);
+  return {
+    e2e,
+    kernelChecks: kernel.violations,
+    kernelChecksConsumers: kernel.consumers,
+    drafterCheck: drafter.violations,
+    drafterCheckConsumers: drafter.consumers,
+  };
 };
 
 /** Reads a module for the walk: a non-TypeScript import (`.json`, `.wgsl?raw`) has no edges. */
@@ -267,6 +313,15 @@ test("no test of a published package reaches packages/e2e, and only the runtime 
   );
 });
 
+test("only the e2e tests and the workbench reach @karume/gemma4-drafter-check", async () => {
+  const verdict = await judgeTestImports(repositoryWorkspace());
+  assertEquals(verdict.drafterCheck, [], "the draft-parity check has two consumers");
+  assert(
+    verdict.drafterCheckConsumers > 0,
+    "no e2e test reaches @karume/gemma4-drafter-check — the walk no longer sees the imports it gates",
+  );
+});
+
 describe("test import gate (fabricated workspaces)", () => {
   const root = new URL("file:///workspace/");
   const at = (path: string): string => new URL(path, root).href;
@@ -286,6 +341,13 @@ describe("test import gate (fabricated workspaces)", () => {
       },
     ],
     ["@karume/e2e", { directory: at("packages/e2e/"), exports: new Map() }],
+    [
+      "@karume/gemma4-drafter-check",
+      {
+        directory: at("packages/gemma4-drafter-check/"),
+        exports: new Map([[".", at("packages/gemma4-drafter-check/mod.ts")]]),
+      },
+    ],
   ]);
   const base: Readonly<Record<string, string>> = {
     "packages/runtime/mod.ts": "export const run = 1;",
@@ -295,6 +357,9 @@ describe("test import gate (fabricated workspaces)", () => {
     "packages/runtime/tests/gpu_subgroup_test.ts": `import { check } from "./helpers/kernel-check-assert.ts";`,
     "apps/workbench/src/entries/kernel-check.ts": `import { check } from "@karume/kernel-checks";`,
     "packages/hub/tests/fetch_test.ts": `import "vite-plus/test";`,
+    "packages/gemma4-drafter-check/mod.ts": `import { run } from "@karume/runtime"; export const draft = run;`,
+    "packages/e2e/tests/e2e_gemma4_qat_mirror_test.ts": `import { draft } from "@karume/gemma4-drafter-check";`,
+    "apps/workbench/src/entries/local/gemma4-draft-parity.ts": `import { draft } from "@karume/gemma4-drafter-check";`,
   };
 
   const judge = (overrides: Readonly<Record<string, string>> = {}): Promise<Verdict> => {
@@ -312,8 +377,14 @@ describe("test import gate (fabricated workspaces)", () => {
     });
   };
 
-  it("passes the allowed shape: a runtime GPU test through its helper, and the workbench", async () => {
-    assertEquals(await judge(), { e2e: [], kernelChecks: [], kernelChecksConsumers: 1 });
+  it("passes the allowed shape: a runtime GPU test through its helper, an e2e test, and the workbench", async () => {
+    assertEquals(await judge(), {
+      e2e: [],
+      kernelChecks: [],
+      kernelChecksConsumers: 1,
+      drafterCheck: [],
+      drafterCheckConsumers: 1,
+    });
   });
 
   it("flags a hub test that imports an e2e helper by relative path", async () => {
@@ -380,6 +451,25 @@ describe("test import gate (fabricated workspaces)", () => {
       "packages/runtime/src/check.ts": `import "@karume/kernel-checks";`,
     });
     assertEquals(verdict.kernelChecks.length, 2, verdict.kernelChecks.join("\n"));
+  });
+
+  it("flags a models test that imports @karume/gemma4-drafter-check, naming the chain", async () => {
+    const verdict = await judge({
+      "packages/models/tests/helpers/drafts.ts": `export * from "@karume/gemma4-drafter-check";`,
+      "packages/models/tests/speculative_test.ts": `import "./helpers/drafts.ts";`,
+    });
+    assertEquals(verdict.drafterCheck, [
+      "packages/models/tests/speculative_test.ts → packages/models/tests/helpers/drafts.ts → packages/gemma4-drafter-check/mod.ts — only the e2e tests and the workbench may reach @karume/gemma4-drafter-check",
+    ]);
+  });
+
+  it("flags a runtime GPU test and a published source file that reach gemma4-drafter-check by relative path", async () => {
+    const verdict = await judge({
+      "packages/runtime/tests/gpu_drafts_test.ts": `import "../../gemma4-drafter-check/mod.ts";`,
+      "packages/models/src/check.ts": `import "../../gemma4-drafter-check/mod.ts";`,
+    });
+    assertEquals(verdict.drafterCheck.length, 2, verdict.drafterCheck.join("\n"));
+    assertEquals(verdict.drafterCheckConsumers, 1);
   });
 
   it("throws on a @karume subpath the member does not export instead of reading it as no edge", async () => {
