@@ -86,6 +86,13 @@ const entry: Entry = {
         "Record the hidden state the drafter is given at every cycle (to compare with torch offline; about 9 MB of base64 for 26b's three cases)",
       default: false,
     },
+    {
+      kind: "boolean",
+      name: "recordStates",
+      label:
+        "Record the target's state slots the drafter reads, every row a cycle read, as stored (one case only: they fill most of the 64 MiB record limit)",
+      default: false,
+    },
     sourceParameter("How a browser reads the distribution"),
   ],
   run: (context) => runGemma4DraftParity(context, host),

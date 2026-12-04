@@ -25,7 +25,7 @@ import type { DistributionFacts, TestAssetFacts } from "../entry.ts";
 import { MODELS_VERSION } from "../session-ab/data.ts";
 
 /** The format of the entry's `data`. */
-export const DRAFT_PARITY_FORMAT = "karume-gemma4-draft-parity/3";
+export const DRAFT_PARITY_FORMAT = "karume-gemma4-draft-parity/4";
 
 /** The mount of the q4_0 QAT line, whose models carry the MTP drafters. */
 export const MOUNT = "gemma4-qat" satisfies MountName;
@@ -87,6 +87,8 @@ export type DraftParityRequest = {
   readonly session: SessionOptions;
   /** Whether each case's hidden states handed to the drafter are recorded. */
   readonly recordHidden: boolean;
+  /** Whether the case's target state slots the drafter reads are recorded (one case only). */
+  readonly recordStates: boolean;
 };
 
 /** Whether a request is the e2e's configuration: all three cases, f32 full states. */
@@ -105,14 +107,32 @@ export type RecordedHidden = {
   readonly base64: string;
 };
 
+/** One state slot the drafter reads, as the record carries it. */
+export type RecordedState = {
+  /** The slot's name in the graphs. */
+  readonly name: string;
+  /** The slot's storage on the GPU; the bytes are as stored. */
+  readonly dtype: "f32" | "f16";
+  /** Whether the slot belongs to a sliding-window layer. */
+  readonly sliding: boolean;
+  /** The logical rows kept, [start, end). */
+  readonly rows: readonly [number, number];
+  /** [heads, end - start, depth]. */
+  readonly shape: readonly [number, number, number];
+  /** The rows' raw little-endian bytes, head-major, then row, then depth, in base64. */
+  readonly base64: string;
+};
+
 /** One case in the data. */
-export type DraftParityCase = Omit<DraftCaseCounts, "hidden"> & {
+export type DraftParityCase = Omit<DraftCaseCounts, "hidden" | "states"> & {
   readonly name: DrafterCase;
   readonly golden: GoldenFacts;
   /** Whether the drafts reach the case's distinct floor. */
   readonly distinctHolds: boolean;
   /** Row c: the hidden the drafter was given at cycle c; present only when the run asked for it. */
   readonly hidden?: RecordedHidden;
+  /** The target's state slots the drafter reads, every row a cycle read; present only when asked. */
+  readonly states?: readonly RecordedState[];
 };
 
 /** The `data` of a run. */
@@ -138,18 +158,22 @@ export type DraftParityData = {
 /** Bytes per `btoa` call: a multiple of 3, so the pieces join with no padding between them. */
 const BASE64_CHUNK = 3 * 8192;
 
-/** `values` as little-endian f32 bytes in base64, a chunk at a time (no per-byte concatenation). */
-const base64OfF32 = (values: Float32Array<ArrayBuffer>): string => {
-  // The bit patterns as integers, written little-endian whatever the platform's order.
-  const bits = new Uint32Array(values.buffer, values.byteOffset, values.length);
-  const view = new DataView(new ArrayBuffer(values.length * 4));
-  bits.forEach((word, index) => view.setUint32(index * 4, word, true));
-  const bytes = new Uint8Array(view.buffer);
+/** `bytes` in base64, a chunk at a time (no per-byte concatenation). */
+const base64OfBytes = (bytes: Uint8Array<ArrayBuffer>): string => {
   const pieces: string[] = [];
   for (let offset = 0; offset < bytes.length; offset += BASE64_CHUNK) {
     pieces.push(btoa(String.fromCharCode(...bytes.subarray(offset, offset + BASE64_CHUNK))));
   }
   return pieces.join("");
+};
+
+/** `values` as little-endian f32 bytes in base64. */
+const base64OfF32 = (values: Float32Array<ArrayBuffer>): string => {
+  // The bit patterns as integers, written little-endian whatever the platform's order.
+  const bits = new Uint32Array(values.buffer, values.byteOffset, values.length);
+  const view = new DataView(new ArrayBuffer(values.length * 4));
+  bits.forEach((word, index) => view.setUint32(index * 4, word, true));
+  return base64OfBytes(new Uint8Array(view.buffer));
 };
 
 /** A case's kept hidden states (cycles rows) as the record carries them. */
@@ -178,10 +202,18 @@ export const draftParityData = (input: {
     distribution: input.distribution,
     containers: input.containers,
     modelsVersion: MODELS_VERSION,
-    cases: input.cases.map(({ hidden, ...counts }) => ({
+    cases: input.cases.map(({ hidden, states, ...counts }) => ({
       ...counts,
       distinctHolds: distinctHolds(counts),
       ...(hidden === undefined ? {} : { hidden: recordedHidden(hidden, counts.cycles) }),
+      ...(states === undefined
+        ? {}
+        : {
+            states: states.map(({ bytes, ...slot }) => ({
+              ...slot,
+              base64: base64OfBytes(bytes),
+            })),
+          }),
     })),
     total: { matched, drafts, rate, floor: MATCH_FLOOR },
   };
@@ -228,6 +260,18 @@ const hiddenLines = (data: DraftParityData): readonly string[] => {
   return recorded.length === 0 ? [] : [`hidden states recorded: ${recorded.join(" · ")}`];
 };
 
+/** The cases' recorded state slots, when the run recorded them: each slot's shape and dtype. */
+const stateLines = (data: DraftParityData): readonly string[] => {
+  const recorded = data.cases.flatMap(({ name, states }) =>
+    states === undefined
+      ? []
+      : [
+          `${name}: ${states.map((slot) => `${slot.name} [${slot.shape.join(", ")}] ${slot.dtype}`).join(" · ")}`,
+        ],
+  );
+  return recorded.length === 0 ? [] : [`state slots recorded: ${recorded.join(" · ")}`];
+};
+
 /** The result of a run: `pass` when the judgement holds over the cases that ran. */
 export const draftParityResult = (data: DraftParityData): EntryResult => {
   const judgement = judgeDraftParity(data.cases);
@@ -244,6 +288,7 @@ export const draftParityResult = (data: DraftParityData): EntryResult => {
       firstLine(data),
       ...data.cases.flatMap((result) => [caseLine(result), ...mismatchLines(result)]),
       ...hiddenLines(data),
+      ...stateLines(data),
       `total: ${matched}/${drafts} = ${percent(rate, 2)} · ${judgement.holds ? "pass" : `fail (${reasons.join("; ")})`}`,
     ],
     data,

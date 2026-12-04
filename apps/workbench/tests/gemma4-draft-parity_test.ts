@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   FAKE_HIDDEN,
   fakePair,
+  fakeStateValue,
   type FakePairSpec,
   goldenDrafts,
   goldenFile,
@@ -165,13 +166,14 @@ const harness = (
 };
 
 describe("the gemma4-draft-parity entry", () => {
-  it("declares 26b, all three cases, f32 full states, no hidden states and the cached route as its defaults", () => {
+  it("declares 26b, all three cases, f32 full states, no hidden states, no state slots and the cached route as its defaults", () => {
     expect(draftParity.id).toBe("gemma4-draft-parity");
     expect(parseParameters(draftParity.parameters, {})).toEqual({
       model: "26b",
       cases: [...CASES],
       fullStateStorage: "f32",
       recordHidden: false,
+      recordStates: false,
       source: "cached",
     });
   });
@@ -427,6 +429,85 @@ describe("the gemma4-draft-parity entry", () => {
     expect(data.request.recordHidden).toBe(false);
     expect(data.cases.filter((recorded) => "hidden" in recorded)).toEqual([]);
     expect(result.summary?.some((line) => line.startsWith("hidden states"))).toBe(false);
+  });
+
+  it("with recordStates and one case, records the drafter's state slots, every row a cycle read, as stored in base64, and the summary gives their shape and dtype", async () => {
+    // T = 5 and 10 cycles: the cycles read the full slots' rows [0, 14) and the sliding slots' (window
+    // 4) rows [1, 14).
+    const run = harness({
+      given: { cases: "readme-recipes", fullStateStorage: "f16", recordStates: "true" },
+      files: goldensOf("26b", goldenFile({ promptLength: 5, cycles: 10 })),
+    });
+    const result = await runGemma4DraftParity(run.context, run.host);
+    const data = result.data as {
+      request: { recordStates: boolean };
+      cases: {
+        states?: {
+          name: string;
+          dtype: "f32" | "f16";
+          sliding: boolean;
+          rows: number[];
+          shape: number[];
+          base64: string;
+        }[];
+      }[];
+    };
+    expect(data.request.recordStates).toBe(true);
+    const states = data.cases[0]?.states ?? [];
+    expect(
+      states.map(({ name, dtype, sliding, rows, shape }) => ({
+        name,
+        dtype,
+        sliding,
+        rows,
+        shape,
+      })),
+    ).toEqual([
+      { name: "l0.k", dtype: "f32", sliding: true, rows: [1, 14], shape: [2, 13, 8] },
+      { name: "l0.v", dtype: "f32", sliding: true, rows: [1, 14], shape: [2, 13, 8] },
+      { name: "l1.k", dtype: "f16", sliding: false, rows: [0, 14], shape: [1, 14, 8] },
+      { name: "l1.v", dtype: "f16", sliding: false, rows: [0, 14], shape: [1, 14, 8] },
+    ]);
+    for (const { name, dtype, rows, shape, base64 } of states) {
+      const values: number[] = [];
+      for (let head = 0; head < (shape[0] ?? 0); head += 1) {
+        for (let row = rows[0] ?? 0; row < (rows[1] ?? 0); row += 1) {
+          for (let d = 0; d < (shape[2] ?? 0); d += 1)
+            values.push(fakeStateValue(name, head, row, d));
+        }
+      }
+      const expected =
+        dtype === "f16"
+          ? new Float16Array(new ArrayBuffer(values.length * 2))
+          : new Float32Array(new ArrayBuffer(values.length * 4));
+      expected.set(values);
+      const decoded = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+      expect(decoded).toEqual(new Uint8Array(expected.buffer));
+    }
+    expect(result.summary?.at(-2)).toBe(
+      "state slots recorded: readme-recipes: l0.k [2, 13, 8] f32 · l0.v [2, 13, 8] f32 · l1.k [1, 14, 8] f16 · l1.v [1, 14, 8] f16",
+    );
+    expect(result.verdict).toBe("pass");
+  });
+
+  it("refuses recordStates with more than one case before anything is opened", async () => {
+    const run = harness({ given: { cases: "short-en,readme-recipes", recordStates: "true" } });
+    await expect(runGemma4DraftParity(run.context, run.host)).rejects.toThrow(
+      "Parameter recordStates: the state slots of one case fill most of the 64 MiB record limit; run one case at a time (2 were chosen)",
+    );
+    expect(run.opened).toEqual([]);
+    expect(run.reads).toEqual([]);
+    expect(run.log).toEqual([]);
+  });
+
+  it("without recordStates, records the parameter as off, reads no state slot and no case carries them", async () => {
+    const run = harness();
+    const result = await runGemma4DraftParity(run.context, run.host);
+    const data = result.data as { request: { recordStates: boolean }; cases: object[] };
+    expect(data.request.recordStates).toBe(false);
+    expect(data.cases.filter((recorded) => "states" in recorded)).toEqual([]);
+    expect(run.log.filter((line) => line.startsWith("read state"))).toEqual([]);
+    expect(result.summary?.some((line) => line.startsWith("state slots"))).toBe(false);
   });
 
   it("fails a case whose drafts are stuck under the distinct floor, though the rate holds", async () => {

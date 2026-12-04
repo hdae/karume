@@ -92,6 +92,13 @@ export const runGemma4DraftParity = async (
   }
   const fullStateStorage = choiceValue(parameters, "fullStateStorage", FULL_STATE_STORAGES);
   const recordHidden = booleanValue(parameters, "recordHidden");
+  const recordStates = booleanValue(parameters, "recordStates");
+  if (recordStates && cases.length > 1) {
+    throw new ParameterError(
+      "recordStates",
+      `the state slots of one case fill most of the 64 MiB record limit; run one case at a time (${cases.length} were chosen)`,
+    );
+  }
   const opened = await openDistribution(MOUNT, choiceValue(parameters, "source", SOURCE_KINDS));
   const loaded = await loadManifest(opened.ref, { signal });
   const quant = referenceQuant(
@@ -144,6 +151,7 @@ export const runGemma4DraftParity = async (
       const counts = await runDraftCase(pair, golden, {
         signal,
         keepHidden: recordHidden,
+        keepStates: recordStates,
         onProgress: ({ cycle, cycles }) => {
           if (cycle === cycles || cycle % CYCLE_REPORT === 0) {
             progress(`${name}: cycle ${cycle} / ${cycles}`);
@@ -161,7 +169,16 @@ export const runGemma4DraftParity = async (
   }
   return draftParityResult(
     draftParityData({
-      request: { mount: MOUNT, model, quant, cases, fullStateStorage, session, recordHidden },
+      request: {
+        mount: MOUNT,
+        model,
+        quant,
+        cases,
+        fullStateStorage,
+        session,
+        recordHidden,
+        recordStates,
+      },
       distribution: opened.facts,
       containers: components.part0Sha256,
       cases: results,
