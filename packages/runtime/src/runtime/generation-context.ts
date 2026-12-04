@@ -24,7 +24,7 @@ import type { IrDim, IrGraph } from "../format/ir.ts";
 import { STORAGE_USAGE } from "../gpu/arena.ts";
 import { assertDeviceUsable, type GpuContext, RUNTIME_INTERNAL } from "../gpu/device.ts";
 import { discardFailureScopes, popFailureScopes, pushFailureScopes } from "../gpu/error-scope.ts";
-import { BUFFER_USAGE } from "../gpu/webgpu-constants.ts";
+import { BUFFER_USAGE, MAP_MODE } from "../gpu/webgpu-constants.ts";
 import {
   assertStateStorageDepth,
   slotStateStorage,
@@ -99,6 +99,27 @@ export type StateSlotBacking = {
    * the shapes of an f32 and an f16 slot match, so nothing else tells a packed slot from an f32 one.
    */
   readonly storage: StateStorage;
+};
+
+/**
+ * Logical rows of one state slot read back to the host ({@link readStateRows}) — a diagnostic copy,
+ * not a path of generation.
+ */
+export type StateRows = {
+  /** The slot's binding-resolved shape including capacity, `[B, Hkv, C, D]`. */
+  readonly shape: readonly number[];
+  /** How the bytes are stored: f16 slots come back as their f16 bytes, not widened. */
+  readonly storage: StateStorage;
+  /** The slot's sliding window (undefined for a full slot). */
+  readonly window: number | undefined;
+  /** The logical rows read, `[start, end)`. */
+  readonly start: number;
+  readonly end: number;
+  /**
+   * The rows' bytes as the slot stores them (little-endian): plane (`B·Hkv`) major, then logical row
+   * in order, then depth — `B·Hkv·(end − start)·D` elements.
+   */
+  readonly bytes: Uint8Array<ArrayBuffer>;
 };
 
 /**
@@ -331,6 +352,8 @@ type GenerationContextInternals = {
   defer(pastLength: number, queryLength: number, chained?: ChainedRun): void;
   /** Poisons the context (failure of a run containing a state-changing dispatch — addendum 3). */
   poison(reason: string): void;
+  /** The body of {@link readStateRows}. */
+  readStateRows(name: string, start: number, end: number): Promise<StateRows>;
 };
 
 /**
@@ -647,6 +670,14 @@ export class GenerationContext {
   readonly #lengthValues = new Uint32Array(4);
   #pastLength = 0;
   /**
+   * The end of the highest logical row a run has written into the slots: the logical length, or
+   * beyond it by the rows a deferred run wrote ahead and the commit did not accept. A sliding ring of
+   * `C` rows holds the logical rows `[writtenEnd − C, writtenEnd)`, so a readback of a sliding slot
+   * is bounded by it ({@link readStateRows}) — the logical length alone cannot tell where the rows
+   * written ahead overwrote the ring.
+   */
+  #writtenEnd = 0;
+  /**
    * The deferred run waiting for commit (kept until {@link GenerationContext.commit} folds it).
    *
    * MUST: while it is set, run leases and `rewind` are refused. The physical ring already holds
@@ -845,6 +876,8 @@ export class GenerationContext {
       defer: (pastLength: number, queryLength: number, chained?: ChainedRun): void =>
         this.#defer(pastLength, queryLength, chained),
       poison: (reason: string): void => this.#poison(reason),
+      readStateRows: (name: string, start: number, end: number): Promise<StateRows> =>
+        this.#readStateRows(name, start, end),
     };
   }
 
@@ -1125,6 +1158,7 @@ export class GenerationContext {
     host: GenerationContextHost,
     source: GenerationContext,
     pastLength: number,
+    writtenEnd: number,
   ): Promise<GenerationContext> {
     const { gpu } = host;
     pushFailureScopes(gpu.device);
@@ -1173,6 +1207,8 @@ export class GenerationContext {
       // The logical length is the value captured in fork()'s synchronous section (the same moment
       // as the copied bytes).
       forked.#pastLength = pastLength;
+      // The copied ring keeps the source's layout, rows written ahead included.
+      forked.#writtenEnd = writtenEnd;
       context = forked;
       return context;
     } finally {
@@ -1379,6 +1415,7 @@ export class GenerationContext {
    */
   fork(): Promise<GenerationContext> {
     let pastLength: number;
+    let writtenEnd: number;
     try {
       this.#assertUsable("fork");
       if (this.#borrow !== undefined) {
@@ -1406,12 +1443,13 @@ export class GenerationContext {
         );
       }
       pastLength = this.#pastLength;
+      writtenEnd = this.#writtenEnd;
     } catch (cause) {
       return Promise.reject(cause);
     }
     const host = this.#host;
     return host.adopt(
-      () => GenerationContext.#forkFrom(host, this, pastLength),
+      () => GenerationContext.#forkFrom(host, this, pastLength, writtenEnd),
       "fork: cannot fork a GenerationContext on a disposed Session" +
         " (the Session's dispose was issued before the fork, or while the copy was being allocated)",
     );
@@ -1504,6 +1542,123 @@ export class GenerationContext {
   }
 
   /**
+   * The body of {@link readStateRows}: the checks and the capture in the synchronous section of the
+   * call, the copy on the Session's chain.
+   *
+   * MUST: the same quiescence as {@link GenerationContext.fork} at the call — no run in flight on
+   * this context (a borrower's run holds this lease too) and no batch reservation — so the logical
+   * length and the ring's high-water mark captured here are those of the bytes copied. The copy runs
+   * on the Session's chain after a flush, so a run issued after the call is encoded after it, and it
+   * reads committed rows only (`end ≤ pastLength`; the rows of a pending commit are not).
+   * MUST: a sliding slot refuses rows the ring has overwritten (below `writtenEnd − C`) — reading
+   * them would return another row's values with no sign of it.
+   */
+  #readStateRows(name: string, start: number, end: number): Promise<StateRows> {
+    const where = `readStateRows('${name}')`;
+    let slot: StateSlotBacking;
+    let window: number | undefined;
+    try {
+      this.#assertUsable(where);
+      if (this.#borrow !== undefined) {
+        throw new ExecutionError(
+          `${where}: a borrowing context's slots belong to the lender (read them from the lender context)`,
+        );
+      }
+      if (this.#runKind !== undefined) {
+        throw new ExecutionError(
+          `${where}: cannot read while a generation run or a batch is in progress on this context` +
+            " (await its settlement before calling)",
+        );
+      }
+      const backing = this.#slots.get(name);
+      if (backing === undefined) {
+        throw new ExecutionError(
+          `${where}: no state slot of that name (the slots: ${[...this.#slots.keys()].join(" / ")})`,
+        );
+      }
+      if (backing.shape.length !== 4) {
+        throw new ExecutionError(
+          `${where}: the slot's shape [${backing.shape.join(",")}] is not [B,Hkv,C,D]`,
+        );
+      }
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start) {
+        throw new ExecutionError(
+          `${where}: rows [${start}, ${end}) are not a non-empty range of non-negative integers`,
+        );
+      }
+      if (end > this.#pastLength) {
+        throw new ExecutionError(
+          `${where}: rows [${start}, ${end}) reach past the committed logical length ${this.#pastLength}`,
+        );
+      }
+      window = this.#slidingSlots.get(name);
+      const oldest = this.#writtenEnd - backing.shape[2];
+      if (window !== undefined && start < oldest) {
+        throw new ExecutionError(
+          `${where}: rows below ${oldest} are overwritten in the sliding ring of ${backing.shape[2]} rows` +
+            ` (rows were written up to ${this.#writtenEnd}); rows [${start}, ${end}) cannot be read`,
+        );
+      }
+      slot = backing;
+    } catch (cause) {
+      return Promise.reject(cause);
+    }
+    return this.#host.serialize(async () => {
+      this.#assertInternalUsable(where);
+      await this.#host.flush();
+      const { gpu } = this.#host;
+      assertDeviceUsable(gpu, where);
+      const [batch, heads, capacity, depth] = slot.shape;
+      const planes = batch * heads;
+      const rows = end - start;
+      // A whole number of 4-byte words: f16 storage requires an even D.
+      const rowBytes = depth * stateStorageBytes(slot.storage);
+      const byteLength = planes * rows * rowBytes;
+      // MUST: no await between the push and issuing the pop (the same section as
+      // `ResidentTensor.read` — a failed copy or staging allocation raises no exception otherwise and
+      // the readback would return zeros).
+      pushFailureScopes(gpu.device);
+      let popped = false;
+      let staging: GPUBuffer | undefined;
+      try {
+        staging = gpu.device.createBuffer({
+          label: `state '${name}' readback`,
+          size: byteLength,
+          usage: BUFFER_USAGE.COPY_DST | BUFFER_USAGE.MAP_READ,
+        });
+        const encoder = gpu.device.createCommandEncoder({ label: `state '${name}' readback` });
+        for (let plane = 0; plane < planes; plane += 1) {
+          // Logical rows in order: a sliding ring (row = col % C) splits the range at most once.
+          for (let row = start; row < end;) {
+            const physical = window === undefined ? row : row % capacity;
+            const count = Math.min(end - row, capacity - physical);
+            encoder.copyBufferToBuffer(
+              slot.buffer,
+              (plane * capacity + physical) * rowBytes,
+              staging,
+              (plane * rows + row - start) * rowBytes,
+              count * rowBytes,
+            );
+            row += count;
+          }
+        }
+        gpu.device.queue.submit([encoder.finish()]);
+        const pending = popFailureScopes(gpu.device, where);
+        popped = true;
+        const failure = await gpu[RUNTIME_INTERNAL].raceDeviceLost(pending, where);
+        if (failure !== undefined) throw failure;
+        await gpu[RUNTIME_INTERNAL].raceDeviceLost(staging.mapAsync(MAP_MODE.READ), where);
+        const bytes = new Uint8Array(staging.getMappedRange().slice(0));
+        staging.unmap();
+        return { shape: slot.shape, storage: slot.storage, window, start, end, bytes };
+      } finally {
+        if (!popped) await discardFailureScopes(gpu.device);
+        staging?.destroy();
+      }
+    });
+  }
+
+  /**
    * Writes the logical-length uniform (the carrier of ADR 0066 addendum 4).
    *
    * MUST: **do not put it** in the content-addressed params cache (ADR 0042). Putting a value that
@@ -1575,6 +1730,7 @@ export class GenerationContext {
       );
     }
     this.#pastLength = next;
+    this.#writtenEnd = Math.max(this.#writtenEnd, next);
   }
 
   /**
@@ -1606,6 +1762,7 @@ export class GenerationContext {
     // `queryLength` as the bound on accepted rows, so an outside write would let "committing rows
     // that were never written" slip past the bound check).
     this.#pending = Object.freeze({ pastLength, queryLength });
+    this.#writtenEnd = Math.max(this.#writtenEnd, pastLength + queryLength);
   }
 
   /**
@@ -1753,6 +1910,7 @@ export class GenerationContext {
       pastLength: pending?.pastLength ?? pastLength,
       queryLength: (pending?.queryLength ?? 0) + queryLength,
     });
+    this.#writtenEnd = Math.max(this.#writtenEnd, pastLength + queryLength);
   }
 
   /**
@@ -1870,3 +2028,21 @@ export class GenerationContext {
     }
   }
 }
+
+/**
+ * Reads the logical rows `[start, end)` of the state slot `name` of `context` back to the host — a
+ * diagnostic of what generation wrote, not part of generation (internal: not on the public surface
+ * of mod.ts).
+ *
+ * The bytes are the slot's own (an f16 slot's are f16), the planes in order and each plane's rows in
+ * logical order, whatever the ring's physical layout. It refuses a borrowing context (read the
+ * lender), a context with a run or a batch in flight, a disposed or poisoned context, rows at or past
+ * the committed logical length, and rows a sliding ring has overwritten. The copy is queued on the
+ * Session's chain after a flush, so it reads the slot as the call found it.
+ */
+export const readStateRows = (
+  context: GenerationContext,
+  name: string,
+  start: number,
+  end: number,
+): Promise<StateRows> => context[RUNTIME_INTERNAL].readStateRows(name, start, end);
