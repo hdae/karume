@@ -96,7 +96,9 @@ maintainer's ruling of 2026-11-06).
      of them, and no first miss lies above it. So the misses are swaps of two close candidates, not wrong drafts;
      what stays open is their size — a swap across a margin of 1.036 means the runtime's logits differ from
      torch's by that order at some drafts, which 12B (2 misses) does not show — and whether the floor of 99% fits
-     26B is the maintainer's call.
+     26B is the maintainer's call. The 12-layer cut of 26B, whose layers run the experts, matches 1798 of 1800 of
+     its own goldens on the RTX 3080 Ti (Node, 2026-12-04; 600 / 598 / 600), so the experts' paths over 12 layers
+     on that backend do not make the gap; the full depth and the other backend are not separated.
    - 26B's vision: in the `later` item "Vision on E2B / E4B" (the maintainer's ruling of 2026-11-27);
    - the grouped `expert_linear` in a chat's decode in Chrome on the RTX 5070 Ti (its `kernel-check` identity passed
      there on 2026-11-19);
