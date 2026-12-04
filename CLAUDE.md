@@ -55,7 +55,7 @@ ADR that decided it holds it ([docs/decisions/](docs/decisions/)). The current f
   entry; it drives runtime internals, so only those two may import it
 - `packages/gemma4-drafter-check/` (private) — the draft-parity check of the Gemma 4 MTP drafter (its drafts against the
   torch drafter's goldens: the golden's checks, the target + drafter pair, the per-case loop and the floors) shared by
-  the QAT mirror e2e and the workbench's `gemma4-draft-parity` entry; it drives models internals, so only those two may
+  the QAT mirror e2e and the workbench's `gemma4-draft-parity` entry; it drives models and runtime internals, so only those two may
   import it
 - `packages/candidate-rules/` (private) — candidate fusion rules written against `@karume/runtime/kernel`, measured (the
   Session A/B, the class's evidence) before one is adopted; never published

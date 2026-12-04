@@ -96,7 +96,7 @@ export const runGemma4DraftParity = async (
   if (recordStates && cases.length > 1) {
     throw new ParameterError(
       "recordStates",
-      `the state slots of one case fill most of the 64 MiB record limit; run one case at a time (${cases.length} were chosen)`,
+      `the state slots of one case take most of the 64 MiB record limit (26B's longest case fits it only with f16 full states); run one case at a time (${cases.length} were chosen)`,
     );
   }
   const opened = await openDistribution(MOUNT, choiceValue(parameters, "source", SOURCE_KINDS));

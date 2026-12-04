@@ -493,7 +493,7 @@ describe("the gemma4-draft-parity entry", () => {
   it("refuses recordStates with more than one case before anything is opened", async () => {
     const run = harness({ given: { cases: "short-en,readme-recipes", recordStates: "true" } });
     await expect(runGemma4DraftParity(run.context, run.host)).rejects.toThrow(
-      "Parameter recordStates: the state slots of one case fill most of the 64 MiB record limit; run one case at a time (2 were chosen)",
+      "Parameter recordStates: the state slots of one case take most of the 64 MiB record limit (26B's longest case fits it only with f16 full states); run one case at a time (2 were chosen)",
     );
     expect(run.opened).toEqual([]);
     expect(run.reads).toEqual([]);

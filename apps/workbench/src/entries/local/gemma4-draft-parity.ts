@@ -90,7 +90,7 @@ const entry: Entry = {
       kind: "boolean",
       name: "recordStates",
       label:
-        "Record the target's state slots the drafter reads, every row a cycle read, as stored (one case only: they fill most of the 64 MiB record limit)",
+        "Record the target's state slots the drafter reads, every row a cycle read, as stored (one case only: they take most of the 64 MiB record limit, and 26B's longest case fits it only with f16 full states)",
       default: false,
     },
     sourceParameter("How a browser reads the distribution"),
