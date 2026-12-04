@@ -7,6 +7,12 @@
  *
  * The loop counts and does not judge (the floors are `./judgement.ts`).
  *
+ * On request it also keeps the target's state slots the drafter reads: every row any cycle read. Cycle
+ * c reads the rows below T + c (a sliding slot the last min(T + c, window) of them), so a full slot is
+ * read once after the last cycle; a sliding ring holds only window + its slack rows, which 200 cycles
+ * outrun, so a sliding slot's rows before T are read once the prompt is prefilled and the rest after
+ * the last cycle.
+ *
  * MUST: zero module side effects (no execution at import, no global mutable state — CLAUDE.md).
  */
 
@@ -24,6 +30,11 @@ import {
   openDrafterContext,
 } from "../../models/src/gemma/speculative.ts";
 import { planPrefillChunks } from "../../models/src/generation/greedy.ts";
+import {
+  readStateRows,
+  slidingSlotWindows,
+  type StateRows,
+} from "../../runtime/src/runtime/generation-context.ts";
 
 import type { DrafterGolden } from "./golden.ts";
 import { distinctFloorOf } from "./judgement.ts";
@@ -49,6 +60,22 @@ export type DraftMismatch = {
   readonly golden: number;
   /** This run's token id. */
   readonly drafted: number;
+};
+
+/** One state slot the drafter reads, as the case kept it ({@link DraftCaseOptions.keepStates}). */
+export type DraftState = {
+  /** The slot's name in the graphs. */
+  readonly name: string;
+  /** The slot's storage on the GPU (the bytes are not converted). */
+  readonly dtype: "f32" | "f16";
+  /** Whether the slot belongs to a sliding-window layer. */
+  readonly sliding: boolean;
+  /** The logical rows kept, [start, end). */
+  readonly rows: readonly [number, number];
+  /** [heads, end - start, depth]. */
+  readonly shape: readonly [number, number, number];
+  /** The kept rows' raw little-endian bytes: head-major, then row, then depth. */
+  readonly bytes: Uint8Array<ArrayBuffer>;
 };
 
 /** What one case counted. */
@@ -77,6 +104,11 @@ export type DraftCaseCounts = {
    * values, row c a copy of the hidden the drafter was given at cycle c.
    */
   readonly hidden?: Float32Array<ArrayBuffer>;
+  /**
+   * Present only when the case was run with {@link DraftCaseOptions.keepStates}: one element per
+   * state slot of the drafter graph, in its order, holding every row any cycle read.
+   */
+  readonly states?: readonly DraftState[];
 };
 
 export type DraftCaseOptions = {
@@ -86,6 +118,43 @@ export type DraftCaseOptions = {
   readonly onProgress?: (progress: DraftCaseProgress) => void;
   /** Keep a copy of the hidden handed to the drafter at every cycle ({@link DraftCaseCounts.hidden}). */
   readonly keepHidden?: boolean;
+  /** Keep the rows of the target's state slots the drafter read ({@link DraftCaseCounts.states}). */
+  readonly keepStates?: boolean;
+};
+
+/** One read of slot `name` of the target's context, as a {@link DraftState}. */
+const stateOf = (name: string, read: StateRows): DraftState => {
+  // B = 1: the planes are the KV heads.
+  const [batch, heads, , depth] = read.shape;
+  return {
+    name,
+    dtype: read.storage,
+    sliding: read.window !== undefined,
+    rows: [read.start, read.end],
+    shape: [batch * heads, read.end - read.start, depth],
+    bytes: read.bytes,
+  };
+};
+
+/** Joins two reads of one slot, `head` the rows right before `tail`'s, plane by plane. */
+const joinRows = (head: DraftState, tail: DraftState): DraftState => {
+  const [heads, headRows, depth] = head.shape;
+  const tailRows = tail.shape[1];
+  const rowBytes = head.bytes.length / (heads * headRows);
+  const rows = headRows + tailRows;
+  const bytes = new Uint8Array(new ArrayBuffer(heads * rows * rowBytes));
+  for (let plane = 0; plane < heads; plane += 1) {
+    const at = plane * rows * rowBytes;
+    bytes.set(
+      head.bytes.subarray(plane * headRows * rowBytes, (plane + 1) * headRows * rowBytes),
+      at,
+    );
+    bytes.set(
+      tail.bytes.subarray(plane * tailRows * rowBytes, (plane + 1) * tailRows * rowBytes),
+      at + headRows * rowBytes,
+    );
+  }
+  return { ...head, rows: [head.rows[0], tail.rows[1]], shape: [heads, rows, depth], bytes };
 };
 
 /** One target run; returns the hidden of the selected row (`last_row`). */
@@ -129,7 +198,7 @@ export const runDraftCase = async (
   golden: DrafterGolden,
   options: DraftCaseOptions = {},
 ): Promise<DraftCaseCounts> => {
-  const { signal, onProgress, keepHidden } = options;
+  const { signal, onProgress, keepHidden, keepStates } = options;
   const { chunkLength } = pair.config;
   const capacity = Math.max(chunkLength, golden.prompt.length + golden.cycles);
   const perStep = Array.from({ length: GEMMA4_DRAFT_STEPS }, () => 0);
@@ -146,6 +215,7 @@ export const runDraftCase = async (
     bindings: { [pair.capacitySymbol]: capacity },
     chunkLength,
   });
+  let states: readonly DraftState[] | undefined;
   try {
     const borrowed = await openDrafterContext(pair.drafter, context);
     try {
@@ -159,6 +229,16 @@ export const runDraftCase = async (
           positions[row] = chunk.position + row;
         }
         hidden = await runTarget(pair, context, ids, positions, chunk.queryLength);
+      }
+      // Cycle 0 reads a sliding slot's rows [T - min(T, window), T); later cycles overwrite the
+      // oldest of them in the ring before the last cycle.
+      const prompt = new Map<string, DraftState>();
+      if (keepStates === true) {
+        for (const [name, window] of slidingSlotWindows(pair.drafter.graph)) {
+          const start = Math.max(0, golden.prompt.length - window);
+          const read = await readStateRows(context, name, start, golden.prompt.length);
+          prompt.set(name, stateOf(name, read));
+        }
       }
       onProgress?.({ cycle: 0, cycles: golden.cycles });
       for (let cycle = 0; cycle < golden.cycles; cycle += 1) {
@@ -191,6 +271,23 @@ export const runDraftCase = async (
         }
         onProgress?.({ cycle: cycle + 1, cycles: golden.cycles });
       }
+      if (keepStates === true) {
+        // The last cycle read the rows below T + cycles - 1 (the target's logical length now).
+        const end = golden.prompt.length + golden.cycles - 1;
+        const slots: DraftState[] = [];
+        for (const name of Object.keys(pair.drafter.graph.states)) {
+          const head = prompt.get(name);
+          if (head === undefined) {
+            slots.push(stateOf(name, await readStateRows(context, name, 0, end)));
+          } else if (end > head.rows[1]) {
+            const tail = await readStateRows(context, name, head.rows[1], end);
+            slots.push(joinRows(head, stateOf(name, tail)));
+          } else {
+            slots.push(head);
+          }
+        }
+        states = slots;
+      }
     } finally {
       // MUST: the borrower first (the lender context refuses to dispose while it is borrowed).
       await borrowed.dispose();
@@ -210,5 +307,6 @@ export const runDraftCase = async (
     distinctFloor: distinctFloorOf(golden),
     milliseconds: performance.now() - started,
     ...(kept === undefined ? {} : { hidden: kept }),
+    ...(states === undefined ? {} : { states }),
   };
 };

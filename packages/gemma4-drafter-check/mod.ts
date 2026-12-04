@@ -25,6 +25,7 @@ export {
   type DraftCaseOptions,
   type DraftCaseProgress,
   type DraftMismatch,
+  type DraftState,
   runDraftCase,
 } from "./src/case.ts";
 export {

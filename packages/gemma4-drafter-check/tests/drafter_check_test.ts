@@ -26,6 +26,7 @@ import {
   fakeDrafterGraph,
   fakePair,
   type FakePairSpec,
+  fakeStateValue,
   fakeTargetGraph,
   goldenDrafts,
   goldenFile,
@@ -369,6 +370,83 @@ describe("one case", () => {
     const { pair } = await openFake({ log: [], golden: read });
     assert(!("hidden" in (await runDraftCase(pair, read))));
     assert(!("hidden" in (await runDraftCase(pair, read, { keepHidden: false }))));
+  });
+
+  it("keeps, when asked, every row of the drafter's state slots a cycle read, though the cycles outrun the sliding ring", async () => {
+    const log: string[] = [];
+    // T = 6 and 12 cycles: the last cycle reads rows below 17; the ring of 12 rows then holds [5, 17),
+    // and cycle 0 read the sliding rows [2, 6).
+    const read = golden(6, 12);
+    const { pair } = await openFake({ log, golden: read });
+    const counts = await runDraftCase(pair, read, { keepStates: true });
+    const states = counts.states;
+    assert(states !== undefined);
+    assertEquals(
+      states.map(({ name, dtype, sliding, rows, shape }) => ({
+        name,
+        dtype,
+        sliding,
+        rows,
+        shape,
+      })),
+      [
+        { name: "l0.k", dtype: "f32", sliding: true, rows: [2, 17], shape: [2, 15, 8] },
+        { name: "l0.v", dtype: "f32", sliding: true, rows: [2, 17], shape: [2, 15, 8] },
+        { name: "l1.k", dtype: "f32", sliding: false, rows: [0, 17], shape: [1, 17, 8] },
+        { name: "l1.v", dtype: "f32", sliding: false, rows: [0, 17], shape: [1, 17, 8] },
+      ],
+    );
+    for (const { name, rows, shape, bytes } of states) {
+      const values: number[] = [];
+      for (let head = 0; head < shape[0]; head += 1) {
+        for (let row = rows[0]; row < rows[1]; row += 1) {
+          for (let d = 0; d < shape[2]; d += 1) values.push(fakeStateValue(name, head, row, d));
+        }
+      }
+      assertEquals([...new Float32Array(bytes.buffer)], values, name);
+    }
+    // The sliding prompt rows once the prompt is prefilled, everything else after the last cycle,
+    // all before the borrowing context is released.
+    assertEquals(
+      log.filter((line) => line.startsWith("read state") || line.startsWith("dispose")),
+      [
+        "read state l0.k [2, 6)",
+        "read state l0.v [2, 6)",
+        "read state l0.k [6, 17)",
+        "read state l0.v [6, 17)",
+        "read state l1.k [0, 17)",
+        "read state l1.v [0, 17)",
+        "dispose drafter context",
+        "dispose target context",
+      ],
+    );
+  });
+
+  it("with one cycle, keeps the rows the prompt left: the sliding slots' last window of them", async () => {
+    const read = golden(6, 1);
+    const { pair } = await openFake({ log: [], golden: read });
+    const states = (await runDraftCase(pair, read, { keepStates: true })).states;
+    assertEquals(
+      states?.map(({ name, rows }) => [name, rows]),
+      [
+        ["l0.k", [2, 6]],
+        ["l0.v", [2, 6]],
+        ["l1.k", [0, 6]],
+        ["l1.v", [0, 6]],
+      ],
+    );
+  });
+
+  it("carries no states unless asked", async () => {
+    const log: string[] = [];
+    const read = golden(4, 3);
+    const { pair } = await openFake({ log, golden: read });
+    assert(!("states" in (await runDraftCase(pair, read))));
+    assert(!("states" in (await runDraftCase(pair, read, { keepStates: false }))));
+    assertEquals(
+      log.filter((line) => line.startsWith("read state")),
+      [],
+    );
   });
 
   it("stops at the next cycle once the signal is aborted, releasing the borrowing context before the lender's", async () => {

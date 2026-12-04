@@ -9,8 +9,9 @@
  * drafts only when the cycle's input is the teacher-forced one — the hidden of the row that produced
  * the committed token, and that token — so a loop that pairs them wrongly matches nothing.
  *
- * The fakes refuse what the runtime refuses: disposing a lender context while it is borrowed, and a
- * lender Session while its table is lent out.
+ * The fakes refuse what the runtime refuses: disposing a lender context while it is borrowed, a
+ * lender Session while its table is lent out, and reading state rows past the context's rows or
+ * overwritten in a sliding ring. The target context's state rows hold {@link fakeStateValue}.
  */
 
 import type {
@@ -25,6 +26,9 @@ import type {
   Tensor,
 } from "@karume/runtime";
 import { type PipelineConfig, parsePipelineConfig } from "@karume/models/gemma";
+
+import { RUNTIME_INTERNAL } from "../../../runtime/src/gpu/device.ts";
+import type { StateRows } from "../../../runtime/src/runtime/generation-context.ts";
 
 import { writeSafetensors } from "../../../models/tests/helpers/safetensors-write.ts";
 import type { DraftComponent, DraftTarget } from "../../src/pair.ts";
@@ -62,7 +66,21 @@ const ropeInputsOf = (rows: number | string): Graph["inputs"] =>
     })),
   );
 
-const SLOTS = { "l1.k": [1, 1, "C", 8], "l1.v": [1, 1, "C", 8] } as const;
+/** The window of the sliding slots `l0.*` (their ring is the window plus a slack of 8 rows). */
+export const FAKE_WINDOW = 4;
+const FAKE_RING = FAKE_WINDOW + 8;
+
+/** The slots, sliding first (as a Gemma 4 drafter's are), then full. */
+const SLOTS = {
+  "l0.k": [1, 2, FAKE_RING, 8],
+  "l0.v": [1, 2, FAKE_RING, 8],
+  "l1.k": [1, 1, "C", 8],
+  "l1.v": [1, 1, "C", 8],
+} as const;
+
+/** The value the fake target context holds at `slot`'s head, row and depth (exact in f16). */
+export const fakeStateValue = (slot: string, head: number, row: number, d: number): number =>
+  ((Object.keys(SLOTS).indexOf(slot) * 7 + head * 3 + row * 5 + d) % 256) / 4;
 
 /** The target graph: per-layer inputs and soft inputs as asked. */
 export const fakeTargetGraph = (
@@ -129,7 +147,16 @@ export const fakeDrafterGraph = (): Graph => ({
       { dtype: "f32", shape: [...shape], external: true },
     ]),
   ),
-  nodes: [],
+  // Only for the sliding window of the `l0.*` slots (the fake Session runs no node).
+  nodes: [
+    {
+      op: "attention",
+      ins: ["hidden"],
+      outs: [DRAFT_EXITS[0]],
+      attrs: { readonly: true, window: FAKE_WINDOW },
+      states: { k: "l0.k", v: "l0.v" },
+    },
+  ],
 });
 
 /** One cycle's input as the fake drafter sees it. */
@@ -187,6 +214,47 @@ type FakeContext = {
   dispose(): Promise<void>;
 };
 
+/** The fake target context's state rows: the runtime's refusals, {@link fakeStateValue}'s values. */
+const fakeStateRows = (
+  context: FakeContext,
+  capacity: number,
+  storage: "f32" | "f16",
+  name: string,
+  start: number,
+  end: number,
+): Promise<StateRows> => {
+  const declared = Object.hasOwn(SLOTS, name) ? SLOTS[name as keyof typeof SLOTS] : undefined;
+  if (declared === undefined) return Promise.reject(new Error(`fake: no state slot '${name}'`));
+  const [, heads, ring, depth] = declared;
+  const sliding = typeof ring === "number";
+  if (end > context.rows || start < 0 || end <= start) {
+    return Promise.reject(new Error(`fake: rows [${start}, ${end}) of ${context.rows}`));
+  }
+  if (sliding && start < context.rows - ring) {
+    return Promise.reject(new Error(`fake: rows [${start}, ${end}) are overwritten in the ring`));
+  }
+  const values: number[] = [];
+  for (let head = 0; head < heads; head += 1) {
+    for (let row = start; row < end; row += 1) {
+      for (let d = 0; d < depth; d += 1) values.push(fakeStateValue(name, head, row, d));
+    }
+  }
+  const kept = sliding ? "f32" : storage;
+  const typed =
+    kept === "f16"
+      ? new Float16Array(new ArrayBuffer(values.length * 2))
+      : new Float32Array(new ArrayBuffer(values.length * 4));
+  typed.set(values);
+  return Promise.resolve({
+    shape: [1, heads, sliding ? ring : capacity, depth],
+    storage: kept,
+    window: sliding ? FAKE_WINDOW : undefined,
+    start,
+    end,
+    bytes: new Uint8Array(typed.buffer),
+  });
+};
+
 const tensor = (data: Float32Array<ArrayBuffer>, shape: readonly number[]): Tensor => ({
   dtype: "f32",
   shape: [...shape],
@@ -214,6 +282,7 @@ export const fakePair = (
     spec.draftFor ??
     (spec.golden === undefined ? (): readonly number[] => [0, 0, 0] : goldenDrafts(spec.golden));
   let lent = 0;
+  let targetStorage: "f32" | "f16" = "f32";
 
   const targetSession = {
     exportWeight: (name: string): SharedWeight => {
@@ -226,7 +295,14 @@ export const fakePair = (
       chunkLength: number;
     }): Promise<GenerationContext> => {
       log.push(`target context C=${contextSpec.bindings?.["C"]} chunk=${contextSpec.chunkLength}`);
-      const context: FakeContext = {
+      const capacity = contextSpec.bindings?.["C"] ?? 0;
+      const storage = targetStorage;
+      const context: FakeContext & {
+        readonly [RUNTIME_INTERNAL]: Pick<
+          GenerationContext[typeof RUNTIME_INTERNAL],
+          "readStateRows"
+        >;
+      } = {
         rows: 0,
         borrowers: 0,
         dispose: () => {
@@ -235,6 +311,12 @@ export const fakePair = (
           }
           log.push("dispose target context");
           return Promise.resolve();
+        },
+        [RUNTIME_INTERNAL]: {
+          readStateRows: (name, start, end) => {
+            log.push(`read state ${name} [${start}, ${end})`);
+            return fakeStateRows(context, capacity, storage, name, start, end);
+          },
         },
       };
       return Promise.resolve(context as unknown as GenerationContext);
@@ -331,6 +413,7 @@ export const fakePair = (
       createContainerSession: (_gpu: GpuContext, options?: SessionOptions) => {
         log.push("target session");
         sessionOptions.push(options ?? {});
+        targetStorage = options?.fullStateStorage ?? "f32";
         return Promise.resolve(targetSession as unknown as Session);
       },
       container:
