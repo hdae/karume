@@ -29,7 +29,12 @@ import {
   runDraftCase,
 } from "@karume/gemma4-drafter-check";
 import type { GpuContext } from "@karume/runtime";
-import { choicesValue, choiceValue, ParameterError } from "@karume/sweep-app-support/parameters";
+import {
+  booleanValue,
+  choicesValue,
+  choiceValue,
+  ParameterError,
+} from "@karume/sweep-app-support/parameters";
 import type { EntryResult } from "@karume/sweep-app-support/record";
 
 import type { GpuOptions, RunContext } from "../entry.ts";
@@ -86,6 +91,7 @@ export const runGemma4DraftParity = async (
     throw new ParameterError("cases", `choose at least one of ${DRAFTER_CASES.join(", ")}`);
   }
   const fullStateStorage = choiceValue(parameters, "fullStateStorage", FULL_STATE_STORAGES);
+  const recordHidden = booleanValue(parameters, "recordHidden");
   const opened = await openDistribution(MOUNT, choiceValue(parameters, "source", SOURCE_KINDS));
   const loaded = await loadManifest(opened.ref, { signal });
   const quant = referenceQuant(
@@ -137,6 +143,7 @@ export const runGemma4DraftParity = async (
       progress(`${name}: prefilling ${golden.prompt.length} prompt rows`);
       const counts = await runDraftCase(pair, golden, {
         signal,
+        keepHidden: recordHidden,
         onProgress: ({ cycle, cycles }) => {
           if (cycle === cycles || cycle % CYCLE_REPORT === 0) {
             progress(`${name}: cycle ${cycle} / ${cycles}`);
@@ -154,7 +161,7 @@ export const runGemma4DraftParity = async (
   }
   return draftParityResult(
     draftParityData({
-      request: { mount: MOUNT, model, quant, cases, fullStateStorage, session },
+      request: { mount: MOUNT, model, quant, cases, fullStateStorage, session, recordHidden },
       distribution: opened.facts,
       containers: components.part0Sha256,
       cases: results,

@@ -200,11 +200,14 @@ export const fakePair = (
   readonly target: DraftTarget;
   readonly drafter: DraftComponent;
   readonly targetRuns: FakeTargetRun[];
+  /** The hidden each target run returned, in run order (the very arrays handed out). */
+  readonly targetHiddens: Float32Array<ArrayBuffer>[];
   readonly drafts: FakeDraftInput[];
   readonly sessionOptions: SessionOptions[];
 } => {
   const { log } = spec;
   const targetRuns: FakeTargetRun[] = [];
+  const targetHiddens: Float32Array<ArrayBuffer>[] = [];
   const drafts: FakeDraftInput[] = [];
   const sessionOptions: SessionOptions[] = [];
   const draftFor =
@@ -256,6 +259,7 @@ export const fakePair = (
       const hidden = new Float32Array(FAKE_HIDDEN);
       hidden[0] = row;
       hidden[1] = ids.data[queryLength - 1] ?? -1;
+      targetHiddens.push(hidden);
       context.rows += queryLength;
       return Promise.resolve({
         logits: tensor(new Float32Array(FAKE_VOCAB), [1, 1, FAKE_VOCAB]),
@@ -351,6 +355,7 @@ export const fakePair = (
       },
     },
     targetRuns,
+    targetHiddens,
     drafts,
     sessionOptions,
   };

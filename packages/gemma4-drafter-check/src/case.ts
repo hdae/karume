@@ -72,6 +72,11 @@ export type DraftCaseCounts = {
   readonly distinctFloor: number;
   /** The wall time from creating the context to releasing it. */
   readonly milliseconds: number;
+  /**
+   * Present only when the case was run with {@link DraftCaseOptions.keepHidden}: cycles × hidden size
+   * values, row c a copy of the hidden the drafter was given at cycle c.
+   */
+  readonly hidden?: Float32Array<ArrayBuffer>;
 };
 
 export type DraftCaseOptions = {
@@ -79,6 +84,8 @@ export type DraftCaseOptions = {
   readonly signal?: AbortSignal;
   /** Told once the prompt is prefilled and after every cycle. */
   readonly onProgress?: (progress: DraftCaseProgress) => void;
+  /** Keep a copy of the hidden handed to the drafter at every cycle ({@link DraftCaseCounts.hidden}). */
+  readonly keepHidden?: boolean;
 };
 
 /** One target run; returns the hidden of the selected row (`last_row`). */
@@ -122,12 +129,17 @@ export const runDraftCase = async (
   golden: DrafterGolden,
   options: DraftCaseOptions = {},
 ): Promise<DraftCaseCounts> => {
-  const { signal, onProgress } = options;
+  const { signal, onProgress, keepHidden } = options;
   const { chunkLength } = pair.config;
   const capacity = Math.max(chunkLength, golden.prompt.length + golden.cycles);
   const perStep = Array.from({ length: GEMMA4_DRAFT_STEPS }, () => 0);
   const distinct = new Set<number>();
   const mismatches: DraftMismatch[] = [];
+  // A copy per cycle: the target's output buffer is not the caller's to hold on to.
+  const kept =
+    keepHidden === true
+      ? new Float32Array(new ArrayBuffer(golden.cycles * pair.hiddenSize * 4))
+      : undefined;
   signal?.throwIfAborted();
   const started = performance.now();
   const context = await pair.target.createGenerationContext({
@@ -162,6 +174,7 @@ export const runDraftCase = async (
           );
         }
         if (hidden === undefined) throw new Error("the prompt prefilled no row");
+        kept?.set(hidden, cycle * pair.hiddenSize);
         const draft = await draftOnce(pair.drafter, borrowed, {
           token: golden.tokens[cycle],
           hidden,
@@ -196,5 +209,6 @@ export const runDraftCase = async (
     distinct: distinct.size,
     distinctFloor: distinctFloorOf(golden),
     milliseconds: performance.now() - started,
+    ...(kept === undefined ? {} : { hidden: kept }),
   };
 };

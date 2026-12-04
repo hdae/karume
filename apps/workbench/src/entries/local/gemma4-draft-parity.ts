@@ -79,6 +79,13 @@ const entry: Entry = {
       options: FULL_STATE_STORAGES,
       default: "f32",
     },
+    {
+      kind: "boolean",
+      name: "recordHidden",
+      label:
+        "Record the hidden state the drafter is given at every cycle (to compare with torch offline; about 9 MB of base64 for 26b's three cases)",
+      default: false,
+    },
     sourceParameter("How a browser reads the distribution"),
   ],
   run: (context) => runGemma4DraftParity(context, host),

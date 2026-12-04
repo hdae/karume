@@ -9,6 +9,7 @@ import { ParameterError, parseParameters } from "@karume/sweep-app-support/param
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  FAKE_HIDDEN,
   fakePair,
   type FakePairSpec,
   goldenDrafts,
@@ -75,6 +76,8 @@ type Harness = {
   readonly context: RunContext;
   /** The Session options each build received, target first. */
   readonly sessionOptions: unknown[];
+  /** Every hidden the fake target returned, in run order (all cases). */
+  readonly targetHiddens: () => readonly Float32Array<ArrayBuffer>[];
 };
 
 const harness = (
@@ -92,6 +95,7 @@ const harness = (
   const reads: string[] = [];
   const opened: string[] = [];
   const sessionOptions: unknown[] = [];
+  const fakes: ReturnType<typeof fakePair>[] = [];
   const golden = parseDrafterGolden(GOLDEN, "golden");
   const host: DraftParityHost = {
     acquireDevice: (gpuOptions) => {
@@ -113,6 +117,7 @@ const harness = (
         fileTotal: 2097152,
       });
       const fake = fakePair({ log, golden, ...options.pair });
+      fakes.push(fake);
       return Promise.resolve({
         target: {
           ...fake.target,
@@ -147,16 +152,26 @@ const harness = (
     openInput: () => Promise.reject(new Error("the entry reads no input file")),
     openTestAsset: memoryTestAssets(options.files ?? goldensOf("26b"), reads),
   };
-  return { log, lines, reads, opened, host, context, sessionOptions };
+  return {
+    log,
+    lines,
+    reads,
+    opened,
+    host,
+    context,
+    sessionOptions,
+    targetHiddens: () => fakes.flatMap((fake) => fake.targetHiddens),
+  };
 };
 
 describe("the gemma4-draft-parity entry", () => {
-  it("declares 26b, all three cases, f32 full states and the cached route as its defaults", () => {
+  it("declares 26b, all three cases, f32 full states, no hidden states and the cached route as its defaults", () => {
     expect(draftParity.id).toBe("gemma4-draft-parity");
     expect(parseParameters(draftParity.parameters, {})).toEqual({
       model: "26b",
       cases: [...CASES],
       fullStateStorage: "f32",
+      recordHidden: false,
       source: "cached",
     });
   });
@@ -348,6 +363,70 @@ describe("the gemma4-draft-parity entry", () => {
     expect(summary[3]).toBe(
       "readme-recipes: mismatches in 8 of 40 cycles (first 2, last 38) · 2.0 206→7, 5.0 215→7, 5.2 217→7, 9.0 227→7, 14.0 242→7, 20.0 260→7, 27.0 281→7, 33.0 299→7",
     );
+  });
+
+  it("with recordHidden, records per case the hidden the drafter was given at each cycle as base64 little-endian f32 rows, and the summary gives their shape", async () => {
+    const run = harness({ given: { recordHidden: "true" } });
+    const result = await runGemma4DraftParity(run.context, run.host);
+    const data = result.data as {
+      request: { recordHidden: boolean };
+      cases: { hidden?: { dtype: string; shape: number[]; base64: string } }[];
+    };
+    expect(data.request.recordHidden).toBe(true);
+    // One prefill chunk per case (T=5 under the chunk of 768), then one run per later cycle: the
+    // target's 40 hiddens of a case are its 40 cycles' rows.
+    const handed = run.targetHiddens();
+    expect(handed).toHaveLength(3 * 40);
+    data.cases.forEach((recorded, index) => {
+      const rows = handed.slice(index * 40, (index + 1) * 40);
+      const expected = new DataView(new ArrayBuffer(40 * FAKE_HIDDEN * 4));
+      rows
+        .flatMap((row) => [...row])
+        .forEach((value, at) => {
+          expected.setFloat32(at * 4, value, true);
+        });
+      expect(recorded.hidden?.dtype).toBe("f32");
+      expect(recorded.hidden?.shape).toEqual([40, FAKE_HIDDEN]);
+      const decoded = Uint8Array.from(atob(recorded.hidden?.base64 ?? ""), (char) =>
+        char.charCodeAt(0),
+      );
+      expect(decoded).toEqual(new Uint8Array(expected.buffer));
+    });
+    expect(result.verdict).toBe("pass");
+    expect(result.summary?.at(-2)).toBe(
+      `hidden states recorded: short-en [40, ${FAKE_HIDDEN}] · readme-recipes [40, ${FAKE_HIDDEN}] · readme-exporter [40, ${FAKE_HIDDEN}]`,
+    );
+    expect(result.summary).toHaveLength(6);
+  });
+
+  it("with recordHidden, a long case's hidden states decode whole, every row in cycle order", async () => {
+    const cycles = 1000;
+    const run = harness({
+      given: { cases: "short-en", recordHidden: "true" },
+      files: goldensOf("26b", goldenFile({ promptLength: 5, cycles })),
+      pair: { draftFor: () => [0, 0, 0] },
+    });
+    const result = await runGemma4DraftParity(run.context, run.host);
+    const hidden = (result.data as { cases: { hidden?: { shape: number[]; base64: string } }[] })
+      .cases[0]?.hidden;
+    expect(hidden?.shape).toEqual([cycles, FAKE_HIDDEN]);
+    const bytes = Uint8Array.from(atob(hidden?.base64 ?? ""), (char) => char.charCodeAt(0));
+    const view = new DataView(bytes.buffer);
+    // The fake target's hidden carries its row (element 0): cycle c's is row T - 1 + c.
+    const rows = Array.from({ length: cycles }, (_, cycle) =>
+      view.getFloat32(cycle * FAKE_HIDDEN * 4, true),
+    );
+    expect(rows).toEqual(Array.from({ length: cycles }, (_, cycle) => 4 + cycle));
+    expect(bytes.byteLength).toBe(cycles * FAKE_HIDDEN * 4);
+  });
+
+  it("without recordHidden, records the parameter as off and no case carries hidden states", async () => {
+    const run = harness();
+    const result = await runGemma4DraftParity(run.context, run.host);
+    const data = result.data as { request: { recordHidden: boolean }; cases: object[] };
+    expect(data.request.recordHidden).toBe(false);
+    expect(data.cases.filter((recorded) => "hidden" in recorded)).toEqual([]);
+    expect(result.summary?.some((line) => line.startsWith("hidden states"))).toBe(false);
   });
 
   it("fails a case whose drafts are stuck under the distinct floor, though the rate holds", async () => {

@@ -339,6 +339,38 @@ describe("one case", () => {
     assertEquals(counts.mismatches, []);
   });
 
+  it("keeps, when asked, a copy of the hidden the target handed the drafter at each cycle, row by cycle", async () => {
+    const read = golden(6, 5);
+    const { fake, pair } = await openFake({ log: [], golden: read });
+    const counts = await runDraftCase(pair, read, { keepHidden: true });
+    // Two prefill chunks: the second chunk's hidden feeds cycle 0, each later run the next cycle.
+    const handed = fake.targetHiddens.slice(1);
+    assertEquals(handed.length, 5);
+    const expected = handed.map((row) => [...row]);
+    for (const row of handed) row.fill(-5);
+    const hidden = counts.hidden;
+    assert(hidden !== undefined);
+    assertEquals(hidden.length, 5 * FAKE_HIDDEN);
+    assertEquals(
+      expected.map((_, cycle) => [
+        ...hidden.subarray(cycle * FAKE_HIDDEN, (cycle + 1) * FAKE_HIDDEN),
+      ]),
+      expected,
+    );
+    // Element 0 of the fake's hidden is the row it came from: the row before each cycle's position.
+    assertEquals(
+      expected.map((row) => row[0]),
+      [5, 6, 7, 8, 9],
+    );
+  });
+
+  it("carries no hidden unless asked", async () => {
+    const read = golden(4, 3);
+    const { pair } = await openFake({ log: [], golden: read });
+    assert(!("hidden" in (await runDraftCase(pair, read))));
+    assert(!("hidden" in (await runDraftCase(pair, read, { keepHidden: false }))));
+  });
+
   it("stops at the next cycle once the signal is aborted, releasing the borrowing context before the lender's", async () => {
     const log: string[] = [];
     const read = golden(4, 10);
