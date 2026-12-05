@@ -698,6 +698,9 @@ for (const model of DRAFT_PARITY_MODELS) {
         // The pair reads these from the graphs; the model's known shape pins them.
         assertEquals(pair.hiddenSize, shape.hidden, "the hidden width the drafter takes");
         assertEquals(pair.capacitySymbol, CAPACITY_SYMBOL, "the capacity symbol");
+        // The floor's reach rests on this fact: pinned per model, so a graph that gains or loses its
+        // routed experts cannot move a model in or out of the judged rate unseen.
+        assertEquals(pair.routedExperts, model === "26b", "whether the target routes experts");
         assertEquals(pair.ple !== undefined, shape.ple, "per-layer inputs");
         if (shape.ple)
           assertEquals(pair.vocabSize, VOCAB, "the vocabulary the PLE is checked against");

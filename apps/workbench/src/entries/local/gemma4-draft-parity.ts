@@ -55,7 +55,7 @@ const entry: Entry = {
   id: "gemma4-draft-parity",
   title: "Gemma 4 draft parity",
   description:
-    "The q4_0 QAT line's MTP drafter against the torch drafter's goldens on this device (the QAT mirror e2e's draft-parity check, the same code): pass when the drafts of the cases together match in at least 99% of the positions and no case's drafts are stuck.",
+    "The q4_0 QAT line's MTP drafter against the torch drafter's goldens on this device (the QAT mirror e2e's draft-parity check, the same code): pass when the drafts of the cases together match in at least 99% of the positions and no case's drafts are stuck; for a target that routes experts (26B A4B) the match rate is a measurement and only the stuck drafts decide.",
   parameters: [
     {
       kind: "choice",
