@@ -74,6 +74,11 @@ export type DraftPair = {
   readonly hiddenOutput: string;
   /** Whether the target graph takes the soft (image) inputs on every run (12B's and 26B's do). */
   readonly softInputs: boolean;
+  /**
+   * Whether the target graph routes rows to experts — it has `expert_linear` nodes (26B A4B's
+   * does). The judgement reads it: such a target's match rate is a measurement, not judged.
+   */
+  readonly routedExperts: boolean;
   /** The host PLE gather, every block resident (absent for a model without per-layer inputs). */
   readonly ple: Gemma4Ple | undefined;
   /**
@@ -142,6 +147,7 @@ export const openDraftPair = async (options: DraftPairOptions): Promise<DraftPai
       hiddenSize: drafterAdmission.hiddenSize,
       hiddenOutput,
       softInputs: hasInput(GEMMA4_SOFT_EMBEDS),
+      routedExperts: target.graph.nodes.some((node) => node.op === "expert_linear"),
       ple,
       dispose: async () => {
         try {

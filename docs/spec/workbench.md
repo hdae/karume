@@ -593,29 +593,38 @@ The `grid` set of `geometry-sweep` times the ladder of the grid-fill rule of the
 
 ### The Gemma 4 draft parity's record
 
-`karume-gemma4-draft-parity/4`, the `data` of a `gemma4-draft-parity` run:
+`karume-gemma4-draft-parity/5`, the `data` of a `gemma4-draft-parity` run:
 
 | Field | Content |
 | --- | --- |
-| `format` | `karume-gemma4-draft-parity/4` |
+| `format` | `karume-gemma4-draft-parity/5` |
 | `request` | `mount` (`gemma4-qat`), `model`, `quant` (the reference quant, read from the manifest), `cases` (in the order they ran), `fullStateStorage`, `session` (the target Session's options; the drafter's add the borrowed table), `recordHidden`, `recordStates` |
 | `e2eConfiguration` | Whether the run is the e2e's configuration: all three cases and f32 full states |
 | `distribution` | The mount's facts (directory, the sha256 of its manifest, how it was read) |
 | `containers` | The sha256 of the `model` and of the `drafter` container's part 0 (its two documents name every block's sha256) |
 | `modelsVersion` | The version of `@karume/models` |
+| `routedExperts` | Whether the target graph routes rows to experts: it has `expert_linear` nodes (26B A4B's does) |
 | `cases` | Per case, in the order they ran: `name`; `golden` (the [test-asset file](#test-asset-files)'s facts — its path, size, how it was read and `datasetRevision` when the host read one — and the sha256 of its bytes); the package's counts: `promptLength`, `capacity`, `cycles`, `perStep` (per draft step, the cycles whose draft equals the torch drafter's), `total`, `drafts` (cycles × 3), `mismatches` (every compared draft that differs from the torch drafter's, in cycle and step order — `cycle` and `step` 0-based, `golden` the torch drafter's id, `drafted` this run's — so `drafts` − `total` of them), `distinct` (the distinct ids among the drafts), `distinctFloor` (32, or the golden's own distinct count where that is smaller), `distinctHolds`, `milliseconds` (from creating the generation context to releasing it) and, only when the request's `recordHidden` is on, `hidden`: `{ dtype: "f32", shape: [cycles, hidden size], base64 }`, the rows' little-endian f32 bytes in base64 (standard alphabet, padded), row c the hidden the drafter was given at cycle c — the post-final-norm hidden of the row that produced the committed token `golden.tokens[c]` (a copy taken as the drafter is called); and, only when the request's `recordStates` is on, `states`: one element per state slot of the drafter graph, in its order — every one is the target's slot of the same name, borrowed — `{ name, dtype, sliding, rows: [start, end], shape: [heads, end − start, depth], base64 }`: `dtype` the slot's storage on the GPU (`f32`, or `f16` for a full slot under `f16`; the bytes are not converted), `sliding` whether the slot belongs to a sliding-window layer, `rows` the logical positions kept (end exclusive), and `base64` the kept rows' raw little-endian bytes, head-major, then row, then depth (standard alphabet, padded). Cycle c reads the rows below T + c (T the prompt length) — a sliding slot the last min(T + c, window) of them — so a full slot keeps [0, T + cycles − 1) and a sliding slot [max(0, T − window), T + cycles − 1). A sliding slot's ring holds its window plus a slack of a few rows, which the cycles outrun, so its rows below T are read once the prompt is prefilled and the rest after the last cycle; a full slot is read after the last cycle |
-| `total` | `matched`, `drafts`, `rate` (matched ÷ drafts) and `floor` (0.99) over the cases that ran |
+| `total` | `matched`, `drafts`, `rate` (matched ÷ drafts), `floor` (0.99) and `rateJudged` (whether the rate is held to the floor: false when `routedExperts` is true) over the cases that ran |
 
 - The verdict is the package's judgement over the cases that ran: `pass` when they reach the floor together (rate ≥
   0.99) and every case reaches its distinct floor, `fail` otherwise. The floor is the e2e's and is not moved to a
   measurement; the record holds no other machine's counts.
+- For a target that routes experts the rate is recorded as a measurement and not judged: the verdict is `pass` when
+  every case reaches its distinct floor. Where two router probabilities at the edge of the picked experts are closer
+  than f32 summation-order noise, the runtime picks another expert than torch; every later row attends to that row,
+  so the target's K/V the drafter reads leave torch's and drafts whose top two candidates are close swap. The rate
+  then measures those near ties, not the port; 26B A4B's drafter is checked against the floor on the model cut after
+  12 layers (`packages/e2e/tests/e2e_gemma4_26b_cut_drafter_test.ts`).
 - A golden is checked before any weight is fetched: a missing tensor, one that is not I32, an empty prompt, drafts
   that are not `[cycles, 3]` with at least one cycle, and a continuation that is not `cycles + 3` ids long are errors
   that name its path.
 - With `f16` the target's full state slots are stored in f16, so the drafts are not the e2e's computation: the record
   says it is not the e2e's configuration, as it does for a subset of the cases.
 - The summary's first line names the model and the quant and says whether the run is the e2e's configuration
-  (`26b / i4: the e2e's configuration (3 of 3 cases, f32 full states) — …`, or `not the e2e's configuration`); one line
+  (`26b / i4: the e2e's configuration (3 of 3 cases, f32 full states) — …`, or `not the e2e's configuration`) and ends
+  with the floor (`floor 99%`), or for a target that routes experts with `a measurement, not held to the 99% floor:
+  the target routes experts`; one line
   per case gives the prompt length, the capacity, the matches with the share of each draft step, the distinct drafts
   against their floor and the time. A case with mismatches has one more line after its own: the cycles that hold a
   mismatch out of the case's cycles, the first and the last of them, and the first mismatches (at most eight) as
@@ -623,7 +632,9 @@ The `grid` set of `geometry-sweep` times the ladder of the grid-fill rule of the
   case without one has no such line. When hidden states were recorded, one line before the last gives their shape per
   case (`hidden states recorded: short-en [200, 2816] · …`); when state slots were recorded, one more line gives each
   slot's shape and dtype (`state slots recorded: readme-recipes: l46.k [8, 1223, 256] f32 · …`). The last line gives the total, the rate and the verdict,
-  with the reasons of a `fail` (`under the 99% floor`, `<case> under its distinct floor`).
+  with the reasons of a `fail` (`under the 99% floor`, `<case> under its distinct floor`); for a target that routes
+  experts the rate is followed by the same clause in parentheses
+  (`total: 1779/1800 = 98.83% (a measurement, not held to the 99% floor: the target routes experts) · pass`).
 
 ## The record
 

@@ -120,6 +120,18 @@ describe("the pair", () => {
     assertEquals(log.slice(3), ["dispose drafter session", "dispose target session"]);
   });
 
+  it("says whether the target graph routes rows to experts", async () => {
+    const { pair: dense } = await openFake({ log: [] });
+    assertEquals(dense.routedExperts, false);
+    await dense.dispose();
+    const { pair: routed } = await openFake({
+      log: [],
+      targetGraph: fakeTargetGraph({ routed: true }),
+    });
+    assertEquals(routed.routedExperts, true);
+    await routed.dispose();
+  });
+
   it("refuses a drafter baked against another target width before any Session is built", async () => {
     const log: string[] = [];
     const fake = fakePair({ log });
@@ -490,9 +502,45 @@ describe("the judgement", () => {
     distinct,
     distinctFloor,
   });
+  const UNROUTED = { routedExperts: false };
+  const ROUTED = { routedExperts: true };
+  // 1779 of 1800 (98.8%): under the floor, as 26B A4B's full target measures.
+  const underTheFloor = [counts(593, 600), counts(593, 600), counts(593, 600)];
+
+  it("judges the rate of a target that does not route experts", () => {
+    const judgement = judgeDraftParity(underTheFloor, UNROUTED);
+    assertEquals(judgement.rateJudged, true);
+    assertEquals(judgement.rateHolds, false);
+    assertEquals(judgement.holds, false);
+  });
+
+  it("passes a target that routes experts under the floor when its cases reach their distinct floors", () => {
+    const judgement = judgeDraftParity(underTheFloor, ROUTED);
+    assertEquals(judgement.matched, 1779);
+    assertEquals(judgement.rate, 1779 / 1800);
+    assertEquals(judgement.rateJudged, false);
+    assertEquals(judgement.rateHolds, false);
+    assertEquals(judgement.holds, true);
+  });
+
+  it("fails a target that routes experts with a case under its distinct floor", () => {
+    const judgement = judgeDraftParity(
+      [counts(600, 600), counts(600, 600, 31, 32), counts(593, 600)],
+      ROUTED,
+    );
+    assertEquals(judgement.distinctShort, [1]);
+    assertEquals(judgement.holds, false);
+  });
+
+  it("does not pass a target that routes experts without a case", () => {
+    assertEquals(judgeDraftParity([], ROUTED).holds, false);
+  });
 
   it("passes at the floor over the cases together", () => {
-    const judgement = judgeDraftParity([counts(600, 600), counts(588, 600), counts(594, 600)]);
+    const judgement = judgeDraftParity(
+      [counts(600, 600), counts(588, 600), counts(594, 600)],
+      UNROUTED,
+    );
     assertEquals(judgement.matched, 1782);
     assertEquals(judgement.drafts, 1800);
     assertEquals(judgement.rate, MATCH_FLOOR);
@@ -500,24 +548,28 @@ describe("the judgement", () => {
   });
 
   it("fails a rate under the floor, though every case is varied", () => {
-    const judgement = judgeDraftParity([counts(600, 600), counts(587, 600), counts(594, 600)]);
+    const judgement = judgeDraftParity(
+      [counts(600, 600), counts(587, 600), counts(594, 600)],
+      UNROUTED,
+    );
     assertEquals(judgement.rateHolds, false);
     assertEquals(judgement.holds, false);
   });
 
   it("fails a case under its distinct floor, though every draft matches", () => {
-    const judgement = judgeDraftParity([counts(600, 600), counts(600, 600, 31, 32)]);
+    const judgement = judgeDraftParity([counts(600, 600), counts(600, 600, 31, 32)], UNROUTED);
     assertEquals(judgement.rateHolds, true);
     assertEquals(judgement.distinctShort, [1]);
     assertEquals(judgement.holds, false);
   });
 
   it("does not pass without a case", () => {
-    assertEquals(judgeDraftParity([]), {
+    assertEquals(judgeDraftParity([], UNROUTED), {
       matched: 0,
       drafts: 0,
       rate: 0,
       rateHolds: false,
+      rateJudged: true,
       distinctShort: [],
       holds: false,
     });

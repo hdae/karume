@@ -12,6 +12,7 @@ import {
   FAKE_HIDDEN,
   fakePair,
   fakeStateValue,
+  fakeTargetGraph,
   type FakePairSpec,
   goldenDrafts,
   goldenFile,
@@ -305,6 +306,63 @@ describe("the gemma4-draft-parity entry", () => {
     const result = await runGemma4DraftParity(run.context, run.host);
     expect(result.verdict).toBe("fail");
     expect(result.summary?.at(-1)).toBe("total: 330/360 = 91.67% · fail (under the 99% floor)");
+  });
+
+  it("records that the rate of a target that does not route experts is judged", async () => {
+    const run = harness();
+    const result = await runGemma4DraftParity(run.context, run.host);
+    expect(result.data).toMatchObject({
+      routedExperts: false,
+      total: { floor: 0.99, rateJudged: true },
+    });
+  });
+
+  it("records the rate of a target that routes experts as a measurement, and passes it under the floor when every case reaches its distinct floor", async () => {
+    const golden = parseDrafterGolden(GOLDEN, "golden");
+    const matching = goldenDrafts(golden);
+    const run = harness({
+      pair: {
+        targetGraph: fakeTargetGraph({ routed: true }),
+        // The third step of every fourth cycle differs: 10 of 120 drafts per case.
+        draftFor: (input) => {
+          const tokens = [...matching(input)];
+          if ((input.position - 5) % 4 === 0) tokens[2] = -7;
+          return tokens;
+        },
+      },
+    });
+    const result = await runGemma4DraftParity(run.context, run.host);
+    expect(result.verdict).toBe("pass");
+    expect(result.data).toMatchObject({
+      format: DRAFT_PARITY_FORMAT,
+      routedExperts: true,
+      total: { matched: 330, drafts: 360, floor: 0.99, rateJudged: false },
+    });
+    expect(result.summary?.[0]).toBe(
+      "26b / i4: the e2e's configuration (3 of 3 cases, f32 full states) — drafts against the torch drafter's goldens, a measurement, not held to the 99% floor: the target routes experts",
+    );
+    expect(result.summary?.at(-1)).toBe(
+      "total: 330/360 = 91.67% (a measurement, not held to the 99% floor: the target routes experts) · pass",
+    );
+  });
+
+  it("fails a target that routes experts with a case under its distinct floor", async () => {
+    // 1,100 cycles of id 0 with 32 other ids among them: a drafter that emits 0 throughout holds one
+    // distinct id, under the floor of 32.
+    const draft = Array.from({ length: 3300 }, (_, index) =>
+      index % 100 === 0 && index / 100 < 32 ? index / 100 + 1 : 0,
+    );
+    const stuck = goldenFile({ promptLength: 5, cycles: 1100, draft });
+    const run = harness({
+      given: { cases: "short-en" },
+      files: goldensOf("26b", stuck),
+      pair: { targetGraph: fakeTargetGraph({ routed: true }), draftFor: () => [0, 0, 0] },
+    });
+    const result = await runGemma4DraftParity(run.context, run.host);
+    expect(result.verdict).toBe("fail");
+    expect(result.summary?.at(-1)).toBe(
+      "total: 3268/3300 = 99.03% (a measurement, not held to the 99% floor: the target routes experts) · fail (short-en under its distinct floor)",
+    );
   });
 
   it("records each mismatching draft per case, and the summary lists a case's mismatches only when it has some", async () => {

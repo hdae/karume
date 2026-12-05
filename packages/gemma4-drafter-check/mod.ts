@@ -34,6 +34,7 @@ export {
   distinctHolds,
   type DraftParityJudgement,
   type JudgedCase,
+  type JudgedTarget,
   judgeDraftParity,
   MATCH_FLOOR,
 } from "./src/judgement.ts";

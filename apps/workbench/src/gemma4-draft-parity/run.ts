@@ -132,6 +132,7 @@ export const runGemma4DraftParity = async (
   signal.throwIfAborted();
   const gpu = await host.acquireDevice(gpuOptions);
   let pair: DraftPair | undefined;
+  let routedExperts = false;
   const results: (DraftCaseCounts & {
     readonly name: DrafterCase;
     readonly golden: GoldenFacts;
@@ -146,6 +147,7 @@ export const runGemma4DraftParity = async (
       session,
       where: `${MOUNT}/${model} / ${quant}`,
     });
+    routedExperts = pair.routedExperts;
     for (const { name, golden, facts } of goldens) {
       progress(`${name}: prefilling ${golden.prompt.length} prompt rows`);
       const counts = await runDraftCase(pair, golden, {
@@ -181,6 +183,7 @@ export const runGemma4DraftParity = async (
       },
       distribution: opened.facts,
       containers: components.part0Sha256,
+      routedExperts,
       cases: results,
     }),
   );

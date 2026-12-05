@@ -25,7 +25,7 @@ import type { DistributionFacts, TestAssetFacts } from "../entry.ts";
 import { MODELS_VERSION } from "../session-ab/data.ts";
 
 /** The format of the entry's `data`. */
-export const DRAFT_PARITY_FORMAT = "karume-gemma4-draft-parity/4";
+export const DRAFT_PARITY_FORMAT = "karume-gemma4-draft-parity/5";
 
 /** The mount of the q4_0 QAT line, whose models carry the MTP drafters. */
 export const MOUNT = "gemma4-qat" satisfies MountName;
@@ -145,6 +145,8 @@ export type DraftParityData = {
   /** The sha256 of each container's part 0 (its two documents name every block's sha256). */
   readonly containers: { readonly model: string; readonly drafter: string };
   readonly modelsVersion: string;
+  /** Whether the target graph routes rows to experts (the pair's `routedExperts`). */
+  readonly routedExperts: boolean;
   readonly cases: readonly DraftParityCase[];
   /** The cases together. */
   readonly total: {
@@ -152,6 +154,8 @@ export type DraftParityData = {
     readonly drafts: number;
     readonly rate: number;
     readonly floor: number;
+    /** Whether the rate is held to the floor (not for a target that routes experts). */
+    readonly rateJudged: boolean;
   };
 };
 
@@ -189,12 +193,14 @@ export const draftParityData = (input: {
   readonly request: DraftParityRequest;
   readonly distribution: DistributionFacts;
   readonly containers: DraftParityData["containers"];
+  readonly routedExperts: boolean;
   readonly cases: readonly (DraftCaseCounts & {
     readonly name: DrafterCase;
     readonly golden: GoldenFacts;
   })[];
 }): DraftParityData => {
-  const { matched, drafts, rate } = judgeDraftParity(input.cases);
+  const { routedExperts } = input;
+  const { matched, drafts, rate, rateJudged } = judgeDraftParity(input.cases, { routedExperts });
   return {
     format: DRAFT_PARITY_FORMAT,
     request: input.request,
@@ -202,6 +208,7 @@ export const draftParityData = (input: {
     distribution: input.distribution,
     containers: input.containers,
     modelsVersion: MODELS_VERSION,
+    routedExperts,
     cases: input.cases.map(({ hidden, states, ...counts }) => ({
       ...counts,
       distinctHolds: distinctHolds(counts),
@@ -215,18 +222,24 @@ export const draftParityData = (input: {
             })),
           }),
     })),
-    total: { matched, drafts, rate, floor: MATCH_FLOOR },
+    total: { matched, drafts, rate, floor: MATCH_FLOOR, rateJudged },
   };
 };
 
 const percent = (value: number, digits: number): string => `${(value * 100).toFixed(digits)}%`;
+
+/** The rate's standing: held to the floor, or a measurement for a target that routes experts. */
+const floorClause = (data: DraftParityData): string =>
+  data.total.rateJudged
+    ? `floor ${percent(MATCH_FLOOR, 0)}`
+    : `a measurement, not held to the ${percent(MATCH_FLOOR, 0)} floor: the target routes experts`;
 
 const firstLine = (data: DraftParityData): string => {
   const { request } = data;
   const what = `${request.model} / ${request.quant}`;
   const shape = `${request.cases.length} of ${DRAFTER_CASES.length} cases, ${request.fullStateStorage} full states`;
   const which = data.e2eConfiguration ? "the e2e's configuration" : "not the e2e's configuration";
-  return `${what}: ${which} (${shape}) — drafts against the torch drafter's goldens, floor ${percent(MATCH_FLOOR, 0)}`;
+  return `${what}: ${which} (${shape}) — drafts against the torch drafter's goldens, ${floorClause(data)}`;
 };
 
 const caseLine = (result: DraftParityCase): string =>
@@ -274,10 +287,12 @@ const stateLines = (data: DraftParityData): readonly string[] => {
 
 /** The result of a run: `pass` when the judgement holds over the cases that ran. */
 export const draftParityResult = (data: DraftParityData): EntryResult => {
-  const judgement = judgeDraftParity(data.cases);
+  const judgement = judgeDraftParity(data.cases, data);
   const { matched, drafts, rate } = data.total;
   const reasons = [
-    ...(judgement.rateHolds ? [] : [`under the ${percent(MATCH_FLOOR, 0)} floor`]),
+    ...(judgement.rateHolds || !judgement.rateJudged
+      ? []
+      : [`under the ${percent(MATCH_FLOOR, 0)} floor`]),
     ...judgement.distinctShort.map(
       (index) => `${data.cases[index]?.name ?? index} under its distinct floor`,
     ),
@@ -289,7 +304,7 @@ export const draftParityResult = (data: DraftParityData): EntryResult => {
       ...data.cases.flatMap((result) => [caseLine(result), ...mismatchLines(result)]),
       ...hiddenLines(data),
       ...stateLines(data),
-      `total: ${matched}/${drafts} = ${percent(rate, 2)} · ${judgement.holds ? "pass" : `fail (${reasons.join("; ")})`}`,
+      `total: ${matched}/${drafts} = ${percent(rate, 2)}${judgement.rateJudged ? "" : ` (${floorClause(data)})`} · ${judgement.holds ? "pass" : `fail (${reasons.join("; ")})`}`,
     ],
     data,
   };

@@ -82,9 +82,16 @@ const SLOTS = {
 export const fakeStateValue = (slot: string, head: number, row: number, d: number): number =>
   ((Object.keys(SLOTS).indexOf(slot) * 7 + head * 3 + row * 5 + d) % 256) / 4;
 
-/** The target graph: per-layer inputs and soft inputs as asked. */
+/**
+ * The target graph: per-layer inputs, soft inputs and one `expert_linear` node (a target that
+ * routes experts; the fake Session runs no node) as asked.
+ */
 export const fakeTargetGraph = (
-  options: { readonly ple?: { layers: number; dim: number }; readonly soft?: boolean } = {},
+  options: {
+    readonly ple?: { layers: number; dim: number };
+    readonly soft?: boolean;
+    readonly routed?: boolean;
+  } = {},
 ): Graph => ({
   format: "karume-ir",
   version: 2,
@@ -122,7 +129,18 @@ export const fakeTargetGraph = (
       { dtype: "f32", shape: [...shape], external: false },
     ]),
   ),
-  nodes: [],
+  nodes:
+    options.routed === true
+      ? [
+          {
+            op: "expert_linear",
+            ins: ["x", "picks", "experts.weight"],
+            outs: ["y"],
+            attrs: {},
+            states: {},
+          },
+        ]
+      : [],
 });
 
 /** The drafter graph that pairs with {@link fakeTargetGraph}. */
