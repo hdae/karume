@@ -98,7 +98,21 @@ maintainer's ruling of 2026-11-06).
      torch's by that order at some drafts, which 12B (2 misses) does not show — and whether the floor of 99% fits
      26B is the maintainer's call. The 12-layer cut of 26B, whose layers run the experts, matches 1798 of 1800 of
      its own goldens on the RTX 3080 Ti (Node, 2026-12-04; 600 / 598 / 600), so the experts' paths over 12 layers
-     on that backend do not make the gap; the full depth and the other backend are not separated.
+     on that backend do not make the gap; the full depth and the other backend are not separated. **The cause is
+     the target's K/V the drafter reads, not the drafter** (2026-12-05). The entry records the hidden handed to the
+     drafter (`recordHidden`) and the rows of the target's state slots the drafter reads (`recordStates`,
+     `karume-gemma4-draft-parity/4`), and the torch drafter was re-run on the CPU with the runtime's values in
+     place of its own (tools and logs in `outputs/misc/drafter-margins-26b/`): with the runtime's K/V it gives the
+     runtime's drafts at every position — all 21 misses of 26B (`readme-recipes` and `readme-exporter`, Chrome on
+     the RTX 5070 Ti, f16 full states) and both misses of 12B (`readme-recipes`, Node on the RTX 3080 Ti) — and
+     with torch's K/V it gives the goldens, whichever hidden it is given. So the drafter's Session computes what
+     torch's drafter computes, and the hidden moves no draft. What differs is the size of the K/V error against
+     torch, per row as a relative L2: 12B's median is 0.07% to 0.2% and its 95th percentile 1% to 2%, with about
+     fifteen prompt rows far off in all four slots (the worst 140%, cosine 0.017) and generated rows at most
+     2.1%; 26B's median is 0.3% to 1.8%, its 95th percentile 6% to 14% and its largest 25% to 69%, generated rows
+     included. The f16 storage accounts for 0.02%. **Open**: where in the target the K/V leave torch's — 12B's few
+     far-off rows and 26B's broad error may or may not share a cause — and so whether it is a defect or the
+     reach of a 4-bit target's rounding and of 26B's routing; the floor is not moved meanwhile.
    - 26B's vision: in the `later` item "Vision on E2B / E4B" (the maintainer's ruling of 2026-11-27);
    - the grouped `expert_linear` in a chat's decode in Chrome on the RTX 5070 Ti (its `kernel-check` identity passed
      there on 2026-11-19);
