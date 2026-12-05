@@ -117,7 +117,7 @@ maintainer's ruling of 2026-11-06).
      cache gives the K/V of the goldens' chunked, cached procedure to float noise (12B and 26B, every layer; the
      sliding rule is the runtime's), so the runtime is the side that differs. 12B's part is the f16 storage of
      the full states: with f32 states `readme-recipes` matches 600 of 600 on both machines (Node on the RTX 3080
-     Ti, Chrome on the RTX 5070 Ti), its K/V sit at 0.002% to 0.007% of torch's, and the far-off rows shrink
+     Ti, Chrome on the RTX 5070 Ti), the medians of its K/V's error per 256 rows are 0.002% to 0.02% of torch's, and the far-off rows shrink
      (row 1503 from 66% to 1.4% and 2.8%) — the same rows torch's own two procedures differ most at, so the
      0.02% rounding of f16 is amplified at a few sensitive rows. 26B's part is expert routing at near ties: with
      f32 states it matches 584 of 600 on `readme-recipes` (RTX 5070 Ti), and its K/V equal torch's to 0.0003%
@@ -130,7 +130,10 @@ maintainer's ruling of 2026-11-06).
      prefill's chunk length changes no bit, and the RTX 5070 Ti took the first swap and not the second. So 26B's
      draft misses follow from swaps of experts no f32 implementation can pin, not from the port; **open** is how
      26B's draft parity is to be judged then — the floor as it stands measures the routing's ties with the
-     drafter — which is the maintainer's call. Not measured: the routing on `readme-exporter`, and the parity
+     drafter — which is the maintainer's call. **Ruled 2026-12-05**: the match rate of a target that routes experts is recorded
+     as a measurement and not judged (the distinct floor still is; `karume-gemma4-draft-parity/5`), the floor of 99%
+     stays for every other target, and the standing check of 26B's drafter is the 12-layer cut; the investigation
+     is in [research 2026-12-05](research/2026-12-05-gemma4-26b-draft-parity-cause.md). Not measured: the routing on `readme-exporter`, and the parity
      with torch's routing imposed.
    - 26B's vision: in the `later` item "Vision on E2B / E4B" (the maintainer's ruling of 2026-11-27);
    - the grouped `expert_linear` in a chat's decode in Chrome on the RTX 5070 Ti (its `kernel-check` identity passed
