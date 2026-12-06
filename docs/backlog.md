@@ -17,8 +17,10 @@ is above 10 MiB per term (the lowest reads 33.1). The order of what comes next i
 after this release is the `later` item "The model cards and notices across repositories".
 
 - **What the first publication of EmbeddingGemma 2 left open** (filed 2026-11-25):
-  - Not run in a browser: `anima-step-timing` and `embeddinggemma-preset-ab` with their cached default, and the
-    Playground's EmbeddingGemma page over the cached route.
+  - Not run in a browser: the Playground's EmbeddingGemma page over the cached route. `anima-step-timing` and
+    `embeddinggemma-preset-ab` ran with their cached default on 2026-12-06 (Chrome on an RTX 5070 Ti, twice): Anima's
+    two default presets show no stalled step (median step 1.9 s and 1.2 s at 1024×1024), and `i8` against `bf16` at
+    512 token ids is inconclusive (30 ms each), each preset repeating its vector bit for bit.
   - Licence ledgers, model cards and notices (profiled on 2026-11-25 — `outputs/misc/card-notice-review-2026-11-25/`;
     the ledgers checked on 2026-11-26 — `outputs/misc/ledger-check-2026-11-26/`; both untracked). The ledgers were
     brought up to date by the commits of 2026-11-26 (the Gemma 4 rows, the stale moss, gemma4_qat and deberta-against-sbv2
@@ -33,9 +35,10 @@ after this release is the `later` item "The model cards and notices across repos
   the maintainer's OK). E2B's speculative decode is in the first item of `later`.
 - **Irodori**: v4.1-small-mf's `i8-a8` has its own self A/B check since 2026-11-30 (ADR
   [0150](decisions/0150-irodori-meanflow.md); the third subject of `packages/e2e/tests/e2e_irodori_ab_test.ts` —
-  bands, key census and both fault injections, measured on the RTX 3080 Ti with Node + Dawn); left: a run on another
-  backend (its bands have been measured on that one machine only). v4-Large's Playground page has not been run in a browser
-  (ADR [0151](decisions/0151-irodori-v4-large.md)). Their order is not ruled.
+  bands, key census and both fault injections, measured on the RTX 3080 Ti with Node + Dawn). The workbench's
+  `irodori-preset-ab` of it passed on another backend on 2026-12-06 (Chrome on an RTX 5070 Ti, twice with the same
+  numbers): relRMS 1.2714e-2 (`no-ref`) and 9.5729e-3 (`caption`), inside the e2e's ceilings of 2.6e-2 and 2.0e-2.
+  Left: v4-Large's Playground page has not been run in a browser (ADR [0151](decisions/0151-irodori-v4-large.md)).
 
 ## next — Gemma 4, in the maintainer's order (2026-11-08)
 
