@@ -17,10 +17,12 @@ is above 10 MiB per term (the lowest reads 33.1). The order of what comes next i
 after this release is the `later` item "The model cards and notices across repositories".
 
 - **What the first publication of EmbeddingGemma 2 left open** (filed 2026-11-25):
-  - Not run in a browser: the Playground's EmbeddingGemma page over the cached route. `anima-step-timing` and
-    `embeddinggemma-preset-ab` ran with their cached default on 2026-12-06 (Chrome on an RTX 5070 Ti, twice): Anima's
-    two default presets show no stalled step (median step 1.9 s and 1.2 s at 1024×1024), and `i8` against `bf16` at
-    512 token ids is inconclusive (30 ms each), each preset repeating its vector bit for bit.
+  - The browser runs, done on 2026-12-06 (Chrome on an RTX 5070 Ti): `anima-step-timing` and
+    `embeddinggemma-preset-ab` with their cached default, twice — Anima's two default presets show no stalled step
+    (median step 1.9 s and 1.2 s at 1024×1024), and `i8` against `bf16` at 512 token ids is inconclusive (30 ms
+    each), each preset repeating its vector bit for bit. The Playground's EmbeddingGemma page over the cached route —
+    `bf16`, three text rows at 768 dimensions, then eight rows (three texts, three images, two audios) at 128; every
+    vector finite and of unit length, and the maintainer read the similarities as sound.
   - Licence ledgers, model cards and notices (profiled on 2026-11-25 — `outputs/misc/card-notice-review-2026-11-25/`;
     the ledgers checked on 2026-11-26 — `outputs/misc/ledger-check-2026-11-26/`; both untracked). The ledgers were
     brought up to date by the commits of 2026-11-26 (the Gemma 4 rows, the stale moss, gemma4_qat and deberta-against-sbv2
@@ -38,7 +40,9 @@ after this release is the `later` item "The model cards and notices across repos
   bands, key census and both fault injections, measured on the RTX 3080 Ti with Node + Dawn). The workbench's
   `irodori-preset-ab` of it passed on another backend on 2026-12-06 (Chrome on an RTX 5070 Ti, twice with the same
   numbers): relRMS 1.2714e-2 (`no-ref`) and 9.5729e-3 (`caption`), inside the e2e's ceilings of 2.6e-2 and 2.0e-2.
-  Left: v4-Large's Playground page has not been run in a browser (ADR [0151](decisions/0151-irodori-v4-large.md)).
+  v4-Large's Playground page (ADR [0151](decisions/0151-irodori-v4-large.md)) ran in the same browser on 2026-12-06
+  over the cached route: `i8-a8` with a caption voice, twice with the same samples (one sha256), every `dit` linear
+  on the integer route (485 dispatches, 0 other), 8.3 s of audio in 8.8 s, and the maintainer heard nothing wrong.
 
 ## next — Gemma 4, in the maintainer's order (2026-11-08)
 
